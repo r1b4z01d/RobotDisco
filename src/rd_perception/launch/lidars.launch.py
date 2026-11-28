@@ -61,7 +61,7 @@ def generate_launch_description():
     ]
     # The front slot's other unit: a Hokuyo URG (robot.yaml sensors.rplidar_s1.driver: hokuyo_urg). It publishes into
     # the same topics, in its own frame, which a static transform places on the robot (`mount`); it needs no range
-    # correction, so its scan goes straight to the filter chain.
+    # correction, only turning the right way up when it is mounted upside down.
     if str(s1_cfg.get('driver', 'rplidar')) == 'hokuyo_urg':
         import math
         mount = s1_cfg.get('mount') or {}
@@ -72,7 +72,12 @@ def generate_launch_description():
                  respawn=True, respawn_delay=3.0, condition=real(s1),
                  parameters=[{'serial_port': str(s1_cfg['serial_port']), 'laser_frame_id': frame,
                               'angle_min': -half, 'angle_max': half, 'publish_intensity': False}],
-                 remappings=[('scan', 'rp_s1_lidar/scan')]),
+                 remappings=[('scan', 'rp_s1_lidar/scan_uncorrected')]),
+            # no range correction (offset 0); `mirror` turns an upside-down unit's scan the right way up
+            Node(package='rd_perception', executable='scan_range_offset', name='front_lidar_scan', output='screen',
+                 respawn=True, respawn_delay=3.0, condition=real(s1),
+                 parameters=[{'in_topic': 'rp_s1_lidar/scan_uncorrected', 'out_topic': 'rp_s1_lidar/scan', 'offset': 0.0,
+                              'mirror': bool(mount.get('upside_down', False))}]),
             Node(package='tf2_ros', executable='static_transform_publisher', name='front_lidar_tf', condition=real(s1),
                  arguments=['--x', str(mount.get('x', 0.21)), '--y', str(mount.get('y', 0.0)), '--z', str(mount.get('z', 0.14)),
                             '--yaw', str(mount.get('yaw', 0.0)), '--frame-id', 'base_link', '--child-frame-id', frame, *quiet]),

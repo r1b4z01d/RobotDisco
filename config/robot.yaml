@@ -101,8 +101,11 @@ sensors:
                                   # and its body_reference / range_offset_m correction, in this file's history)
     serial_port: /dev/serial/by-id/usb-Hokuyo_Data_Flex_for_USB_URG-Series_USB_Driver-if00
     frame: front_lidar            # its own frame, placed by `mount` (the S1's rp_s1_lidar frame in the URDF faces backwards)
-    mount: {x: 0.21, y: 0.0, z: 0.14, yaw: 0.0}   # in base_link. Facing forward, checked 2026-11-28 against the other lidars
-                                  # (open ahead, the wheel housings beyond +-60 degrees). x / z are the S1's: NOT measured.
+    mount: {x: 0.21, y: 0.02, z: 0.14, yaw: 0.052, upside_down: true}
+                                  # in base_link; yaw in radians (3 degrees). Fitted 2026-11-28 by matching its scan to the back
+                                  # lidar's and the Velodyne's: it faces forward and is mounted UPSIDE DOWN (right way up
+                                  # 3 % of its points landed on what the others see, mirrored 56 %). upside_down: true
+                                  # has its scan turned over before anything reads it. z is the S1's: not measured.
     fov_deg: 240
     enabled: true                 # false = no driver, and the collision monitor and the costmaps do not wait for its scan
     in_map_matching: true         # in the merged scan localisation uses

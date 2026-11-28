@@ -184,3 +184,15 @@ def test_scan_merger_puts_three_lidars_into_one_scan():
     assert np.isinf(out[deg(26)])                                 # the arm (inside the body box) left nothing
     assert np.isfinite(out).sum() == 3
     assert np.isinf(merge([], 360, 0.15, 30.0)).all() and np.isinf(merge([np.zeros((0, 3))], 360, 0.15, 30.0)).all()
+
+
+def test_mirror_scan_turns_an_upside_down_lidar_over():
+    """A beam the sensor reports at +a is really at -a: ranges reversed, the angle span negated, twice = unchanged."""
+    from types import SimpleNamespace
+    from rd_perception.scan_range_offset import mirror_scan
+    m = SimpleNamespace(ranges=[1.0, 2.0, 3.0, 4.0, 5.0], intensities=[9.0, 8.0, 7.0, 6.0, 5.0], angle_min=-0.2, angle_max=0.6, angle_increment=0.2)
+    mirror_scan(m)
+    assert m.ranges == [5.0, 4.0, 3.0, 2.0, 1.0] and m.intensities == [5.0, 6.0, 7.0, 8.0, 9.0]
+    assert abs(m.angle_min + 0.6) < 1e-9 and abs(m.angle_max - 0.2) < 1e-9
+    mirror_scan(m)
+    assert m.ranges == [1.0, 2.0, 3.0, 4.0, 5.0] and abs(m.angle_min + 0.2) < 1e-9

@@ -99,8 +99,8 @@
       </details>
     </div>
     <div class="row grid">
-      <label class="cb"><input type="checkbox" id="l-s1" checked><span class="sw" data-key="s1" style="background:#f5d033"></span>S1</label>
-      <label class="cb"><input type="checkbox" id="l-s2e" checked><span class="sw" data-key="s2e" style="background:#39d353"></span>S2E</label>
+      <label class="cb"><input type="checkbox" id="l-s1" checked><span class="sw" data-key="s1" style="background:#f5d033"></span>Front</label>
+      <label class="cb"><input type="checkbox" id="l-s2e" checked><span class="sw" data-key="s2e" style="background:#39d353"></span>Back</label>
     </div>
     </div>
     </section>
@@ -768,7 +768,7 @@ function animate() {
   controls.update(); renderer.render(scene, camera);
   stats.fN++; const now = performance.now(); if (now - stats.fT > 1000) { stats.fps = stats.fN; stats.fN = 0; stats.fT = now; }
   $("#status").textContent = `${simBadge}${pose ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "no robot pose"} · ` +
-    Object.entries(stats.cloud).filter(([n]) => on(`#l-${n}`)).map(([n, v]) => `${n}: ${v}`).join(" · ") + ` · ${urdfState} · tf ${stats.tfHz.toFixed(0)} Hz · ${stats.fps} fps` + (polyAlert ? ` · ⚠ ${polyAlert}` : "") + (navStatus ? ` · ${navStatus}` : "");
+    Object.entries(stats.cloud).filter(([n]) => on(`#l-${n}`)).map(([n, v]) => `${({ s1: "front", s2e: "back" })[n] || n}: ${v}`).join(" · ") + ` · ${urdfState} · tf ${stats.tfHz.toFixed(0)} Hz · ${stats.fps} fps` + (polyAlert ? ` · ⚠ ${polyAlert}` : "") + (navStatus ? ` · ${navStatus}` : "");
 }
 
 (async () => {

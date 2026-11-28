@@ -32,6 +32,19 @@ HOLD_SCANS = 20        # with a reference: scans to hold back at start while it 
 MISSING_SCANS = 50     # scans without a usable reference before saying so (5 s)
 
 
+def mirror_scan(m):
+    """A scan from a lidar mounted upside down, turned the right way up in place (pure, tested): the beams come in the
+    opposite order of rotation, so the ranges are reversed and the first angle becomes minus the last. Every consumer
+    then sees an ordinary scan, the ones that only read a frame's yaw included (the console's map view)."""
+    n = len(m.ranges)
+    last = m.angle_min + (n - 1) * m.angle_increment if n else m.angle_max
+    m.ranges = list(m.ranges)[::-1]
+    if len(m.intensities):
+        m.intensities = list(m.intensities)[::-1]
+    m.angle_min, m.angle_max = -last, -m.angle_min
+    return m
+
+
 def apply_offset(ranges, offset: float, range_min: float, range_max: float):
     """The correction on a list of ranges (pure function, tested)."""
     r = np.asarray(ranges, dtype=np.float32)
@@ -99,6 +112,8 @@ class ScanRangeOffset(Node):
         self.declare_parameter("in_topic", "scan_uncorrected")
         self.declare_parameter("out_topic", "scan")
         self.declare_parameter("offset", 0.0)            # the fixed offset; with a reference, only until it has measured
+        self.declare_parameter("mirror", False)          # the lidar is mounted upside down: publish its scan the right way up
+        self.mirror = bool(self.get_parameter("mirror").value)
         flat = self._doubles("reference_sectors")        # [low, high, low, high, ...] scan-frame degrees; empty = fixed
         self.expected = self._doubles("reference_ranges")   # the true range in each sector, metres
         self.sectors = list(zip(flat[0::2], flat[1::2]))
@@ -114,7 +129,7 @@ class ScanRangeOffset(Node):
         self.sub = self.create_subscription(LaserScan, in_topic, self.cb, QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST))
         self.add_on_set_parameters_callback(self._on_params)
         how = f"measured against the body in {self.sectors} (until then {self.offset:+.3f} m)" if self.sectors else f"fixed {self.offset:+.3f} m"
-        self.get_logger().info(f"{in_topic} -> {out_topic}, range offset {how}")
+        self.get_logger().info(f"{in_topic} -> {out_topic}, range offset {how}" + (", mirrored (the lidar is upside down)" if self.mirror else ""))
 
     def _doubles(self, name):
         """A list-of-doubles parameter that may be left unset (rclpy cannot infer a type from an empty list default)."""
@@ -152,6 +167,8 @@ class ScanRangeOffset(Node):
         if offset is None:
             return
         m.ranges = apply_offset(m.ranges, offset, m.range_min, m.range_max)
+        if self.mirror:
+            m = mirror_scan(m)
         self.pub.publish(m)
 
 
