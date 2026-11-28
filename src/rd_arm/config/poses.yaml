@@ -4,5 +4,9 @@
 # GPU box 2026-11-07). The wave recording starts elsewhere, so a Wave from home begins with a MoveIt approach plan.
 poses:
   vla_home: [4.010228, -1.322734, -0.822906, -1.143980, 2.198752, -0.787094]
-  # a folded transport pose for driving with the arm up out of the way (TODO: capture on the robot)
-  transport: [3.14159, -2.0, -1.2, -1.5, -1.5708, 0.0]
+  # travel: where the arm rides while the base drives (rd_base/arm_guard.py locks the base while the arm is outside
+  # the footprint; a Go moves it here first). The arm stands straight up behind the body with the hand pointing up:
+  # every part is inside the footprint's outline (the hand by 12 cm) and 7 cm clear of the chassis keep-out box, its
+  # top at 1.33 m. From vla_home the largest joint move is 66 degrees; MoveIt plans it in about 2 s at 30 % speed.
+  # Found by search and planned in the rig 2026-11-28; wrist_3 is vla_home's.
+  travel: [3.141593, -1.570796, 0.0, 0.0, 1.570796, -0.787094]

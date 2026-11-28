@@ -1228,6 +1228,35 @@ async function voiceEchoPoll() {
   if (Date.now() > voiceEcho.until) { clearInterval(voiceEcho.timer); voiceEcho.timer = null; return; }
   try { voiceEchoRender(await api("/api/voice")); } catch (e) { /* keep the last echo */ }
 }
+// ---- the arm guard: the base is locked while the arm or the hand is outside the footprint; the bar says so, on every tab
+async function pollArmGuard() {
+  if (document.hidden) return;
+  let g; try { g = await (await fetch("/api/arm/guard")).json(); } catch (e) { return; }
+  const bar = $("#arm-guard-bar"), over = (g.override_s || 0) > 0;
+  bar.hidden = !(g.running && (g.locked || over));
+  if (bar.hidden) return;
+  bar.classList.toggle("override", over);
+  $("#arm-guard-text").textContent = over
+    ? `Driving with the arm outside the footprint is allowed for ${Math.floor(g.override_s / 60)}:${String(g.override_s % 60).padStart(2, "0")} more.`
+    : g.known ? `Base locked: the ${g.part || "arm"} is ${Math.round((g.by_m || 0) * 100)} cm outside the footprint. A Go stows the arm first; the drive pad and the gamepad wait for it.`
+      : `Base locked: ${g.note || "the arm's position is not known"}.`;
+  $("#arm-guard-stow").hidden = over || !g.known;
+  $("#arm-guard-override").textContent = over ? "End override" : "Drive anyway (10 min)";
+  $("#arm-guard-override").dataset.on = over ? "0" : "1";
+}
+$("#arm-guard-stow").addEventListener("click", async (ev) => {
+  ev.target.disabled = true;
+  try { const r = await post("/api/arm/stow", {}); r.success ? ok(`arm: ${r.message}`) : err(`the arm was not stowed: ${r.message}`); } catch (e) { err(e); }
+  ev.target.disabled = false; pollArmGuard();
+});
+$("#arm-guard-override").addEventListener("click", async (ev) => {
+  const on = ev.target.dataset.on !== "0";
+  if (on && !confirm("Drive with the arm outside the footprint for ten minutes?\nThe planner does not know the arm is there: it can hit a wall.")) return;
+  try { const r = await post("/api/arm/drive_override", { on }); r.success ? ok(r.message) : err(r.message); } catch (e) { err(e); }
+  pollArmGuard();
+});
+setInterval(pollArmGuard, 2000); pollArmGuard();
+
 // ---- the way in to the Backdoor (the dev tools page): a click on the "Robot Disco V5" title
 document.querySelector(".brand").addEventListener("click", () => showView("backdoor"));
 

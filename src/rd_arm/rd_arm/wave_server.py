@@ -24,6 +24,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
 from std_srvs.srv import SetBool, Trigger
@@ -61,6 +62,10 @@ class WaveServer(Node):
         self._scene_done = False
         self.create_timer(2.0, self.publish_keepout, callback_group=self.cb)
         self.create_service(Trigger, "/arm/go_home", self.on_go_home, callback_group=self.cb)
+        self.create_service(Trigger, "/arm/go_travel", self.on_go_travel, callback_group=self.cb)
+        # a gesture swings the arm out past the footprint: never while the base is under way
+        self._base_moved = 0.0
+        self.create_subscription(Odometry, "/diff_cont/odom", self.on_odom, 5, callback_group=self.cb)
         self.get_logger().info(f"motions: {sorted(motions.list_motions())}; poses: {sorted(self.poses)}")
 
     # ---- state
@@ -68,6 +73,10 @@ class WaveServer(Node):
         pos = dict(zip(m.name, m.position))
         if all(n in pos for n in JOINT_NAMES):
             self._q = [float(pos[n]) for n in JOINT_NAMES]
+
+    def on_odom(self, m: Odometry):
+        if abs(m.twist.twist.linear.x) > 0.02 or abs(m.twist.twist.angular.z) > 0.05:
+            self._base_moved = time.monotonic()
 
     def current_q(self, timeout=3.0):
         t0 = time.monotonic()
@@ -103,36 +112,39 @@ class WaveServer(Node):
         self._scene_done = bool(res.success)
         self.get_logger().info(f"planning scene: {[o['id'] for o in objects]} {'added' if res.success else 'NOT added'}")
 
-    # ---- /arm/go_home: a MoveIt-planned move to vla_home (policies start there; the runner calls it)
+    # ---- /arm/go_home, /arm/go_travel: a MoveIt-planned move to a named pose. vla_home is where policies start (the
+    # runner calls it); travel is where the arm rides while the base drives, all of it over the footprint.
     def on_go_home(self, req, res):
+        res.success, res.message = self.go_named("vla_home", "home")
+        return res
+
+    def on_go_travel(self, req, res):
+        res.success, res.message = self.go_named("travel", "travel pose")
+        return res
+
+    def go_named(self, name: str, said: str) -> tuple[bool, str]:
         with self._lock:
             if self._active is not None:
-                res.success, res.message = False, "a wave is running"
-                return res
+                return False, "a wave is running"
+        if name not in self.poses:
+            return False, f"no pose named {name!r} in poses.yaml"
         q = self.current_q()
         if q is None:
-            res.success, res.message = False, "no joint states"
-            return res
+            return False, "no joint states"
         ok, note = self.arm_ready()
         if not ok:
-            res.success, res.message = False, note
-            return res
+            return False, note
         if not self.moveit.ready(timeout=5.0):
-            res.success, res.message = False, "move_group or the trajectory controller is not up"
-            return res
-        home = self.poses["vla_home"]
-        if motions.joint_distance(q, home) < float(self.get_parameter("start_tolerance").value):
-            res.success, res.message = True, "already home"
-            return res
+            return False, "move_group or the trajectory controller is not up"
+        target = self.poses[name]
+        if motions.joint_distance(q, target) < float(self.get_parameter("start_tolerance").value):
+            return True, f"already at the {said}" if said != "home" else "already home"
         vel = float(self.get_parameter("approach_velocity_scale").value)
-        traj = self.moveit.plan_to_joints(home, q_start=q, velocity_scale=vel, accel_scale=vel)
+        traj = self.moveit.plan_to_joints(target, q_start=q, velocity_scale=vel, accel_scale=vel)
         if traj is None:
-            res.success, res.message = False, self.moveit.message
-            return res
-        res.success, res.message = self.moveit.execute(traj.joint_trajectory)
-        if res.success:
-            res.message = "home"
-        return res
+            return False, self.moveit.message
+        ok, msg = self.moveit.execute(traj.joint_trajectory)
+        return ok, (said if ok else msg)
 
     # ---- goal gating
     def on_goal(self, goal):
@@ -196,6 +208,8 @@ class WaveServer(Node):
             m = motions.load_motion(goal.motion or "wave")
         except (FileNotFoundError, ValueError) as e:
             return False, f"motion: {e}"
+        if time.monotonic() - self._base_moved < 1.5:
+            return False, "base_moving: no gesture while the robot drives"
         q0 = self.current_q()
         if q0 is None:
             return False, "arm_not_ready: no joint states"
@@ -237,6 +251,9 @@ class WaveServer(Node):
             return False, "cancelled" if cancelled() else msg
         # 3. return
         where = (goal.return_to or "home").lower()
+        travel = self.poses.get("travel")
+        if where == "home" and travel is not None and motions.joint_distance(q0, travel) < 0.05:
+            where = "start"            # it was stowed for driving: back there, not out to home behind the robot
         if where == "none":
             return True, f"done ({len(q)} samples{', ' + str(capped) + ' capped' if capped else ''}; no return)"
         target = q0 if where == "start" else self.poses.get("vla_home" if where == "home" else where)

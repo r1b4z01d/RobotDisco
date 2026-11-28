@@ -19,10 +19,10 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, RegisterEventHandler, Shutdown, TimerAction
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessStart
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -67,10 +67,26 @@ def generate_launch_description():
                     parameters=[{'use_sim_time': use_sim_time}], condition=IfCondition(controllers),
                     on_exit=Shutdown(reason='the wheel hardware went down'))
 
+    # The arm guard (rd_base/arm_guard.py): while the arm or the hand is outside the footprint nothing drives the base.
+    # twist_mux takes the guard's Bool as a lock above every velocity topic, and a lock that goes silent for a second
+    # counts as set, so a dead guard holds the base too. On the robot only: the rig's arm sits at its home pose, which
+    # is outside the footprint, and its base tests drive.
+    guard_on = PythonExpression(["'", LaunchConfiguration('arm_guard'), "' == 'true' and '", sim_mode, "' != 'true'"])
+    mux_params = [os.path.join(share, 'config', 'twist_mux.yaml'), {'use_sim_time': use_sim_time}]
+    mux_lock = {'locks.arm_out.topic': '/arm/outside_footprint', 'locks.arm_out.timeout': 1.0, 'locks.arm_out.priority': 255}
     twist_mux = Node(
-        package='twist_mux', executable='twist_mux',
-        parameters=[os.path.join(share, 'config', 'twist_mux.yaml'), {'use_sim_time': use_sim_time}],
-        remappings=[('/cmd_vel_out', '/cmd_vel_raw')], arguments=quiet)
+        package='twist_mux', executable='twist_mux', parameters=mux_params,
+        remappings=[('/cmd_vel_out', '/cmd_vel_raw')], arguments=quiet, condition=UnlessCondition(guard_on))
+    twist_mux_guarded = Node(
+        package='twist_mux', executable='twist_mux', parameters=mux_params + [mux_lock],
+        remappings=[('/cmd_vel_out', '/cmd_vel_raw')], arguments=quiet, condition=IfCondition(guard_on))
+    guard_cfg = config.get('arm.drive_guard', None) or {}
+    arm_guard = Node(package='rd_base', executable='arm_guard', name='arm_guard', output='screen', respawn=True, respawn_delay=2.0,
+                     parameters=[{'use_sim_time': use_sim_time, 'footprint': str(config.get('base.footprint')),
+                                  'outline': str(guard_cfg.get('outline', 'hull')), 'margin': float(guard_cfg.get('margin_m', 0.0)),
+                                  'hand_length': float(guard_cfg.get('hand_length_m', 0.22)),
+                                  'override_seconds': float(guard_cfg.get('override_seconds', 600.0))}],
+                     condition=IfCondition(guard_on))
 
     # A lidar that robot.yaml marks enabled: false is not waited for: the monitor stops the base when any of its sources
     # goes quiet, so a unit that is off the robot would hold it still for good. The rig keeps both (it simulates both).
@@ -121,10 +137,12 @@ def generate_launch_description():
         DeclareLaunchArgument('controllers', default_value='true',
                               description='ros2_control (controller manager + diff_cont): false when a simulator moves the wheels'),
         DeclareLaunchArgument('battery', default_value='true', description='listen for the battery monitor board (UDP) and publish /battery'),
+        DeclareLaunchArgument('arm_guard', default_value='true' if (config.get('arm.drive_guard', None) or {}).get('enabled', False) else 'false',
+                              description='lock the base while the arm is outside the footprint (robot.yaml arm.drive_guard; never in sim_mode)'),
         rsp,
         TimerAction(period=2.0, actions=[controller_manager]),
         RegisterEventHandler(OnProcessStart(target_action=controller_manager, on_start=spawners)),
-        twist_mux, watchdog,
+        twist_mux, twist_mux_guarded, arm_guard, watchdog,
         monitor, monitor_lifecycle,
         joy, joy_guard, teleop, battery,
     ])

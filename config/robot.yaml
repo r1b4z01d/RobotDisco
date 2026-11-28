@@ -55,6 +55,18 @@ arm:                              # Universal Robots UR5e, PolyScope 5.21
     no_go_xy: [-0.233, 0.261, 0.241, 0.279]   # xmin, xmax, ymin, ymax over the robot's body: a target inside is pushed to the nearest edge
     no_go_margin: 0.03
   home: vla_home                  # named pose in rd_arm's pose library that policies start from
+  travel: travel                  # named pose the arm takes before the base drives: the whole arm and the hand over the footprint
+  drive_guard:                    # the base does not move while the arm or the hand is outside the footprint (rd_base/arm_guard.py):
+    enabled: true                 # fingers were broken on walls with the arm at home, where the hand is 27 cm behind the robot
+    outline: hull                 # hull = the footprint's convex outline (what a turn sweeps); polygon = the footprint itself
+    margin_m: 0.0                 # extra room the arm must keep inside the outline
+    hand_length_m: 0.22           # tool flange to fingertips
+    override_seconds: 600         # how long "drive anyway" lasts (/arm/drive_override), for a robot whose arm driver is down
+
+base:
+  # The robot's outline on the floor, in base_link (metres). Nav2 keeps obstacles out of it (rd_nav/config/nav2.yaml
+  # carries the same list twice: a test holds the three together), and the arm guard keeps the arm inside it.
+  footprint: [[0.32, 0.32], [0.45, 0.25], [0.45, -0.25], [0.32, -0.32], [-0.45, -0.32], [-0.45, -0.1], [-0.6, -0.1], [-0.6, 0.1], [-0.45, 0.1], [-0.45, 0.32]]
 
 hand:                             # AmazingHand, ESP32 on the tool flange (firmware/AmazingHand)
   ip: 192.168.11.117

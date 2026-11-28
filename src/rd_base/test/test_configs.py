@@ -123,3 +123,83 @@ def test_battery_levels_in_robot_yaml_are_in_order():
     assert b["empty_v"] < b["critical_v"] < b["low_v"] < b["full_v"]
     cells = round(b["full_v"] / 4.2)                         # lithium-ion: 4.2 V a cell when full
     assert abs(b["full_v"] - cells * 4.2) < 0.05 and 3.0 <= b["empty_v"] / cells <= 3.5
+
+
+def test_the_footprint_is_one_list_in_three_places():
+    """robot.yaml base.footprint (the arm guard's) is the footprint both Nav2 costmaps use."""
+    import json
+    import re
+    from pathlib import Path
+
+    from rd_bringup import config
+    mine = [[float(v) for v in p] for p in config.get("base.footprint")]
+    nav2 = (Path(__file__).resolve().parents[2] / "rd_nav" / "config" / "nav2.yaml").read_text()
+    found = re.findall(r'^\s*footprint:\s*"(\[\[.*\]\])"', nav2, flags=re.M)
+    assert len(found) == 2
+    for f in found:
+        assert [[float(v) for v in p] for p in json.loads(f)] == mine
+
+
+def test_arm_guard_geometry():
+    """Inside / outside distances, the hull of the notched footprint, and a hand that sticks out is found."""
+    from rd_base.arm_guard import arm_volume, convex_hull, inside_by, worst_margin
+    from rd_bringup import config
+    fp = [tuple(p) for p in config.get("base.footprint")]
+    assert abs(inside_by((0.0, 0.0), fp) - 0.32) < 1e-6 and abs(inside_by((1.0, 0.0), fp) + 0.55) < 1e-6
+    hull = convex_hull(fp)
+    assert len(hull) == 8 and inside_by((-0.52, 0.15), fp) < 0 < inside_by((-0.52, 0.15), hull)      # the notch beside the tail
+    eye = lambda x, y, z: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z], [0.0, 0.0, 0.0, 1.0]]
+    frames = {f: eye(0.0, 0.0, 1.0) for f in ("ur_upper_arm_link", "ur_forearm_link", "ur_wrist_1_link", "ur_wrist_2_link", "ur_wrist_3_link")}
+    frames["ur_tool0"] = eye(0.0, 0.0, 1.0)                  # the hand points up (the tool's z): over the base
+    frames["ur_upper_arm_link"] = eye(0.3, 0.0, 0.5)         # link frames far enough forward that the tubes (-x) stay inside
+    frames["ur_forearm_link"] = eye(0.3, 0.0, 0.9)
+    margin, part = worst_margin(arm_volume(frames), hull)
+    assert margin > 0.0
+    frames["ur_tool0"] = [[0.0, 0.0, -1.0, -0.5], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]]   # the hand points backwards from x = -0.5
+    margin, part = worst_margin(arm_volume(frames), hull)
+    assert part == "hand" and margin < -0.1
+
+
+def test_the_travel_pose_keeps_the_arm_over_the_footprint_and_home_does_not():
+    """rd_arm/config/poses.yaml `travel` through the arm's kinematics: every part inside the footprint's outline, the hand
+    well inside; vla_home leaves the hand far outside (why the guard exists). The arm's mount is the URDF's
+    (ur_base at x -0.52, z 0.03 in base_link, turned -90 degrees), the link lengths the UR5e's."""
+    import math
+    from pathlib import Path
+
+    import yaml
+
+    from rd_base.arm_guard import arm_volume, convex_hull, worst_margin
+    from rd_bringup import config
+    poses = yaml.safe_load((Path(__file__).resolve().parents[2] / "rd_arm" / "config" / "poses.yaml").read_text())["poses"]
+    hull = convex_hull([tuple(p) for p in config.get("base.footprint")])
+
+    def mul(a, b):
+        return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+    def dh(th, d, a, al):
+        c, s, ca, sa = math.cos(th), math.sin(th), math.cos(al), math.sin(al)
+        return [[c, -s * ca, s * sa, a * c], [s, c * ca, -c * sa, a * s], [0.0, sa, ca, d], [0.0, 0.0, 0.0, 1.0]]
+
+    def rz(t):
+        return [[math.cos(t), -math.sin(t), 0.0, 0.0], [math.sin(t), math.cos(t), 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+    def frames(q):
+        base = [[0.0, 1.0, 0.0, -0.52], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.03], [0.0, 0.0, 0.0, 1.0]]
+        t1 = mul(base, dh(q[0], 0.1625, 0.0, math.pi / 2))
+        t2 = mul(t1, dh(q[1], 0.0, -0.425, 0.0))
+        t3 = mul(t2, dh(q[2], 0.0, -0.3922, 0.0))
+        t4 = mul(t3, dh(q[3], 0.1333, 0.0, math.pi / 2))
+        t5 = mul(t4, dh(q[4], 0.0997, 0.0, -math.pi / 2))
+        t6 = mul(t5, dh(q[5], 0.0996, 0.0, 0.0))
+        return {"ur_upper_arm_link": mul(t1, rz(q[1])), "ur_forearm_link": mul(t2, rz(q[2])), "ur_wrist_1_link": t4,
+                "ur_wrist_2_link": t5, "ur_wrist_3_link": t6, "ur_tool0": t6}
+
+    travel = arm_volume(frames(poses["travel"]))
+    margin, part = worst_margin(travel, hull)
+    assert margin > 0.0, f"the {part} is {-margin:.3f} m outside the footprint at the travel pose"
+    hand_margin, _ = worst_margin([v for v in travel if v[0] == "hand"], hull)
+    assert hand_margin > 0.08
+    assert max(v[1][2] for v in travel) < 1.45            # below the top of the body
+    home_margin, home_part = worst_margin(arm_volume(frames(poses["vla_home"])), hull)
+    assert home_part == "hand" and home_margin < -0.25

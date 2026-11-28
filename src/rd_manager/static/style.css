@@ -337,3 +337,8 @@ nav.views .nav-btn { white-space: nowrap; }
 .badge-status.receiving { background: #c89a2b; color: #1a1400; }
 .card-top .badge-status + .badge-status { margin-left: 6px; }
 .brand { user-select: none; -webkit-user-select: none; cursor: pointer; }
+/* the arm guard's bar: amber while the base is locked, red while the lock is overridden */
+.guard-bar { display: flex; align-items: center; gap: 10px; padding: 5px 16px; font-size: 13px; background: #3a2c08; color: #f3d48a; border-bottom: 1px solid #6b5211; }
+.guard-bar[hidden] { display: none; }
+.guard-bar.override { background: #4a1414; color: #ffc9c9; border-bottom-color: #8a2a2a; }
+.guard-bar #arm-guard-text { flex: 1; min-width: 0; }

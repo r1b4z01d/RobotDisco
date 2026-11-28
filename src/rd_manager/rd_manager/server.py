@@ -266,6 +266,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         nav["goal_state"] = B.nav_goal
         nav["route"] = runner.state
         nav["policy"] = B.policy_feedback
+        nav["arm_guard"] = B.arm_guard_state()
         if particles:
             B.want3d["particles"] = time.time()
             B.touch("particles")
@@ -418,7 +419,12 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         if not ros_up():
             raise HTTPException(503, "the ROS bridge is not up")
         x, y, yaw = float(body["x"]), float(body["y"]), float(body.get("yaw", 0.0))
-        return {"ok": True, "queued": B.publish_goal(x, y, yaw) if kind == "goal" else B.publish_initialpose(x, y, yaw)}
+        if kind == "goal":
+            try:
+                return {"ok": True, "queued": B.publish_goal(x, y, yaw)}
+            except RuntimeError as e:      # the arm is outside the footprint and could not be stowed
+                raise HTTPException(409, str(e))
+        return {"ok": True, "queued": B.publish_initialpose(x, y, yaw)}
 
     @app.post("/api/say")
     def api_say(body: dict = Body(...)):
@@ -482,6 +488,25 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     @app.post("/api/arm/home")
     def api_arm_home():
         return B.call_trigger(B.home_client, timeout=3.0) if B else {"success": False, "message": "no ROS"}
+
+    @app.get("/api/arm/guard")
+    def api_arm_guard():
+        """Whether the arm is over the footprint and the base may drive (rd_base/arm_guard.py)."""
+        return B.arm_guard_state() if B else {"running": False, "locked": False}
+
+    @app.post("/api/arm/stow")
+    def api_arm_stow():
+        """The arm to its travel pose, over the footprint: what a drive needs."""
+        if not B:
+            raise HTTPException(503, "no ROS")
+        return _run(B.stow_arm)
+
+    @app.post("/api/arm/drive_override")
+    def api_arm_drive_override(body: dict = Body(default={})):
+        """{on: bool}: let the base drive with the arm outside the footprint for ten minutes, or end that."""
+        if not B:
+            raise HTTPException(503, "no ROS")
+        return _run(B.drive_override, bool(body.get("on", True)))
 
     @app.post("/api/arm/stream")
     def api_arm_stream(body: dict = Body(...)):

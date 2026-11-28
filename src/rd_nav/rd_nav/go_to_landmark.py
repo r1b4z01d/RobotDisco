@@ -10,6 +10,7 @@ and waits for AMCL to settle before planning. Cancel cancels the Nav2 goal.
 from __future__ import annotations
 from rd_bringup.process import exit_with_parent
 
+import json
 import math
 import threading
 import time
@@ -22,6 +23,7 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalRespons
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -62,6 +64,11 @@ class GoToLandmarkServer(Node):
         self.tf_listener = TransformListener(self.tf, self)
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose", callback_group=self.cb)
         self.reloc = self.create_client(Trigger, self.get_parameter("relocalize_service").value, callback_group=self.cb)
+        # the arm rides over the base: before a drive it goes to its travel pose (rd_base/arm_guard.py locks the base
+        # while it is outside the footprint; without a guard, as in the rig, there is nothing to stow)
+        self.stow = self.create_client(Trigger, "/arm/go_travel", callback_group=self.cb)
+        self._arm = (None, 0.0)
+        self.create_subscription(String, "/arm/footprint_state", self._on_arm, 5, callback_group=self.cb)
         self._lock = threading.Lock()
         self._active = None          # the running goal handle
         self._nav_handle = None
@@ -70,6 +77,40 @@ class GoToLandmarkServer(Node):
             goal_callback=self.on_goal, cancel_callback=self.on_cancel, callback_group=self.cb)
         self.get_logger().info(f"{len(self.landmarks.load())} landmarks from {self.landmarks.file}; "
                                f"active map {self.maps.active()}")
+
+    # ---- the arm over the footprint
+    def _on_arm(self, m: String):
+        try:
+            self._arm = (json.loads(m.data), time.monotonic())
+        except ValueError:
+            pass
+
+    def _arm_state(self):
+        state, t = self._arm
+        return state if state is not None and time.monotonic() - t < 2.0 else None
+
+    def stow_arm(self, handle, feedback) -> tuple[bool, str]:
+        """The arm to its travel pose when it is outside the footprint. (True, "") when there is nothing to do."""
+        st = self._arm_state()
+        if st is None or not st.get("locked", st.get("outside")):
+            return True, ""
+        if not st.get("known", True):
+            return False, st.get("note") or "the arm's position is not known"
+        feedback.nav_state = "stowing the arm"
+        handle.publish_feedback(feedback)
+        self.get_logger().info(f"the {st.get('part', 'arm')} is {100 * float(st.get('by_m', 0.0)):.0f} cm outside the footprint: to the travel pose first")
+        if not self.stow.wait_for_service(timeout_sec=3.0):
+            return False, "no /arm/go_travel service (is the arm unit running?)"
+        res = self.stow.call(Trigger.Request())
+        if not res.success:
+            return False, res.message
+        end = time.monotonic() + 4.0
+        while time.monotonic() < end:
+            st = self._arm_state()
+            if st is not None and not st.get("locked", st.get("outside")):
+                return True, "stowed"
+            time.sleep(0.1)
+        return False, "the travel pose did not bring the arm inside the footprint"
 
     # ---- goal gating
     def on_goal(self, goal: GoToLandmark.Goal):
@@ -199,6 +240,11 @@ class GoToLandmarkServer(Node):
         if not self.nav.wait_for_server(timeout_sec=5.0):
             return self._finish(handle, result, False, "nav2_unavailable")
 
+        feedback = GoToLandmark.Feedback()
+        ok, why = self.stow_arm(handle, feedback)
+        if not ok:
+            return self._finish(handle, result, False, f"arm_not_stowed: {why}")
+
         target = NavigateToPose.Goal()
         target.pose.header.frame_id = self.map_frame
         target.pose.header.stamp = self.get_clock().now().to_msg()
@@ -207,8 +253,6 @@ class GoToLandmarkServer(Node):
         z, w = _quat_z(float(lm.get("yaw", 0.0)))
         target.pose.pose.orientation.z = z
         target.pose.pose.orientation.w = w
-
-        feedback = GoToLandmark.Feedback()
 
         def on_feedback(fb):
             feedback.distance_remaining_m = float(fb.feedback.distance_remaining)

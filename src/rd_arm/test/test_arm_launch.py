@@ -145,14 +145,27 @@ class TestArm(unittest.TestCase):
         import yaml
         poses = yaml.safe_load(open(get_package_share_directory('rd_arm') + '/config/poses.yaml'))['poses']
         home = self.joints()
-        # 1. the wave, then MoveIt plans the return to the transport pose (a real plan through the keepout scene)
-        msg = self._wave('transport', home)
-        self.assertIn('returned to transport', msg)
-        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), poses['transport'])), 0.05, 'not at transport')
-        # 2. from transport: MoveIt plans the approach to the recording's start, then the return home
+        # 1. the wave, then MoveIt plans the return to the travel pose (a real plan through the keepout scene)
+        msg = self._wave('travel', home)
+        self.assertIn('returned to travel', msg)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), poses['travel'])), 0.05, 'not at the travel pose')
+        # 2. from the travel pose a wave that asks for home goes back to where it started: the arm was stowed for
+        #    driving, and home is behind the robot, outside its footprint
         msg = self._wave('home', self.joints())
-        self.assertIn('returned to home', msg)
-        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), home)), 0.05, 'did not return home')
+        self.assertIn('returned to start', msg)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), poses['travel'])), 0.05, 'the stowed arm did not go back to the travel pose')
+        # 3. the two planned moves by name: home, and back to the travel pose
+        go_home = self.node.create_client(Trigger, '/arm/go_home')
+        go_travel = self.node.create_client(Trigger, '/arm/go_travel')
+        self.assertTrue(go_travel.wait_for_service(timeout_sec=10))
+        r = self.call(go_home, Trigger.Request(), timeout=60)
+        self.assertTrue(r.success, r.message)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), home)), 0.05, 'did not go home')
+        r = self.call(go_travel, Trigger.Request(), timeout=60)
+        self.assertTrue(r.success, r.message)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), poses['travel'])), 0.05, 'did not reach the travel pose')
+        r = self.call(go_home, Trigger.Request(), timeout=60)
+        self.assertTrue(r.success, r.message)
 
     def test_5_stream(self):
         r = self.call(self.stream, SetBool.Request(data=True))

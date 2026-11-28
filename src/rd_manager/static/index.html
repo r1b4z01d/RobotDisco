@@ -41,6 +41,12 @@
       </span>
     </div>
   </header>
+  <!-- the arm guard: shown while the base is locked because the arm is outside the footprint (rd_base/arm_guard.py) -->
+  <div id="arm-guard-bar" class="guard-bar" hidden>
+    <span id="arm-guard-text"></span>
+    <button id="arm-guard-stow" class="btn tiny primary" title="move the arm to its travel pose, over the base (a planned move)">Stow arm</button>
+    <button id="arm-guard-override" class="btn tiny" title="let the base drive with the arm out for ten minutes: for a robot whose arm cannot move">Drive anyway (10 min)</button>
+  </div>
 
   <main>
     <!-- ===== Datasets view ===== -->

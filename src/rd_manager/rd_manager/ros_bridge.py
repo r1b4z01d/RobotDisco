@@ -292,6 +292,12 @@ class RosBridge:
         self.power_client = n.create_client(ArmPower, "/arm/power", callback_group=self.cb)
         self.stream_client = n.create_client(SetBool, "/arm/stream", callback_group=self.cb)
         self.home_client = n.create_client(Trigger, "/arm/go_home", callback_group=self.cb)
+        # the arm over the footprint (rd_base/arm_guard.py): its state, the move to the travel pose, "drive anyway"
+        from std_srvs.srv import SetBool as _SetBool
+        self.travel_client = n.create_client(Trigger, "/arm/go_travel", callback_group=self.cb)
+        self.override_client = n.create_client(_SetBool, "/arm/drive_override", callback_group=self.cb)
+        self.arm_guard = (None, 0.0)
+        n.create_subscription(String, "/arm/footprint_state", lambda m: setattr(self, "arm_guard", (m.data, time.time())), 5, callback_group=self.cb)
         # the SpaceMouse teleop and its recorder (rd_vla teleop.py): its state once a second, its services
         self.teleop = None
         n.create_subscription(String, "/teleop/state", lambda m: setattr(self, "teleop", (m.data, time.time())), 10, callback_group=self.cb)
@@ -653,9 +659,41 @@ class RosBridge:
         self.published = {"type": "halt", "did": did, "t": time.time()}
         return did
 
+    def arm_guard_state(self) -> dict:
+        """{running, known, outside, locked, part, by_m, override_s, note}: running false = no guard (the rig, or it is off)."""
+        raw, t = self.arm_guard
+        if raw is None or time.time() - t > 2.0:
+            return {"running": False, "locked": False}
+        try:
+            return {"running": True, **json.loads(raw)}
+        except ValueError:
+            return {"running": False, "locked": False}
+
+    def stow_arm(self) -> dict:
+        """The arm to its travel pose (a planned move), then what the guard says."""
+        r = self.call_trigger(self.travel_client, timeout=3.0)
+        end = time.time() + 4.0
+        while r.get("success") and time.time() < end and self.arm_guard_state().get("locked"):
+            time.sleep(0.1)
+        return {**r, "guard": self.arm_guard_state()}
+
+    def drive_override(self, on: bool) -> dict:
+        from std_srvs.srv import SetBool
+        if not self.override_client.wait_for_service(timeout_sec=2.0):
+            return {"success": False, "message": "no /arm/drive_override service (is the base unit's arm guard running?)"}
+        r = self.override_client.call(SetBool.Request(data=bool(on)))
+        return {"success": r.success, "message": r.message}
+
     def publish_goal(self, x: float, y: float, yaw: float) -> dict:
         from geometry_msgs.msg import PoseStamped
         from nav2_msgs.action import NavigateToPose
+        g0 = self.arm_guard_state()
+        if g0.get("locked"):            # the base would not move: the arm goes to its travel pose first
+            if not g0.get("known", True):
+                raise RuntimeError(f"the base is locked: {g0.get('note') or 'the arm position is not known'}")
+            r = self.stow_arm()
+            if not r.get("success") or r["guard"].get("locked"):
+                raise RuntimeError(f"the arm could not be stowed for the drive: {r.get('message')}")
         g = PoseStamped()
         g.header.frame_id = "map"
         g.header.stamp = self.node.get_clock().now().to_msg()
