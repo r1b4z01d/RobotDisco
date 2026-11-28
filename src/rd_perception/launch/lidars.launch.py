@@ -45,7 +45,7 @@ def generate_launch_description():
     merged = [t for t, cfg in (('/rp_s1_lidar/scan_filtered', s1_cfg), ('/rp_s2e_lidar/scan_filtered', s2e_cfg), ('/velodyne/scan', velo_cfg))
               if cfg.get('in_map_matching', True) and cfg.get('enabled', True)]
 
-    s1_nodes = [
+    rplidar_s1_nodes = [
         Node(package='rplidar_ros', executable='rplidar_node', name='rplidar_s1_node', output='screen',
              respawn=True, respawn_delay=3.0, condition=real(s1),   # the CP2102 re-enumerates on a USB hiccup
              parameters=[{'channel_type': 'serial', 'serial_port': str(s1_cfg['serial_port']),
@@ -59,6 +59,27 @@ def generate_launch_description():
              remappings=[('/scan', '/rp_s1_lidar/scan'), ('/scan_filtered', '/rp_s1_lidar/scan_filtered')],
              parameters=[os.path.join(share, 'config', 's1_filter.yaml'), sim_time], arguments=quiet),
     ]
+    # The front slot's other unit: a Hokuyo URG (robot.yaml sensors.rplidar_s1.driver: hokuyo_urg). It publishes into
+    # the same topics, in its own frame, which a static transform places on the robot (`mount`); it needs no range
+    # correction, so its scan goes straight to the filter chain.
+    if str(s1_cfg.get('driver', 'rplidar')) == 'hokuyo_urg':
+        import math
+        mount = s1_cfg.get('mount') or {}
+        frame = str(s1_cfg.get('frame', 'front_lidar'))
+        half = math.radians(float(s1_cfg.get('fov_deg', 240)) / 2.0)
+        s1_nodes = [
+            Node(package='urg_node', executable='urg_node_driver', name='hokuyo_front_node', output='screen',
+                 respawn=True, respawn_delay=3.0, condition=real(s1),
+                 parameters=[{'serial_port': str(s1_cfg['serial_port']), 'laser_frame_id': frame,
+                              'angle_min': -half, 'angle_max': half, 'publish_intensity': False}],
+                 remappings=[('scan', 'rp_s1_lidar/scan')]),
+            Node(package='tf2_ros', executable='static_transform_publisher', name='front_lidar_tf', condition=real(s1),
+                 arguments=['--x', str(mount.get('x', 0.21)), '--y', str(mount.get('y', 0.0)), '--z', str(mount.get('z', 0.14)),
+                            '--yaw', str(mount.get('yaw', 0.0)), '--frame-id', 'base_link', '--child-frame-id', frame, *quiet]),
+            rplidar_s1_nodes[-1],                        # the same filter chain (the body outline is in base_link)
+        ]
+    else:
+        s1_nodes = rplidar_s1_nodes
     s2e_nodes = [
         Node(package='rplidar_ros', executable='rplidar_node', name='rplidar_s2e_node', output='screen',
              respawn=True, respawn_delay=3.0, condition=real(s2e),

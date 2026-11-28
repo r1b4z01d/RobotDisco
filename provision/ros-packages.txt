@@ -29,6 +29,7 @@ ros-jazzy-robot-localization
 # sensors (rd_perception)
 ros-jazzy-realsense2-camera
 ros-jazzy-realsense2-description
+ros-jazzy-urg-node            # the front lidar since 2026-11-28: a Hokuyo URG-04LX-UG01 on USB
 # NOT ros-jazzy-rplidar-ros: that is the old packaged driver (2.1.0, rplidar_composition only, no Ethernet). The S1 and
 # the S2E run Slamtec's own driver, built in the workspace from vendor/rplidar_ros (v1's submodule, same commit).
 ros-jazzy-velodyne

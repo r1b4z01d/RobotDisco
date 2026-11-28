@@ -1228,14 +1228,8 @@ async function voiceEchoPoll() {
   if (Date.now() > voiceEcho.until) { clearInterval(voiceEcho.timer); voiceEcho.timer = null; return; }
   try { voiceEchoRender(await api("/api/voice")); } catch (e) { /* keep the last echo */ }
 }
-// ---- the way in to the Backdoor (the dev tools page): hold the "Robot Disco V5" title for five seconds
-{
-  const brand = document.querySelector(".brand"); let hold = null;
-  const cancel = () => { clearTimeout(hold); hold = null; };
-  brand.addEventListener("pointerdown", (e) => { if (e.button) return; cancel(); hold = setTimeout(() => showView("backdoor"), 5000); });
-  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) brand.addEventListener(ev, cancel);
-  brand.addEventListener("contextmenu", (e) => e.preventDefault());      // a long press on a touch screen
-}
+// ---- the way in to the Backdoor (the dev tools page): a click on the "Robot Disco V5" title
+document.querySelector(".brand").addEventListener("click", () => showView("backdoor"));
 
 // ---- music: what is playing and pause / next / previous, beside the say box
 function showMusic(m) {

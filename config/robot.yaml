@@ -93,21 +93,19 @@ sensors:
   velodyne:
     ip: 192.168.11.46
     port: 2368
-  rplidar_s1:                     # front, serial over a CP2102; by-id, not ttyUSBn (it re-enumerates after a USB drop)
-    serial_port: /dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0
-    baudrate: 256000
-    frame: rp_s1_lidar
-    enabled: false                # 2026-11-25: the unit is off the robot (its USB adapter is gone from the bus) until the Hokuyo replaces
-                                  # it. false = no driver, and the collision monitor and the costmaps do not wait for its scan.
-    in_map_matching: false        # 2026-11-15: reads 7 cm long at 1 m even after the correction below, so it is kept out of the
-                                  # merged scan localisation uses (mapping already uses the back lidar alone). Obstacle avoidance still uses it.
-    # This S1 reads every range too long by an amount that changes between days: +0.33 m on 2026-11-02 (taped box, both
-    # scan modes), nothing on 2026-11-10 after a week switched off. So the error is measured on every scan against the
-    # drive-wheel housings, which the S1 always sees at a known range, and that is what gets ADDED to every range.
-    body_reference:
-      sectors_deg: [[-72, -57], [57, 72]]   # scan-frame angles (the scan's own angle_min..angle_max), left then right housing
-      ranges_m: [0.367, 0.371]              # their true range: 2026-11-10 with the unit reading true (Velodyne agreed)
-    range_offset_m: -0.33         # ADDED to every range only while the reference cannot measure (and if it is removed); 0.0 for a healthy unit
+  rplidar_s1:                     # THE FRONT LIDAR's slot. The name is the RPLidar S1's, which sat here until 2026-11-25 and
+                                  # read long (+0.33 m some days, 7 cm at 1 m after a correction): the topics
+                                  # (/rp_s1_lidar/scan, scan_filtered), the collision monitor and the costmaps keep it.
+                                  # Since 2026-11-28 the unit is a Hokuyo URG-04LX-UG01 (USB, 240 degrees, 5.6 m, 10 Hz).
+    driver: hokuyo_urg            # hokuyo_urg (urg_node) | rplidar (the S1: serial_port + baudrate 256000, frame rp_s1_lidar,
+                                  # and its body_reference / range_offset_m correction, in this file's history)
+    serial_port: /dev/serial/by-id/usb-Hokuyo_Data_Flex_for_USB_URG-Series_USB_Driver-if00
+    frame: front_lidar            # its own frame, placed by `mount` (the S1's rp_s1_lidar frame in the URDF faces backwards)
+    mount: {x: 0.21, y: 0.0, z: 0.14, yaw: 0.0}   # in base_link. Facing forward, checked 2026-11-28 against the other lidars
+                                  # (open ahead, the wheel housings beyond +-60 degrees). x / z are the S1's: NOT measured.
+    fov_deg: 240
+    enabled: true                 # false = no driver, and the collision monitor and the costmaps do not wait for its scan
+    in_map_matching: true         # in the merged scan localisation uses
   rplidar_s2e:                    # back, Ethernet (UDP)
     ip: 192.168.11.2
     udp_port: 8089
