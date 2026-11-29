@@ -284,6 +284,16 @@ class MusicWithFallback:
         self.active = self.local
         return self.local.play(query)
 
+    def play_local(self, query: str = "") -> str:
+        """The local folder, asked for by name ("... from your local music"): Plex stops if it was the one playing."""
+        if self.active is self.plex:
+            try:
+                self.plex.stop(quiet=True)
+            except (OSError, ET.ParseError):
+                pass
+        self.active = self.local
+        return self.local.play(query)
+
     def _on(self, name: str, *a, **k):
         target = self.active or self.local
         try:

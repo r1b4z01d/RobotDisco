@@ -233,3 +233,33 @@ def test_panels_show_geq_while_music_plays_and_go_back(tmp_path):
     segs[0]["fx"] = segs[1]["fx"] = 139
     mem.unlink(); p3 = MusicPanels("wled", "GEQ", memory=mem, http=http)
     p3.update(True); p3.update(False); assert [s["fx"] for s in segs] == [139, 139]    # GEQ by the user's own choice: left alone
+
+
+def test_play_from_your_local_music_plays_the_robots_own_folder(tmp_path):
+    """"play carl from your local music" is carl.mp3 in the robot's folder, even with Plex answering; "play carl" is Plex."""
+    from rd_voice.brain import split_local
+    from rd_voice.plexamp import MusicWithFallback
+    for name in ("carl.mp3", "03 Watercolour (deadmau5 remix).flac"):
+        (tmp_path / name).write_bytes(b"x")
+    local = MusicSkill(music_dir=str(tmp_path), player_cmd=["true"])
+
+    class Plex:
+        asked, stopped = [], 0
+
+        def available(self): return True
+        def play(self, q=""): self.asked.append(q); return f"Playing {q or 'music'} from Plex."
+        def stop(self, quiet=False): Plex.stopped += 1; return ""
+        def is_playing(self, fresh=False): return False
+
+    plex = Plex()
+    b = Brain(WeatherSkill(), NewsSkill(), HomeAssistantSkill(), MusicWithFallback(plex, local), ClockSkill(),
+              navigator=FakeNav(), llm_enabled=False, llm_backend="none")
+    assert b.handle("play carl") == "Playing carl from Plex." and plex.asked == ["carl"]
+    assert b.handle("play carl from your local music") == "Playing carl." and plex.asked == ["carl"]      # Plex was not asked again
+    assert plex.stopped == 1 and local.now_playing.endswith("carl.mp3")                                    # and stopped: it was playing
+    assert b.handle("play watercolour from the local folder") == "Playing Watercolour (deadmau5 remix)."
+    assert b.handle("play some local music").startswith("Playing ")
+    assert b.handle("play nothing like this locally") == "I couldn't find nothing like this in my music."
+    assert split_local("carl from your local music") == ("carl", True) and split_local("music from boards of canada")[1] is False
+    assert split_local("local music") == ("", True) and split_local("carl locally") == ("carl", True)
+    local.stop(quiet=True)

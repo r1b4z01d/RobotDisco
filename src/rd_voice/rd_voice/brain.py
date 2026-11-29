@@ -43,8 +43,9 @@ TOOL_SPECS = [
     ("home_assistant", "Control or query a smart-home device through Home Assistant.",
      {"action": {"type": "string", "description": "turn_on, turn_off, toggle, open, close, lock, unlock or status"},
       "target": {"type": "string", "description": "the device as the person said it, e.g. kitchen light"}}, ["action", "target"]),
-    ("play_music", "Play music from the robot's local library.",
-     {"query": {"type": "string", "description": "song, album or artist words; empty for random"}}, []),
+    ("play_music", "Play music: from the music library, or from the robot's own local folder when the person asks for local music.",
+     {"query": {"type": "string", "description": "song, album or artist words; empty for random"},
+      "local": {"type": "boolean", "description": "true only when the person asks for the robot's local music / local folder"}}, []),
     ("stop_music", "Stop the music.", {}, []),
     ("music_control", "Skip to the next song, go back to the previous one, or say what is playing.",
      {"action": {"type": "string", "description": "next, previous or now_playing"}}, ["action"]),
@@ -120,6 +121,22 @@ _R_PREV = re.compile(_PRE_ANY + r"(?:(?:go\s+)?back(?:\s+(?:one|a)\s+(?:song|tra
 _R_NOW = re.compile(_PRE_ANY + r"(?:what(?:'s| is)\s+(?:this|playing|this song|the song|that song|this track|that|on)(?:\s+(?:song|called|now))?|what\s+(?:song|track)\s+is\s+(?:this|that|playing)"
                     r"|who\s+(?:is\s+this|sings\s+this|is\s+singing|plays\s+this)|what\s+am\s+i\s+listening\s+to|now\s+playing|name\s+(?:this|that|the)\s+(?:song|track))" + _POST_ANY)
 _PLAYING_ONLY = re.compile(r"^(?:skip|next|back|go back|play something else|play anything else|another song|what is this|what's this|who is this|what's that|what is that|what's on|what is on|start over|replay)[.!?]*$")
+# "play carl from your local music": the robot's own folder (~/Music, which is also its network share), not Plex.
+# The words that say so are taken off the end of the request; "play local music" by itself shuffles the folder.
+_R_LOCAL_TAIL = re.compile(r"\s*,?\s*(?:(?:from|off|out of|in|on|using)\s+(?:(?:your|the|my|our)\s+)?(?:own\s+)?local"
+                           r"(?:\s+(?:music|songs?|tracks?|files?|folder|library|collection|drive|share|storage))*|locally)\s*$")
+_R_LOCAL_ONLY = re.compile(r"^(?:(?:your|the|my|our)\s+)?(?:own\s+)?local(?:\s+(?:music|songs?|tracks?|files?|folder|library|collection))?$")
+
+
+def split_local(what: str) -> tuple:
+    """("carl from your local music") -> ("carl", True); ("local music") -> ("", True); anything else -> (what, False)."""
+    what = what.strip()
+    if _R_LOCAL_ONLY.match(what):
+        return "", True
+    cut = _R_LOCAL_TAIL.sub("", what)
+    return (cut.strip(), True) if cut != what else (what, False)
+
+
 _R_PLAY = re.compile(r"^(?:please\s+)?(?:can you\s+)?play\s+(?:some\s+|me\s+some\s+)?(.*?)(?:\s+please)?[.!?]*$")
 # --- speaker volume -----------------------------------------------------------------
 _VOL = r"(?:the\s+|your\s+|my\s+)?(?:speaker\s+|sound\s+|audio\s+|voice\s+|music\s+|tts\s+)?volume"
@@ -622,10 +639,10 @@ class Brain:
             return self.home.turn(m.group(1), "toggle")
         m = _R_PLAY.match(t)
         if m:
-            q = m.group(1).strip()
+            q, local = split_local(m.group(1))
             q = re.sub(r"^(music|a song|something|songs|anything)$", "", q).strip()
             q = re.sub(r"^(music|songs?)\s+(by|from)\s+", "", q)
-            return self.music.play(q)
+            return self.play_local(q) if local else self.music.play(q)
         m = _R_TIME.match(t)
         if m:
             return self.clock.time()
@@ -670,6 +687,10 @@ class Brain:
                 return self.news.headlines(count=n or 4)
         return None
 
+    def play_local(self, query: str = "") -> str:
+        """From the robot's own music folder, whatever else there is to play from (a plain local player has no other)."""
+        return getattr(self.music, "play_local", self.music.play)(query)
+
     def music_action(self, action: str) -> str:
         a = (action or "").strip().lower().replace(" ", "_")
         if a in ("next", "skip", "next_song"):
@@ -701,7 +722,8 @@ class Brain:
                 action, target = str(a.get("action", "")), str(a.get("target", ""))
                 return self.home.state_of(target) if action.lower() == "status" else self.home.turn(target, action)
             if name == "play_music":
-                return self.music.play(str(a.get("query", "")))
+                q, said_local = split_local(str(a.get("query", "")))
+                return self.play_local(q) if (a.get("local") in (True, "true", "True", 1) or said_local) else self.music.play(q)
             if name == "stop_music":
                 return self.music.stop()
             if name == "music_control":
