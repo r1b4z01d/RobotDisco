@@ -315,6 +315,18 @@ phase_sysctl() {
   # wants a larger buffer for point clouds: net.core.rmem_max.
   # the last line lets the manager (user rd) serve the console on port 80 beside 8092: http://<robot>/
   printf 'net.core.rmem_max=8388608\nnet.core.rmem_default=8388608\nnet.ipv4.ip_unprivileged_port_start=80\n' | sudo tee /etc/sysctl.d/60-robot-disco.conf >/dev/null
+  # The local music folder as a network share (no password, the robot's Wi-Fi and the home network only: Bryan,
+  # 2026-11-29): smb://<robot>/music. provision/samba-music.conf is the share; samba's domain-controller unit is not wanted.
+  if apt_install samba >/dev/null 2>&1; then
+    mkdir -p "$HOME/Music"
+    if ! grep -q "BEGIN robot disco" /etc/samba/smb.conf; then
+      { echo; echo "# BEGIN robot disco"; cat "$HERE/samba-music.conf"; echo "# END robot disco"; } | sudo tee -a /etc/samba/smb.conf >/dev/null
+    fi
+    sudo systemctl disable --now samba-ad-dc >/dev/null 2>&1 || true
+    sudo systemctl enable --now smbd >/dev/null 2>&1 && sudo systemctl restart smbd || warn "the music share (smbd) did not start"
+  else
+    warn "samba not installed: no music share"
+  fi
   # Ubuntu's update notifier starts update-manager a few minutes after login, and on the robot it sat at a full core
   # (2026-11-20). Nobody reads its window there: its autostart entry is switched off for this user.
   if [ -f /etc/xdg/autostart/update-notifier.desktop ]; then
