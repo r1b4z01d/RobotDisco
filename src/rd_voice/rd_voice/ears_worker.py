@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -185,6 +186,27 @@ class Segmenter:
 # ---------------------------------------------------------------------------
 # Whisper
 # ---------------------------------------------------------------------------
+# The prompt that biases Whisper towards the wake phrase is also what it writes down when it is handed noise: with
+# "Robot Disco, turn on the kitchen light. Robot Disco, what's the weather?" the robot switched the kitchen light on
+# by itself, most often on the first sound after it started (six times in the log, 2026-11-29). So the prompt's
+# sentences are ones nobody says and nothing acts on, and a transcript that is only the prompt come back is dropped.
+INITIAL_PROMPT = "Robot Disco, testing. Robot Disco, one two three."
+
+
+def _words(s: str) -> list:
+    return re.sub(r"[^a-z0-9' ]+", " ", s.lower()).split()
+
+
+def prompt_echo(text: str, prompt: str) -> bool:
+    """True when a transcript is the prompt itself, one of its sentences, or its start: Whisper echoing, not speech."""
+    t = _words(text)
+    if not t or not prompt:
+        return False
+    sentences = [w for w in (_words(s) for s in re.split(r"[.!?]+", prompt)) if w]
+    whole = [w for s in sentences for w in s]
+    return t in sentences or t == whole or (len(t) > len(sentences[0]) and whole[:len(t)] == t)
+
+
 class Transcriber:
     def __init__(self, model: str, device: str, compute_type: str, threads: int, language: str,
                  initial_prompt: str, beam_size: int):
@@ -249,6 +271,9 @@ class Ears:
             emit(event="error", error=f"asr: {type(e).__name__}: {e}")
             return
         ms = (time.perf_counter() - t0) * 1000.0
+        if prompt_echo(text, self.args.initial_prompt):
+            emit(event="discarded", seconds=round(len(audio) / RATE, 2), asr_ms=round(ms), reason="prompt echo", text=text)
+            return
         if text:
             emit(event="utterance", text=text, seconds=round(len(audio) / RATE, 2), asr_ms=round(ms), rms=round(rms, 4))
         else:
@@ -360,8 +385,8 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--language", default="en")
     ap.add_argument("--beam-size", type=int, default=2)
-    ap.add_argument("--initial-prompt", default="Robot Disco, turn on the kitchen light. Robot Disco, what's the weather?",
-                    help="biases spelling toward the wake phrase and typical commands")
+    ap.add_argument("--initial-prompt", default=INITIAL_PROMPT,
+                    help="biases spelling toward the wake phrase; its sentences are dropped when Whisper echoes them")
     ap.add_argument("--source", default="", help="pulse source name (substring); default: a USB mic, else default source")
     ap.add_argument("--min-rms", type=float, default=0.012)
     ap.add_argument("--ratio", type=float, default=3.0)

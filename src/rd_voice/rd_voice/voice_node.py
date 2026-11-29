@@ -265,6 +265,9 @@ class VoiceNode(Node):
             if text and not self.mic_muted:
                 self.pub_heard.publish(String(data=text))
                 self.handle_transcript(text)
+        elif kind == "discarded" and ev.get("reason"):
+            # Whisper wrote its own prompt down instead of what was said (noise does that): not a command
+            self.get_logger().info(f"ears: dropped {ev.get('text')!r} ({ev.get('reason')})")
         elif kind == "error":
             self.get_logger().warn(f"ears: {ev.get('error')}")
 

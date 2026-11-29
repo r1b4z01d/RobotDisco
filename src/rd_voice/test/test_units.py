@@ -263,3 +263,18 @@ def test_play_from_your_local_music_plays_the_robots_own_folder(tmp_path):
     assert split_local("carl from your local music") == ("carl", True) and split_local("music from boards of canada")[1] is False
     assert split_local("local music") == ("", True) and split_local("carl locally") == ("carl", True)
     local.stop(quiet=True)
+
+
+def test_whisper_echoing_its_prompt_is_not_a_command():
+    """Noise makes Whisper write its prompt down. The old prompt held "turn on the kitchen light", and the robot did."""
+    from rd_voice.ears_worker import INITIAL_PROMPT, prompt_echo
+    assert "light" not in INITIAL_PROMPT.lower() and "weather" not in INITIAL_PROMPT.lower()
+    assert INITIAL_PROMPT.lower().startswith("robot disco")              # it still carries the wake phrase's spelling
+    for echo in ("Robot Disco, testing.", "robot disco testing", "Robot Disco, one two three.", "Robot Disco, one, two, three!",
+                 "Robot Disco, testing. Robot Disco, one two three.", "Robot Disco, testing. Robot Disco"):
+        assert prompt_echo(echo, INITIAL_PROMPT), echo
+    for speech in ("Robot Disco", "Robot Disco, turn on the kitchen light", "Robot Disco, play carl from your local music",
+                   "Robot Disco, testing the microphone", "one two three", ""):
+        assert not prompt_echo(speech, INITIAL_PROMPT), speech
+    old = "Robot Disco, turn on the kitchen light. Robot Disco, what's the weather?"
+    assert prompt_echo("Robot Disco, turn on the kitchen light.", old)   # what kept happening, had the check been there
