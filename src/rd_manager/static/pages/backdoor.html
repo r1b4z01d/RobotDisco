@@ -79,6 +79,30 @@
   </div>
   <pre id="policy" class="mono"></pre>
 </div>
+<div class="card">
+  <div class="row"><b>Odometry check</b> <span id="odo-mult" class="mono muted">…</span></div>
+  <div class="row">
+    <input id="odo-dist" type="number" value="2" step="0.5" min="-6" max="6" style="width:64px" title="metres; negative = backwards"> m at
+    <input id="odo-speed" type="number" value="0.2" step="0.05" min="0.1" max="0.4" style="width:64px"> m/s
+    <button class="primary" onclick="odo({cmd: 'straight', distance: +$('odo-dist').value, speed: +$('odo-speed').value})">Drive straight</button>
+    <span class="muted">then taped</span> <input id="odo-taped" type="number" step="0.001" style="width:84px" placeholder="1.962"> m
+    <button onclick="odo({cmd: 'taped', value: +$('odo-taped').value})">Use</button>
+    <button id="odo-lidar" onclick="odo({cmd: 'taped', source: 'lidar'})" title="no tape at hand: take the lidars' own figure for the distance (good to a centimetre or two)">Use the lidars' figure</button>
+  </div>
+  <div class="row">
+    <input id="odo-turns" type="number" value="2" step="1" min="-10" max="10" style="width:64px" title="whole turns; negative = clockwise"> turns at
+    <input id="odo-wspeed" type="number" value="0.4" step="0.1" min="0.2" max="0.5" style="width:64px"> rad/s
+    <button class="primary" onclick="odo({cmd: 'spin', turns: +$('odo-turns').value, speed: +$('odo-wspeed').value})">Spin</button>
+    <button class="danger" onclick="odo({cmd: 'stop'})">STOP</button>
+    <button id="odo-apply" onclick="odoApply()" disabled>Apply and restart the base</button>
+    <button onclick="if (confirm('Put all three multipliers back to 1.0?')) odo({cmd: 'reset'})">Reset</button>
+    <span id="odo-phase" class="mono muted"></span>
+  </div>
+  <pre id="odo-lines" class="mono" style="max-height:220px;white-space:pre-wrap"></pre>
+  <div class="muted">The robot drives by its wheels alone, with nothing steering it: give it 3 m of clear floor for the straight run and room to turn for the spin.
+    Straight: mark the floor at a point on the robot, run, tape from the mark to that point, type it in, Use. Spin: the lidars measure it against the walls.
+    Do both, then Apply once. The stop zone, the arm guard, HALT and the gamepad all still work.</div>
+</div>
 <div class="card"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
   <span id="ask-echo" class="mono muted"></span></div>
 <div class="row"><b>Say</b> <input id="say" placeholder="something to say" size="40"><button onclick="post('/api/say', {text: $('say').value})">Say</button>
@@ -106,6 +130,27 @@ async function askRobot(ev) {
     else if (Date.now() > until) clearInterval(askTimer);
   }, 1000);
 }
+async function odo(body) { await post("/api/odom_check", body); odoRefresh(); }
+async function odoApply() {
+  const s = await fetch("/api/odom_check").then((r) => r.json()).catch(() => ({}));
+  const has = s.proposal && Object.keys(s.proposal).length;
+  if (!confirm((has ? "Write the proposed values and restart" : "Restart") + " the base? It stops for about half a minute and the robot needs its pose set again.")) return;
+  if (has) { await post("/api/odom_check", { cmd: "apply" }); await new Promise((r) => setTimeout(r, 600)); }
+  await post("/api/services/restart_base", {});
+}
+async function odoRefresh() {
+  const s = await fetch("/api/odom_check").then((r) => r.json()).catch(() => ({ lines: ["manager unreachable"] }));
+  const f = (m) => m ? `left ${m.left_wheel_radius_multiplier.toFixed(4)} · right ${m.right_wheel_radius_multiplier.toFixed(4)} · separation ${m.wheel_separation_multiplier.toFixed(4)}` : "";
+  $("odo-mult").textContent = s.running ? `the wheels use: ${f(s.live)}${s.restart_needed ? "   (the file holds other values: restart the base)" : ""}` : "not running";
+  $("odo-lines").textContent = (s.lines || []).join("\n");
+  $("odo-phase").textContent = s.running ? `${s.phase}${s.busy ? " " + Math.round((s.progress || 0) * 100) + " %" : ""}${s.locked ? " · base locked (arm out)" : ""}` : "";
+  const has = s.proposal && Object.keys(s.proposal).length;
+  $("odo-apply").disabled = !(has || s.restart_needed) || !!s.busy;
+  $("odo-apply").textContent = has || !s.restart_needed ? "Apply and restart the base" : "Restart the base";
+  $("odo-apply").classList.toggle("primary", !!(has || s.restart_needed));
+  $("odo-lidar").disabled = s.lidar_m == null;
+  $("odo-lidar").textContent = s.lidar_m == null ? "Use the lidars' figure" : `Use the lidars' figure (${Math.abs(s.lidar_m).toFixed(3)} m)`;
+}
 async function power(cmd) { const d = await post("/api/arm/power", { command: cmd }); $("arm-status").textContent = `${d.robot_mode || "?"} / ${d.safety_status || "?"} — ${d.message || ""}`; }
 async function runPolicy() { await post("/api/policy/run", { task: $("task").value, checkpoint: $("ckpt").value, max_seconds: +$("seconds").value, done_when: $("done").value, record: $("record").checked }); }
 async function refresh() {
@@ -122,5 +167,6 @@ async function refresh() {
 }
 fetch("/api/models").then((r) => r.json()).then((m) => { for (const r of m.runs || []) { const o = document.createElement("option"); o.value = r.run; o.textContent = `${r.run} (${r.last || "?"})`; $("ckpt").append(o); } }).catch(() => {});
 refresh(); setInterval(refresh, 1000);
+odoRefresh(); setInterval(odoRefresh, 700);
 </script>
 <script src="/static/hand.js?v=1"></script></main></body></html>

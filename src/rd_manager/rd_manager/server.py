@@ -508,6 +508,18 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(503, "no ROS")
         return _run(B.drive_override, bool(body.get("on", True)))
 
+    @app.get("/api/odom_check")
+    def api_odom_check():
+        """The odometry check (rd_base/odom_check.py): its phase, what it measured, what it proposes, what the wheels use."""
+        return B.odom_check_state() if B else {"running": False, "lines": ["no ROS"]}
+
+    @app.post("/api/odom_check")
+    def api_odom_check_cmd(body: dict = Body(...)):
+        """{cmd: straight | spin | taped | apply | reset | stop, ...}: a measured move of the base, or what to do with its result."""
+        if not B:
+            raise HTTPException(503, "no ROS")
+        return _run(B.odom_check_cmd, body)
+
     @app.post("/api/arm/stream")
     def api_arm_stream(body: dict = Body(...)):
         return B.set_stream(bool(body.get("on"))) if B else {"success": False, "message": "no ROS"}

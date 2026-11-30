@@ -7,6 +7,12 @@ twist_mux:
         topic: cmd_vel_nav
         timeout: 0.5
         priority: 10
+      # The odometry check (rd_base/odom_check.py): a measured move by the wheels alone. Above navigation, below both
+      # hands; like every source it still passes the collision monitor and the arm guard's lock.
+      calibration:
+        topic: cmd_vel_cal
+        timeout: 0.5
+        priority: 50
       # The browser drive pad (rd_manager). Below the physical joystick on purpose: grabbing the 8BitDo
       # always overrides whoever drives from a browser. 0.5 s is the last of three watchdogs.
       web:

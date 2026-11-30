@@ -8,7 +8,7 @@ ros2 launch rd_base base.launch.py                                  # robot
 ros2 launch rd_base base.launch.py sim_mode:=true joystick:=false   # rig
 ```
 
-Velocity path: `cmd_vel_joy` (100) / `cmd_vel_web` (90) / `cmd_vel_nav` (10) → twist_mux → `cmd_vel_raw` →
+Velocity path: `cmd_vel_joy` (100) / `cmd_vel_web` (90) / `cmd_vel_cal` (50) / `cmd_vel_nav` (10) → twist_mux → `cmd_vel_raw` →
 collision_monitor (stop / slowdown polygons fed by `/rp_s1_lidar/scan_filtered` and `/rp_s2e_lidar/scan_filtered`)
 → `/diff_cont/cmd_vel` → diff_cont → wheels, `/diff_cont/odom`, `odom → base_link`. Every cmd_vel topic is
 `geometry_msgs/TwistStamped`: Jazzy's twist_mux 4.5 speaks nothing else, so the controller, the collision monitor,
@@ -43,7 +43,25 @@ on UDP 8889 and publishes `sensor_msgs/BatteryState` on `/battery` once a second
 five minutes while critical (held 10 s first, so a sag while the motors start does not count). The console's header
 and the voice assistant ("how is your battery") read `/battery`.
 
+`odom_check` measures the wheel odometry and proposes its correction (the console's Backdoor page, *Odometry check*).
+It drives one of two moves by the wheels alone, with nothing steering, on its own input of the velocity mux
+(`cmd_vel_cal`: both hands override it, and the collision monitor and the arm guard still apply):
+
+- **Straight**, so many metres. The truth is a tape measure, typed in afterwards (or the lidars' own figure when no
+  tape is at hand); the lidars give the heading drift. Result: the two wheel radius multipliers.
+- **Spin**, whole turns in place. The truth is the lidars: the scan after the spin is laid over the scan before it,
+  and what is left over is the odometry's error. Result: the wheel separation multiplier.
+
+Both can be run one after the other and applied together. The three numbers are `diff_drive_controller`'s own
+multipliers; they live in `/mnt/data/odom_calibration.yaml` (`robot.yaml base.odometry_file`: on the data disk, so a
+deploy cannot put old numbers back), `base.launch.py` hands the file to the controller, and because the controller
+reads them only when it is configured, *Apply* restarts the base. Every run is appended to
+`/mnt/data/outputs/odom_check.jsonl`. A file that cannot be read, or holds a value outside 0.7 to 1.3, counts as 1.0:
+the base comes up either way.
+
 Tests (`rig/rig.sh test rd_base`): the YAML contracts, and a launch test on mock hardware that drives the
-robot through the whole velocity path and checks the collision monitor stops it for an object 0.35 m ahead.
+robot through the whole velocity path and checks the collision monitor stops it for an object 0.35 m ahead; the
+arm guard with the mux's lock; and the odometry check on the mock base in a simulated room, where the test makes the
+wheels 1 % and 3 % larger and 4 % further apart than the controller believes and the check has to find all three.
 Only hardware can verify: the RoboClaw link (ttyTHS1 in PIO mode, the probe tools in `provision/tools`),
 wheel direction, the gamepad name and button indices.

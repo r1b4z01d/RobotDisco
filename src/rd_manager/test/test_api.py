@@ -100,6 +100,14 @@ def test_pages_and_static(client):
     assert client.get("/healthz").json()["ros"] is False
 
 
+def test_odometry_check_without_ros(client):
+    """The Backdoor page carries the odometry check; with no ROS it says so and takes no command."""
+    assert client.get("/api/odom_check").json()["running"] is False
+    assert client.post("/api/odom_check", json={"cmd": "straight", "distance": 2.0}).status_code == 503
+    page = client.get("/static/pages/backdoor.html").text
+    assert "Odometry check" in page and "/api/odom_check" in page
+
+
 def test_map_and_pose_without_ros(client):
     m = client.get("/api/map").json()
     assert m["name"] == "demo.yaml" and m["resolution"] == 0.05

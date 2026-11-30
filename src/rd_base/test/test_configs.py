@@ -21,8 +21,9 @@ def test_controllers():
 
 def test_twist_mux_priorities():
     t = load('twist_mux.yaml')['twist_mux']['ros__parameters']['topics']
-    assert t['joystick']['priority'] > t['web']['priority'] > t['navigation']['priority']
-    assert {t[k]['topic'] for k in t} == {'cmd_vel_nav', 'cmd_vel_web', 'cmd_vel_joy'}
+    # both hands beat the odometry check's measured move, which beats navigation
+    assert t['joystick']['priority'] > t['web']['priority'] > t['calibration']['priority'] > t['navigation']['priority']
+    assert {t[k]['topic'] for k in t} == {'cmd_vel_nav', 'cmd_vel_web', 'cmd_vel_joy', 'cmd_vel_cal'}
 
 
 def test_collision_monitor_jazzy_names():

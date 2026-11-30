@@ -138,6 +138,41 @@ class TestManager(unittest.TestCase):
         self.wait_for(lambda: re.search(r'\d', get('/api/voice').get('reply', '')), 20, 'a reply with the time in it')
         self.assertGreater(get('/api/voice')['reply_t'], get('/api/voice')['heard_t'] - 1)
 
+    def test_7_odometry_check(self):
+        # the Backdoor's odometry check (rd_base/odom_check.py, played here): refused while no check runs; a command
+        # reaches it; HALT stops a move of it
+        import rclpy
+        from std_msgs.msg import String
+        status, r = post('/api/odom_check', {'cmd': 'spin', 'turns': 2})
+        self.assertEqual(status, 400, r)
+        rclpy.init()
+        try:
+            node = rclpy.create_node('played_odom_check')
+            heard = []
+            node.create_subscription(String, '/odom_check/cmd', lambda m: heard.append(json.loads(m.data)), 10)
+            state = node.create_publisher(String, '/odom_check/state', 10)
+
+            def tick(busy, seconds=0.6):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    state.publish(String(data=json.dumps({'phase': 'moving' if busy else 'idle', 'busy': busy, 'lines': ['Ready.']})))
+                    rclpy.spin_once(node, timeout_sec=0.1)
+
+            self.wait_for(lambda: tick(False) or get('/api/odom_check')['running'], 20, 'the manager to see the check')
+            self.assertEqual(get('/api/odom_check')['lines'], ['Ready.'])
+            status, r = post('/api/odom_check', {'cmd': 'spin', 'turns': 2})
+            self.assertEqual(status, 200, r)
+            status, r = post('/api/odom_check', {'cmd': 'sideways'})
+            self.assertEqual(status, 400, r)
+            tick(True, 1.0)
+            self.assertEqual(heard, [{'cmd': 'spin', 'turns': 2}])
+            status, r = post('/api/halt', {})
+            self.assertIn('odometry check stopped', r['did'])
+            tick(True, 0.6)
+            self.assertEqual(heard[-1], {'cmd': 'stop'})
+        finally:
+            rclpy.shutdown()
+
     def test_5_say_and_ws(self):
         status, r = post('/api/say', {'text': 'hello from the manager', 'wait': True})
         self.assertEqual(status, 200) and self.assertTrue(r['ok'], r)

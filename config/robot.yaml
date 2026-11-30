@@ -67,6 +67,9 @@ base:
   # The robot's outline on the floor, in base_link (metres). Nav2 keeps obstacles out of it (rd_nav/config/nav2.yaml
   # carries the same list twice: a test holds the three together), and the arm guard keeps the arm inside it.
   footprint: [[0.32, 0.32], [0.45, 0.25], [0.45, -0.25], [0.32, -0.32], [-0.45, -0.32], [-0.45, -0.1], [-0.6, -0.1], [-0.6, 0.1], [-0.45, 0.1], [-0.45, 0.32]]
+  # Wheel odometry calibration: the three multipliers the odometry check measures (Backdoor page, rd_base/odom_check.py).
+  # On the data disk, not here: the check writes it on the robot, and a deploy must not put old numbers back.
+  odometry_file: /mnt/data/odom_calibration.yaml
 
 hand:                             # AmazingHand, ESP32 on the tool flange (firmware/AmazingHand)
   ip: 192.168.11.117

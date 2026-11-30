@@ -298,6 +298,10 @@ class RosBridge:
         self.override_client = n.create_client(_SetBool, "/arm/drive_override", callback_group=self.cb)
         self.arm_guard = (None, 0.0)
         n.create_subscription(String, "/arm/footprint_state", lambda m: setattr(self, "arm_guard", (m.data, time.time())), 5, callback_group=self.cb)
+        # the odometry check (rd_base/odom_check.py): a measured straight run or spin, and what it proposes
+        self.odom_check = (None, 0.0)
+        n.create_subscription(String, "/odom_check/state", lambda m: setattr(self, "odom_check", (m.data, time.time())), 5, callback_group=self.cb)
+        self.odom_check_pub = n.create_publisher(String, "/odom_check/cmd", 10)
         # the SpaceMouse teleop and its recorder (rd_vla teleop.py): its state once a second, its services
         self.teleop = None
         n.create_subscription(String, "/teleop/state", lambda m: setattr(self, "teleop", (m.data, time.time())), 10, callback_group=self.cb)
@@ -647,6 +651,10 @@ class RosBridge:
         if self.stream_client.service_is_ready():
             self.stream_client.call_async(SetBool.Request(data=False))
             did.append("arm streaming off")
+        if self.odom_check_state().get("busy"):
+            from std_msgs.msg import String
+            self.odom_check_pub.publish(String(data='{"cmd": "stop"}'))
+            did.append("odometry check stopped")
         zero = TwistStamped()
         zero.header.frame_id = "base_link"
         for _ in range(6):
@@ -668,6 +676,26 @@ class RosBridge:
             return {"running": True, **json.loads(raw)}
         except ValueError:
             return {"running": False, "locked": False}
+
+    def odom_check_state(self) -> dict:
+        """The odometry check's state (rd_base/odom_check.py): running false = no check (the base unit is down)."""
+        raw, t = self.odom_check
+        if raw is None or time.time() - t > 2.0:
+            return {"running": False, "lines": ["The odometry check is not running (is the base unit up?)."]}
+        try:
+            return {"running": True, **json.loads(raw)}
+        except ValueError:
+            return {"running": False, "lines": []}
+
+    def odom_check_cmd(self, body: dict) -> dict:
+        """One command to the check: straight {distance, speed}, spin {turns, speed}, taped {value | source: lidar}, apply, reset, stop."""
+        if body.get("cmd") not in ("straight", "spin", "taped", "apply", "reset", "stop"):
+            raise ValueError(f"unknown command {body.get('cmd')!r}")
+        if not self.odom_check_state().get("running"):
+            raise RuntimeError("the odometry check is not running (is the base unit up?)")
+        from std_msgs.msg import String
+        self.odom_check_pub.publish(String(data=json.dumps(body)))
+        return {"ok": True}
 
     def stow_arm(self) -> dict:
         """The arm to its travel pose (a planned move), then what the guard says."""

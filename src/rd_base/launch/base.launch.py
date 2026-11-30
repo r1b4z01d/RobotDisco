@@ -6,7 +6,7 @@ the Nav2 collision monitor and the gamepad.
     ros2 launch rd_base base.launch.py sim_mode:=true joystick:=false controllers:=false   # rd_sim: Isaac drives the wheels,
                                                                           # only rsp + twist_mux + collision monitor run
 
-Velocity path:  cmd_vel_joy (100) / cmd_vel_web (90) / cmd_vel_nav (10)  -> twist_mux -> cmd_vel_raw
+Velocity path:  cmd_vel_joy (100) / cmd_vel_web (90) / cmd_vel_cal (50) / cmd_vel_nav (10)  -> twist_mux -> cmd_vel_raw
                 -> collision_monitor -> /diff_cont/cmd_vel -> diff_cont -> wheels, /odom, odom->base_link
 Every cmd_vel topic carries geometry_msgs/TwistStamped (Jazzy's twist_mux speaks nothing else).
 Lidar scans for the collision monitor come from rd_perception (/rp_s1_lidar/scan_filtered, /rp_s2e_lidar/scan_filtered).
@@ -15,7 +15,9 @@ The URDF is generated here from the xacro (not read back from robot_state_publis
 parameter read raced rsp and silently dropped the controller manager (RD, 2026-10-08).
 """
 import os
+import tempfile
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, RegisterEventHandler, Shutdown, TimerAction
@@ -49,11 +51,21 @@ def generate_launch_description():
                 ' roboclaw_baud:=', str(config.get('sensors.roboclaw.baud', 115200))]
     robot_description = ParameterValue(Command(['xacro ', xacro_file, ' sim_mode:=', sim_mode] + roboclaw + [config.ur_kinematics_arg()]), value_type=str)
 
+    # Wheel odometry calibration (rd_base/odom_check.py): the wheel controller's three multipliers, from a small file
+    # on the data disk that the check writes. The controller reads them once, when it is configured, so a change takes
+    # a restart of this launch; the check is given the same numbers, so it knows what the wheels are really using.
+    from rd_base.odom_check import load_multipliers
+    odom_file = os.environ.get('RD_ODOM_CALIBRATION') or str(config.get('base.odometry_file', '/mnt/data/odom_calibration.yaml'))
+    multipliers = load_multipliers(odom_file)
+    with tempfile.NamedTemporaryFile('w', prefix='rd_odom_', suffix='.yaml', delete=False) as f:
+        yaml.safe_dump({'diff_cont': {'ros__parameters': multipliers}}, f)
+    controllers_yaml = os.path.join(share, 'config', 'controllers.yaml')
+    wheel_separation = float(yaml.safe_load(open(controllers_yaml))['diff_cont']['ros__parameters']['wheel_separation'])
+
     # No respawn: v1 saw the OnProcessStart spawners re-run on a respawn and take the whole launch down.
     controller_manager = Node(
         package='controller_manager', executable='ros2_control_node',
-        parameters=[{'robot_description': robot_description, 'use_sim_time': use_sim_time},
-                    os.path.join(share, 'config', 'controllers.yaml')],
+        parameters=[{'robot_description': robot_description, 'use_sim_time': use_sim_time}, controllers_yaml, f.name],
         output='screen', arguments=quiet, condition=IfCondition(controllers))
     spawners = [
         Node(package='controller_manager', executable='spawner',
@@ -94,6 +106,12 @@ def generate_launch_description():
     off = [name for name, key in (('rp_s1_lidar', 'sensors.rplidar_s1'), ('rp_s2e_lidar', 'sensors.rplidar_s2e'))
            if not (_robot.get(key) or {}).get('enabled', True)]
     monitor_sources = {'observation_sources': [n for n in ('rp_s1_lidar', 'rp_s2e_lidar') if n not in off]} if off else {}
+    lidars = [(n, label) for n, label in (('rp_s2e_lidar', 'back lidar'), ('rp_s1_lidar', 'front lidar')) if n not in off]
+    odom_check = Node(package='rd_base', executable='odom_check', name='odom_check', output='screen', respawn=True, respawn_delay=2.0,
+                      parameters=[{'use_sim_time': use_sim_time, 'calibration_file': odom_file, 'wheel_separation': wheel_separation,
+                                   'scans': [f'/{n}/scan_filtered' for n, _ in lidars], 'scan_names': [label for _, label in lidars],
+                                   **multipliers}],
+                      condition=IfCondition(controllers))
     monitor = Node(
         package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor',
         parameters=[os.path.join(share, 'config', 'collision_monitor.yaml'), {'use_sim_time': use_sim_time}, monitor_sources],
@@ -142,7 +160,7 @@ def generate_launch_description():
         rsp,
         TimerAction(period=2.0, actions=[controller_manager]),
         RegisterEventHandler(OnProcessStart(target_action=controller_manager, on_start=spawners)),
-        twist_mux, twist_mux_guarded, arm_guard, watchdog,
+        twist_mux, twist_mux_guarded, arm_guard, watchdog, odom_check,
         monitor, monitor_lifecycle,
         joy, joy_guard, teleop, battery,
     ])

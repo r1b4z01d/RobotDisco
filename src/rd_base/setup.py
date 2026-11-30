@@ -22,5 +22,6 @@ setup(
     description='Robot Disco mobile base',
     license='CC-BY-NC-SA-4.0',
     entry_points={'console_scripts': ['hardware_watchdog = rd_base.hardware_watchdog:main', 'joy_guard = rd_base.joy_guard:main',
-                                        'battery_monitor = rd_base.battery_monitor:main', 'arm_guard = rd_base.arm_guard:main']},
+                                        'battery_monitor = rd_base.battery_monitor:main', 'arm_guard = rd_base.arm_guard:main',
+                                        'odom_check = rd_base.odom_check:main']},
 )
