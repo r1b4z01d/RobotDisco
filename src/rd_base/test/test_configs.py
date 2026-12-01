@@ -139,6 +139,10 @@ def test_the_footprint_is_one_list_in_three_places():
     assert len(found) == 2
     for f in found:
         assert [[float(v) for v in p] for p in json.loads(f)] == mine
+    # the route planner (global costmap, the first of the two) is given a cell of slack for doorways; the controller
+    # (local costmap) checks the robot at its full size or more
+    pads = [float(v) for v in re.findall(r'^\s*footprint_padding:\s*(-?[0-9.]+)', nav2, flags=re.M)]
+    assert len(pads) == 2 and -0.06 <= pads[0] < 0.0 <= pads[1]
 
 
 def test_arm_guard_geometry():

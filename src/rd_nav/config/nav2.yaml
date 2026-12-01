@@ -223,6 +223,12 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_footprint
       footprint: "[[0.32, 0.32], [0.45, 0.25], [0.45, -0.25], [0.32, -0.32], [-0.45, -0.32], [-0.45, -0.1], [-0.6, -0.1], [-0.6, 0.1], [-0.45, 0.1], [-0.45, 0.32]]"
+      # The route planner takes the robot one map cell (5 cm) slimmer on every side. A map draws a wall two or three
+      # cells thick and the lidars mark its face a cell further out, so an 81 cm doorway came out 58 to 62 cm wide
+      # and the planner, which needs the robot's 64 cm, found no route through it (2026-11-30, the first SLAM map
+      # used as it was made). Whether the robot really fits is decided where it is seen at full size: by the
+      # controller in the local costmap and by the collision monitor, both on the unpadded footprint.
+      footprint_padding: -0.05
       resolution: 0.05             # v1 planned at 0.01: 25x the cells of the map for no gain on a 0.05 m map
       track_unknown_space: false
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
@@ -289,6 +295,7 @@ local_costmap:
       height: 6
       resolution: 0.05
       footprint: "[[0.32, 0.32], [0.45, 0.25], [0.45, -0.25], [0.32, -0.32], [-0.45, -0.32], [-0.45, -0.1], [-0.6, -0.1], [-0.6, 0.1], [-0.45, 0.1], [-0.45, 0.32]]"
+      footprint_padding: 0.01      # Nav2's default, said out loud: the controller checks the robot at full size plus a centimetre
       plugins: ["obstacle_layer", "inflation_layer"]
       filters: ["keepout_filter"]
       keepout_filter:
