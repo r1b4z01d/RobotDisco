@@ -27,7 +27,7 @@ from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from tf2_ros import TransformException
 
-from .door_pass import Door, DoorPass, PassParams, blend, find_doors, measure_door, run_up_for, side_room
+from .door_pass import Door, DoorPass, PassParams, blend, find_doors, jambs_in_view, measure_door, run_up_for, side_room
 
 
 def _mat(t) -> np.ndarray:
@@ -53,7 +53,9 @@ class DoorNavigator:
                                                    # wider). A metre-wide opening is Nav2's: it has room there.
         dp("door_run_up", 1.9)                     # m before the door where the robot starts lining up
         dp("door_speed", 0.12)                     # m/s through it
-        dp("door_timeout_sec", 90.0)
+        dp("door_timeout_sec", 180.0)              # three line-ups at a tenth of a metre a second take their time
+        dp("door_blind_ahead", 0.63)               # m ahead of the robot's centre: nearer than this a jamb is cut off by the
+                                                   # scan filters' box around the robot (0.55 m) and is not measured
         dp("odom_frame", "odom")
         dp("door_scans", ["/rp_s1_lidar/scan_filtered", "/rp_s2e_lidar/scan_filtered"])
         dp("footprint", "")                        # "[[x, y], ...]" in the base frame; empty = robot.yaml base.footprint
@@ -193,44 +195,58 @@ class DoorNavigator:
         door = Door(mid=mid[:2], axis=t[:2, :2] @ door_map.axis, width=door_map.width, enter=door_map.enter, leave=door_map.leave)
         self._raw, self._want = {}, True
         try:
+            log = self.node.get_logger()
+            blind = float(self.node.get_parameter("door_blind_ahead").value)
             end = time.monotonic() + 3.0                     # the first look, standing: the door as the lidars have it
-            first = None
+            first, b = None, None
             while first is None and time.monotonic() < end and not cancelled():
                 time.sleep(0.15)
+                b = self._tf(self.odom_frame, self.base_frame)
                 pts = self._points()
-                first = measure_door(pts, door) if pts is not None else None
+                if b is not None and pts is not None and jambs_in_view(door, _xy_yaw(b), blind):
+                    first = measure_door(pts, door)
             if first is None:
                 return False, "the door's jambs are not seen from here"
+            log.info(f"door pass: the lidars see an opening {first.width * 100:.0f} cm wide, its middle {np.linalg.norm(first.mid - door.mid) * 100:.0f} cm "
+                     f"from the map's ({first.seen[0]}+{first.seen[1]} returns, " + ("squared on the wall" if first.squared else "direction from the jamb corners or the route")
+                     + (", SOMETHING IN IT" if first.blocked else "") + ")")
             door = first
             dp = DoorPass(PassParams(**{**self.params.__dict__, "run_up": float(run_up or self.params.run_up)}))
             stop_at = time.monotonic() + float(self.node.get_parameter("door_timeout_sec").value)
-            tick, moved_at, at, room = 0, time.monotonic(), None, (1.0, 1.0)
+            tick, moved_at, at, room, phase, looks = 0, time.monotonic(), None, (1.0, 1.0), "", 0
             while dp.phase not in ("done", "failed"):
                 if cancelled():
                     return False, "cancelled"
-                if time.monotonic() > stop_at:
-                    return False, "timed out"
                 b = self._tf(self.odom_frame, self.base_frame)
                 if b is None:
                     return False, "the robot's pose was lost"
                 pose = _xy_yaw(b)
-                s, _e = door.coords(pose[:2])
+                s, e = door.coords(pose[:2])
+                th = math.atan2(math.sin(pose[2] - math.atan2(door.axis[1], door.axis[0])), math.cos(pose[2] - math.atan2(door.axis[1], door.axis[0])))
+                if time.monotonic() > stop_at:
+                    return False, (f"timed out while in '{dp.phase}' (try {dp.tries + 1}): {-s:.2f} m before the door line, {e * 100:+.0f} cm and "
+                                   f"{math.degrees(th):+.1f} deg off its axis, room beside {room[0] * 100:.0f} / {room[1] * 100:.0f} cm")
                 if tick % 2 == 0:
                     pts = self._points()
                     if pts is not None:                      # the room beside the robot, in its own frame
                         c, sn = math.cos(pose[2]), math.sin(pose[2])
                         rel = pts - pose[:2]
                         room = side_room(np.c_[rel @ np.array([c, sn]), rel @ np.array([-sn, c])], self.params.half_width, self.params.front, self.params.tail)
-                    if s < -0.15:                            # while both jambs are ahead: the door as it is seen now
-                        seen = measure_door(pts, door) if pts is not None else None
-                        if seen is not None:
-                            door = blend(door, seen)
+                        if jambs_in_view(door, pose, blind):  # while the lidars see all of both jambs: the door as it is now
+                            seen = measure_door(pts, door)
+                            if seen is not None:
+                                door, looks = blend(door, seen), looks + 1
                 v, w = dp.step(pose, door, room)
+                if dp.phase != phase:                        # each step of the pass, for whoever reads the log afterwards
+                    phase = dp.phase
+                    log.info(f"door pass: {phase}" + (f" (try {dp.tries + 1})" if phase in ("line", "back") else "") + f": {-s:.2f} m before the door line, "
+                             f"{e * 100:+.0f} cm and {math.degrees(th):+.1f} deg off its axis; door {door.width * 100:.0f} cm, seen {looks} times; "
+                             f"room beside {room[0] * 100:.0f} / {room[1] * 100:.0f} cm" + (f"; {dp.note}" if dp.note else ""))
                 self._drive(v, w)
                 if at is None or math.hypot(pose[0] - at[0], pose[1] - at[1]) > 0.01 or abs(pose[2] - at[2]) > 0.02 or (v == 0.0 and w == 0.0):
                     at, moved_at = pose, time.monotonic()
                 elif time.monotonic() - moved_at > 6.0:      # told to move and standing: the stop zone, the arm guard, a hand on the pad
-                    return False, "the base would not move (something in the stop zone?)"
+                    return False, f"the base would not move while in '{dp.phase}', {-s:.2f} m before the door line (something in the stop zone?)"
                 tick += 1
                 time.sleep(0.05)
             return dp.phase == "done", f"door {door.width * 100:.0f} cm wide: {dp.note}"

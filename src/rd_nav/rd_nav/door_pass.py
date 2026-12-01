@@ -203,6 +203,21 @@ def measure_door(points: np.ndarray, guess: Door, depth: float = 0.25, reach: fl
                 blocked=blocked, seen=(int(lft.sum()), int(rgt.sum())), squared=squared)
 
 
+def jambs_in_view(door: Door, pose: tuple, blind_ahead: float = 0.63) -> bool:
+    """Whether both jambs are where the lidars can see all of them from `pose` (x, y, yaw).
+
+    The scans have a box around the robot taken out of them (rd_perception's filters: the front lidar's reaches 55 cm
+    ahead of the robot's centre and 47 cm to each side). A jamb inside that box is cut off at the box's edge, and what is
+    left of it looks like a wider door whose middle moves with the robot. So the door is only measured while both jambs
+    are further ahead than the box; from there to the door it stays where it was last seen."""
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    for side in (1.0, -1.0):
+        j = door.mid + door.left * side * door.width / 2.0 - np.asarray(pose[:2], dtype=float)
+        if j[0] * c + j[1] * s < blind_ahead:
+            return False
+    return True
+
+
 def blend(old: Door, new: Door, weight: float = 0.3) -> Door:
     """A door seen again: most of what it was, some of what it is now (scan noise does not steer the robot)."""
     axis = old.axis * (1 - weight) + new.axis * weight
@@ -234,7 +249,8 @@ class PassParams:
     beyond: float = 0.3            # m of clear floor behind the tail before the pass is over
     margin: float = 0.02           # m each side the opening must leave beyond the robot's width
     v: float = 0.12                # m/s through the door
-    v_line: float = 0.10           # m/s while lining up
+    v_line: float = 0.10           # m/s while lining up (never under 0.07: the collision monitor may take 40 % off, and
+                                   # the base does not move at all much below 0.04)
     w_max: float = 0.30            # rad/s
     w_min: float = 0.10            # rad/s: below this the base does not turn at all
     lookahead: float = 0.35        # m: the point on the axis the robot steers for
@@ -285,12 +301,14 @@ class DoorPass:
         th = wrap(pose[2] - math.atan2(door.axis[1], door.axis[0]))
         gate = -(p.front + door.enter + p.gate)                # the robot's centre when its nose is `gate` short of the narrow part
         if self.phase == "line":
+            if not self._started and abs(th) > p.facing:
+                return self._fail(f"not facing the door ({math.degrees(th):+.0f} deg off its axis)")
             if door.blocked:
                 return self._fail("something stands in the opening")
             if not self.fits(door):
                 return self._fail(f"the opening is {door.width * 100:.0f} cm, the robot needs {200 * (p.half_width + p.margin):.0f}")
-            if not self._started and abs(th) > p.facing:
-                return self._fail(f"not facing the door ({math.degrees(th):+.0f} deg off its axis)")
+            if min(room) < 0.03:                               # no room to steer at all: any turn puts a corner into it
+                return self._fail(f"{max(0.0, min(room)) * 100:.0f} cm from something beside it: too close to line up")
             self._started = True
             if s >= gate:
                 if abs(e) <= p.line_tol and abs(th) <= p.yaw_tol:
@@ -306,7 +324,7 @@ class DoorPass:
                 err = wrap(want - th)
                 if abs(err) > 0.2 and abs(want) < abs(th):     # square up first (only ever towards the axis), then roll
                     return 0.0, self._steer(err)
-                return p.v_line * max(0.5, 1.0 - abs(err) / 0.3), self._steer(err)
+                return p.v_line * max(0.7, 1.0 - abs(err) / 0.3), self._steer(err)
         if self.phase == "back":
             if s <= -(p.run_up + door.enter + 0.45 * self.tries) or abs(e) > 0.5:
                 self.phase = "line"
@@ -324,7 +342,7 @@ class DoorPass:
             lim = min(0.08, steer)                                         # in the door: a few degrees at most
             want = max(-lim, min(lim, math.atan2(-e, p.lookahead)))
             err = wrap(want - th)
-            return p.v * max(0.4, 1.0 - abs(err) / 0.35), self._steer(err)
+            return p.v * max(0.6, 1.0 - abs(err) / 0.35), self._steer(err)
         return 0.0, 0.0
 
     def _fail(self, why: str) -> tuple:

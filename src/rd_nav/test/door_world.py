@@ -60,11 +60,31 @@ LIDARS = (  # (x, y, yaw) on the robot, field of view, beams, blind cone ahead: 
 )
 
 
-def scan(pose, segs, rng, noise=0.005, max_range=6.0):
-    """What both lidars return, as points in the world frame."""
+# What each lidar's scan has taken out of it before anything reads it (rd_perception's filters, in the base frame): the
+# back lidar everything inside the robot's outline, the front lidar a much wider box around the robot with only a slot
+# open ahead of the nose. Near the robot the front lidar is all but blind: a door jamb 40 cm to the side is not seen by
+# it once it is less than 55 cm ahead of the robot's centre.
+FRONT_BLIND = np.array([[0.47, 0.2], [0.47, -0.2], [0.55, -0.2], [0.55, -0.47], [-0.62, -0.47], [-0.62, 0.47], [0.55, 0.47], [0.55, 0.2]])
+
+
+def _inside(poly, pts):
+    x, y = pts[:, 0], pts[:, 1]
+    inside = np.zeros(len(pts), bool)
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi, xj, yj = poly[i][0], poly[i][1], poly[j][0], poly[j][1]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            cross = ((yi > y) != (yj > y)) & (x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+        inside ^= cross
+        j = i
+    return inside
+
+
+def scan(pose, segs, rng, noise=0.005, max_range=6.0, filtered=True):
+    """What both lidars return, as points in the world frame (`filtered`: with the robot's scan filters applied)."""
     x, y, yaw = pose
     out = []
-    for (lx, ly, lyaw), fov, beams, blind in LIDARS:
+    for n, ((lx, ly, lyaw), fov, beams, blind) in enumerate(LIDARS):
         a = -fov / 2 + np.arange(beams) * fov / beams
         if blind:
             a = a[np.abs(a) > blind]
@@ -72,7 +92,13 @@ def scan(pose, segs, rng, noise=0.005, max_range=6.0):
         d = np.c_[np.cos(a + yaw + lyaw), np.sin(a + yaw + lyaw)]
         r = raycast((ox, oy), d, segs) + rng.normal(0.0, noise, len(a))
         ok = np.isfinite(r) & (r < max_range) & (r > 0.05)
-        out.append(np.c_[ox + r[ok] * d[ok, 0], oy + r[ok] * d[ok, 1]])
+        pts = np.c_[ox + r[ok] * d[ok, 0], oy + r[ok] * d[ok, 1]]
+        if filtered and len(pts):
+            c, sn = math.cos(yaw), math.sin(yaw)
+            rel = pts - (x, y)
+            base = np.c_[rel @ np.array([c, sn]), rel @ np.array([-sn, c])]
+            pts = pts[~_inside(FRONT_BLIND if n == 0 else FOOTPRINT, base)]
+        out.append(pts)
     return np.vstack(out)
 
 

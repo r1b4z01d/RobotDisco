@@ -10,7 +10,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from door_world import clearance, map_cells, scan, wall_with_door  # noqa: E402
 
-from rd_nav.door_pass import Door, DoorPass, PassParams, blend, find_doors, measure_door, run_up_for, side_room  # noqa: E402
+from rd_nav.door_pass import (Door, DoorPass, PassParams, blend, find_doors, jambs_in_view, measure_door, run_up_for,  # noqa: E402
+                              side_room)
 
 
 def _route(axis, left, skew_deg=8.0, before=2.5, after=2.5):
@@ -79,7 +80,7 @@ def _drive(segs, axis, left, start, guess, steps=6000, seed=0, params=None, open
             c, sn = math.cos(yaw), math.sin(yaw)
             rel = pts - (x, y)
             room = side_room(np.c_[rel @ np.array([c, sn]), rel @ np.array([-sn, c])])
-            if door.coords((x, y))[0] < -0.15:                         # while the jambs are ahead
+            if jambs_in_view(door, (x, y, yaw)):                       # while the lidars see all of both jambs
                 seen = measure_door(pts, door)
                 if seen is not None:
                     door = seen if i == 0 else blend(door, seen)
