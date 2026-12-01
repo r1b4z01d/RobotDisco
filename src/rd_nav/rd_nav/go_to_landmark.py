@@ -1,4 +1,6 @@
 """GoToLandmark action server: a landmark name -> Nav2 NavigateToPose -> result.
+The same node serves `navigate_with_doors` (nav2_msgs/NavigateToPose): a plain pose goal, as the console's map sends.
+Both go through rd_nav/door_navigator.py, which takes the narrow openings on the route straight on.
 
     ros2 run rd_nav go_to_landmark
     ros2 action send_goal /go_to_landmark rd_interfaces/action/GoToLandmark "{landmark: dining-room}" --feedback
@@ -28,6 +30,7 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from rd_interfaces.action import GoToLandmark
+from rd_nav.door_navigator import DoorNavigator
 from rd_nav.landmarks import LandmarkStore
 from rd_nav.maps_store import MapsStore
 
@@ -65,6 +68,7 @@ class GoToLandmarkServer(Node):
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose", callback_group=self.cb)
+        self.doors = DoorNavigator(self, self.tf, self.nav, self.cmd_pub, self.cb, self.map_frame, self.base_frame)
         self.reloc = self.create_client(Trigger, self.get_parameter("relocalize_service").value, callback_group=self.cb)
         # the arm rides over the base: before a drive it goes to its travel pose (rd_base/arm_guard.py locks the base
         # while it is outside the footprint; without a guard, as in the rig, there is nothing to stow)
@@ -77,8 +81,11 @@ class GoToLandmarkServer(Node):
         self.server = ActionServer(
             self, GoToLandmark, "go_to_landmark", execute_callback=self.execute,
             goal_callback=self.on_goal, cancel_callback=self.on_cancel, callback_group=self.cb)
+        self.pose_server = ActionServer(
+            self, NavigateToPose, "navigate_with_doors", execute_callback=self.execute_pose,
+            goal_callback=self.on_goal, cancel_callback=self.on_cancel, callback_group=self.cb)
         self.get_logger().info(f"{len(self.landmarks.load())} landmarks from {self.landmarks.file}; "
-                               f"active map {self.maps.active()}")
+                               f"active map {self.maps.active()}; door pass {'on' if self.doors.enabled() else 'off'}")
 
     # ---- the arm over the footprint
     def _on_arm(self, m: String):
@@ -98,8 +105,9 @@ class GoToLandmarkServer(Node):
             return True, ""
         if not st.get("known", True):
             return False, st.get("note") or "the arm's position is not known"
-        feedback.nav_state = "stowing the arm"
-        handle.publish_feedback(feedback)
+        if feedback is not None:
+            feedback.nav_state = "stowing the arm"
+            handle.publish_feedback(feedback)
         self.get_logger().info(f"the {st.get('part', 'arm')} is {100 * float(st.get('by_m', 0.0)):.0f} cm outside the footprint: to the travel pose first")
         if not self.stow.wait_for_service(timeout_sec=3.0):
             return False, "no /arm/go_travel service (is the arm unit running?)"
@@ -118,7 +126,7 @@ class GoToLandmarkServer(Node):
     def on_goal(self, goal: GoToLandmark.Goal):
         with self._lock:
             if self._active is not None:
-                self.get_logger().warn(f"rejecting '{goal.landmark}': a goal is already running")
+                self.get_logger().warn(f"rejecting '{getattr(goal, 'landmark', 'a pose goal')}': a goal is already running")
                 return GoalResponse.REJECT
         return GoalResponse.ACCEPT
 
@@ -207,6 +215,37 @@ class GoToLandmarkServer(Node):
                 self._active = None
                 self._nav_handle = None
 
+    def execute_pose(self, handle):
+        """navigate_with_doors: a pose goal, the doors on the way taken straight on."""
+        with self._lock:
+            self._active = handle
+        result = NavigateToPose.Result()
+        try:
+            fb = NavigateToPose.Feedback()
+
+            def forward(f):
+                fb.distance_remaining, fb.number_of_recoveries = f.distance_remaining, f.number_of_recoveries
+                fb.current_pose, fb.estimated_time_remaining, fb.navigation_time = f.current_pose, f.estimated_time_remaining, f.navigation_time
+                handle.publish_feedback(fb)
+            ok, why = self.stow_arm(handle, None)
+            if not ok:
+                self.get_logger().info(f"pose goal: arm_not_stowed: {why}")
+                handle.abort()
+                return result
+            status, code = self.doors.navigate(handle.request.pose, lambda: handle.is_cancel_requested, forward)
+            result.error_code = int(code)
+            if handle.is_cancel_requested or status == GoalStatus.STATUS_CANCELED:
+                handle.canceled()
+            elif status == GoalStatus.STATUS_SUCCEEDED:
+                handle.succeed()
+            else:
+                handle.abort()
+            return result
+        finally:
+            with self._lock:
+                self._active = None
+                self._nav_handle = None
+
     def _finish(self, handle, result, ok: bool, message: str):
         result.success = ok
         result.message = message
@@ -256,33 +295,23 @@ class GoToLandmarkServer(Node):
         target.pose.pose.orientation.z = z
         target.pose.pose.orientation.w = w
 
-        def on_feedback(fb):
-            feedback.distance_remaining_m = float(fb.feedback.distance_remaining)
-            eta = fb.feedback.estimated_time_remaining
+        def on_feedback_msg(fb):                 # Nav2's own feedback, passed on
+            feedback.distance_remaining_m = float(fb.distance_remaining)
+            eta = fb.estimated_time_remaining
             feedback.eta_seconds = float(eta.sec + eta.nanosec * 1e-9)
-            feedback.nav_state = "recovering" if fb.feedback.number_of_recoveries else "following"
+            if fb.number_of_recoveries:
+                feedback.nav_state = "recovering"
             handle.publish_feedback(feedback)
 
         feedback.nav_state = "planning"
         handle.publish_feedback(feedback)
-        send = self.nav.send_goal_async(target, feedback_callback=on_feedback)
-        while not send.done():
-            time.sleep(0.05)
-        nav_handle = send.result()
-        if not nav_handle.accepted:
+
+        def say(text):
+            feedback.nav_state = text
+            handle.publish_feedback(feedback)
+        status, code = self.doors.navigate(target.pose, lambda: handle.is_cancel_requested, lambda fb: on_feedback_msg(fb), say)
+        if status is None:
             return self._finish(handle, result, False, "nav2_rejected")
-        self._nav_handle = nav_handle
-        done = nav_handle.get_result_async()
-        while not done.done():
-            if handle.is_cancel_requested:
-                cancel = nav_handle.cancel_goal_async()
-                while not cancel.done():
-                    time.sleep(0.05)
-                while not done.done():
-                    time.sleep(0.05)
-                return self._finish(handle, result, False, "cancelled")
-            time.sleep(0.1)
-        status = done.result().status
         if status == GoalStatus.STATUS_SUCCEEDED:
             if self.get_parameter("final_approach").value:
                 note = self.final_approach(handle, lm, feedback)
@@ -292,7 +321,6 @@ class GoToLandmarkServer(Node):
             return self._finish(handle, result, True, "arrived")
         if status == GoalStatus.STATUS_CANCELED:
             return self._finish(handle, result, False, "cancelled")
-        code = getattr(done.result().result, "error_code", 0)
         return self._finish(handle, result, False, f"aborted (nav2 error code {code})")
 
 

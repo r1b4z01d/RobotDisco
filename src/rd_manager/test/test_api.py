@@ -106,6 +106,10 @@ def test_odometry_check_without_ros(client):
     assert client.post("/api/odom_check", json={"cmd": "straight", "distance": 2.0}).status_code == 503
     page = client.get("/static/pages/backdoor.html").text
     assert "Odometry check" in page and "/api/odom_check" in page
+    # the door pass switch: off and not running without ROS, and it cannot be set
+    assert client.get("/api/nav/door_pass").json() == {"running": False, "on": False}
+    assert client.post("/api/nav/door_pass", json={"on": True}).status_code == 503
+    assert "door pass" in page and "/api/nav/door_pass" in page
 
 
 def test_map_and_pose_without_ros(client):

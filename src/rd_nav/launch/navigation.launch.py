@@ -14,6 +14,7 @@ from launch.actions import DeclareLaunchArgument, LogInfo, SetEnvironmentVariabl
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from nav2_common.launch import RewrittenYaml
 
 from rd_nav.keepout import mask_for
@@ -73,6 +74,8 @@ def generate_launch_description():
                               description='keepout filter mask (built from keepout_zones.yaml for the map it names)'),
         LogInfo(msg=keepout_note),
         DeclareLaunchArgument('tag_corrector', default_value='true'),
+        DeclareLaunchArgument('door_pass', default_value='true' if _robot.get('base.door_pass', True) else 'false',
+                              description='take narrow openings on a route straight on (rd_nav/door_pass.py)'),
         # the robot keeps its taught tags outside the source tree (RD_TAG_POSES_FILE, set in the units' common.env)
         DeclareLaunchArgument('tag_poses_file', default_value=os.environ.get('RD_TAG_POSES_FILE') or os.path.join(share, 'config', 'tag_poses.yaml')),
         # keepout servers first: the costmaps' keepout_filter waits for /costmap_filter_info + /filter_mask
@@ -91,7 +94,7 @@ def generate_launch_description():
              output='screen', arguments=quiet,
              parameters=[{'use_sim_time': use_sim_time, 'autostart': autostart, 'node_names': lifecycle_nodes}]),
         Node(package='rd_nav', executable='go_to_landmark', name='go_to_landmark', output='screen',
-             parameters=[{'use_sim_time': use_sim_time}]),
+             parameters=[{'use_sim_time': use_sim_time, 'door_pass': ParameterValue(LaunchConfiguration('door_pass'), value_type=bool)}]),
         Node(package='rd_nav', executable='tag_corrector', name='tag_corrector', output='screen',
              parameters=[os.path.join(share, 'config', 'tag_corrector.yaml'),
                          {'use_sim_time': use_sim_time, 'tag_poses_file': LaunchConfiguration('tag_poses_file')}],

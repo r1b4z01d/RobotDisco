@@ -23,6 +23,28 @@ rd_keepout                                            # rebuild maps/keepout_mas
 | `rd_nav/go_to_landmark.py` | `path.py` + the voice assistant's own Nav2 client | the `GoToLandmark` server over `navigate_to_pose` |
 | `rd_nav/tag_corrector.py` | `apriltag_relocalizer.py` | same maths; reads `rd_interfaces/TagDetectionArray` on `/tags/detections` |
 
+### Doors
+
+A doorway leaves this robot a few centimetres each side (81 cm of door, 64 cm of robot, a metre of it to get
+through), so it has to pass square to the door and centred in it. Three things make that happen:
+
+- **The route planner is given a cell of slack** (`nav2.yaml`, global costmap `footprint_padding: -0.05`). A map draws
+  walls two or three cells thick, and an 81 cm door came out 58 to 62 cm wide: no route. The controller and the
+  collision monitor still check the robot at full size.
+- **The door pass** (`door_pass.py`, pure; `door_navigator.py`, the ROS side). A narrow opening on the planned route
+  (walls close on both sides, under 95 cm in the map) is taken in three steps: Nav2 to a metre before the door; the
+  two jambs are found in the live scans, which give the opening's real middle, width and the direction of the wall
+  it is in; the robot lines up on that axis (3 cm, 2 degrees) and drives through at 0.12 m/s holding the middle. A
+  door that is not seen, is blocked, is too narrow or will not line up is handed back to Nav2.
+- **One switch**: `robot.yaml base.door_pass` (what a restart comes up with), the Backdoor page's *door pass*
+  checkbox (for the session), or `ros2 param set /go_to_landmark door_pass true`.
+
+A landmark Go and a goal clicked on the console's map both go through it: the landmark server also serves
+`navigate_with_doors` (`nav2_msgs/NavigateToPose`), which the console uses when it is there.
+
+The final approach (`final_approach.py`: turn, drive, align onto the landmark to 3 cm after Nav2 arrives) is off
+since 2026-11-30; `final_approach: true` on the landmark server brings it back.
+
 Topics in: `/rp_s1_lidar/scan_filtered`, `/rp_s2e_lidar/scan_filtered`, `/velodyne_points` (local costmap only),
 `/diff_cont/odom`, `/tags/detections`. Out: `/cmd_vel_nav` (TwistStamped) into rd_base's twist_mux, `/initialpose`.
 

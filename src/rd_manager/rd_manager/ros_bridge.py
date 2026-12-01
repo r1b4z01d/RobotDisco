@@ -282,8 +282,11 @@ class RosBridge:
         self.face_pubs = {k: n.create_publisher(String, f"/face/{k}", 10) for k in ("set_person_name", "forget_person", "reset_greeting")}
         # clients
         self.cancel_clients = {a: n.create_client(CancelGoal, f"/{a}/_action/cancel_goal", callback_group=self.cb)
-                               for a in ("follow_waypoints", "navigate_to_pose", "navigate_through_poses", "go_to_landmark")}
+                               for a in ("follow_waypoints", "navigate_to_pose", "navigate_through_poses", "go_to_landmark", "navigate_with_doors")}
         self.nav_client = ActionClient(n, NavigateToPose, "navigate_to_pose", callback_group=self.cb)
+        # a goal clicked on the map goes to rd_nav's own pose action when it is there (the same Nav2 goal, with the doors
+        # on the route taken straight on: rd_nav/door_navigator.py), to Nav2 itself otherwise
+        self.door_nav_client = ActionClient(n, NavigateToPose, "navigate_with_doors", callback_group=self.cb)
         self.waypoints_client = ActionClient(n, FollowWaypoints, "follow_waypoints", callback_group=self.cb)
         self.landmark_client = ActionClient(n, GoToLandmark, "go_to_landmark", callback_group=self.cb)
         self.wave_client = ActionClient(n, Wave, "wave", callback_group=self.cb)
@@ -728,8 +731,9 @@ class RosBridge:
         g.pose.position.x, g.pose.position.y = float(x), float(y)
         g.pose.orientation.z, g.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         self.goal_pub.publish(g)
-        if self.nav_client.server_is_ready():
-            fut = self.nav_client.send_goal_async(NavigateToPose.Goal(pose=g), feedback_callback=lambda fb: self.nav_goal.__setitem__(
+        client = self.door_nav_client if self.door_nav_client.server_is_ready() else self.nav_client
+        if client.server_is_ready():
+            fut = client.send_goal_async(NavigateToPose.Goal(pose=g), feedback_callback=lambda fb: self.nav_goal.__setitem__(
                 "feedback", {"distance_remaining": round(fb.feedback.distance_remaining, 2), "recoveries": fb.feedback.number_of_recoveries}))
             fut.add_done_callback(self._nav_sent)
         self.published = {"type": "goal", "x": x, "y": y, "yaw": yaw, "t": time.time()}
@@ -884,6 +888,24 @@ class RosBridge:
             return {"success": False, "message": "no /arm/stream service"}
         r = self.stream_client.call(SetBool.Request(data=bool(on)))
         return {"success": r.success, "message": r.message}
+
+    def door_pass(self, on: bool | None = None) -> dict:
+        """The door pass of rd_nav (doorways taken straight on): read it, or with `on` switch it for the session.
+        {running, on}: running false = the landmark server is not there."""
+        from rcl_interfaces.msg import Parameter, ParameterValue
+        from rcl_interfaces.srv import GetParameters, SetParameters
+        if getattr(self, "_door_clients", None) is None:
+            self._door_clients = (self.node.create_client(GetParameters, "/go_to_landmark/get_parameters", callback_group=self.cb),
+                                  self.node.create_client(SetParameters, "/go_to_landmark/set_parameters", callback_group=self.cb))
+        get, put = self._door_clients
+        if not get.wait_for_service(timeout_sec=1.0):
+            return {"running": False, "on": False}
+        if on is not None:
+            r = put.call(SetParameters.Request(parameters=[Parameter(name="door_pass", value=ParameterValue(type=1, bool_value=bool(on)))]))
+            if not (r.results and r.results[0].successful):
+                raise RuntimeError("the landmark server did not take the setting")
+        r = get.call(GetParameters.Request(names=["door_pass"]))
+        return {"running": True, "on": bool(r.values and r.values[0].bool_value)}
 
     def set_volume(self, level: float) -> dict:
         from rcl_interfaces.msg import Parameter, ParameterValue

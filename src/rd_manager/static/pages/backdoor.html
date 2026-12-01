@@ -80,6 +80,11 @@
   <pre id="policy" class="mono"></pre>
 </div>
 <div class="card">
+  <div class="row"><b>Doors</b>
+    <label title="a narrow opening on a route is taken straight on: the robot lines up on the door's axis a metre before it and drives through at walking pace, steering on the two jambs as the lidars see them. Off: Nav2 takes doors as it finds them."><input type="checkbox" id="door-pass" onchange="post('/api/nav/door_pass', {on: this.checked}).then(doorRefresh)"> door pass: take doorways straight on</label>
+    <span id="door-state" class="mono muted"></span></div>
+</div>
+<div class="card">
   <div class="row"><b>Odometry check</b> <span id="odo-mult" class="mono muted">…</span></div>
   <div class="row">
     <input id="odo-dist" type="number" value="2" step="0.5" min="-6" max="6" style="width:64px" title="metres; negative = backwards"> m at
@@ -130,6 +135,11 @@ async function askRobot(ev) {
     else if (Date.now() > until) clearInterval(askTimer);
   }, 1000);
 }
+async function doorRefresh() {
+  const d = await fetch("/api/nav/door_pass").then((r) => r.json()).catch(() => ({ running: false }));
+  $("door-pass").checked = !!d.on; $("door-pass").disabled = !d.running;
+  $("door-state").textContent = d.running ? (d.on ? "on for this session" : "off") : "navigation is not running";
+}
 async function odo(body) { await post("/api/odom_check", body); odoRefresh(); }
 async function odoApply() {
   const s = await fetch("/api/odom_check").then((r) => r.json()).catch(() => ({}));
@@ -168,5 +178,6 @@ async function refresh() {
 fetch("/api/models").then((r) => r.json()).then((m) => { for (const r of m.runs || []) { const o = document.createElement("option"); o.value = r.run; o.textContent = `${r.run} (${r.last || "?"})`; $("ckpt").append(o); } }).catch(() => {});
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);
+doorRefresh(); setInterval(doorRefresh, 5000);
 </script>
 <script src="/static/hand.js?v=1"></script></main></body></html>

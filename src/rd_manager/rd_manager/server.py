@@ -508,6 +508,18 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(503, "no ROS")
         return _run(B.drive_override, bool(body.get("on", True)))
 
+    @app.get("/api/nav/door_pass")
+    def api_door_pass():
+        """Whether doorways on a route are taken by the door pass (rd_nav/door_pass.py)."""
+        return _run(B.door_pass) if B else {"running": False, "on": False}
+
+    @app.post("/api/nav/door_pass")
+    def api_door_pass_set(body: dict = Body(...)):
+        """{on: bool}: switch the door pass for this session (robot.yaml base.door_pass is what a restart comes up with)."""
+        if not B:
+            raise HTTPException(503, "no ROS")
+        return _run(B.door_pass, bool(body.get("on")))
+
     @app.get("/api/odom_check")
     def api_odom_check():
         """The odometry check (rd_base/odom_check.py): its phase, what it measured, what it proposes, what the wheels use."""
