@@ -10,18 +10,28 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, LogInfo, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from nav2_common.launch import RewrittenYaml
 
+from rd_nav.keepout import mask_for
 from rd_nav.maps_store import MapsStore
 
 
 def generate_launch_description():
     share = get_package_share_directory('rd_nav')
     maps_dir = MapsStore().dir
+    # The no-go zones belong to the map they were drawn on: on that map their mask (rebuilt here when the zones are
+    # newer), on any other map a mask with nothing in it (rd_nav/keepout.py mask_for).
+    try:
+        keepout_mask = mask_for(maps_dir, MapsStore().active())
+    except Exception as e:  # noqa: BLE001  (navigation comes up either way)
+        print(f'keepout mask: {e}; using {maps_dir / "keepout_mask.yaml"}')
+        keepout_mask = maps_dir / 'keepout_mask.yaml'
+    keepout_note = ('no-go zones: ' + ('none for the active map ' + str(MapsStore().active()) if keepout_mask.stem == 'keepout_none'
+                                       else f'{keepout_mask}'))
     use_sim_time = LaunchConfiguration('use_sim_time')
     autostart = LaunchConfiguration('autostart')
     # A lidar that robot.yaml marks enabled: false is taken out of the costmaps' observation sources: a costmap waits
@@ -59,8 +69,9 @@ def generate_launch_description():
         SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('autostart', default_value='true'),
-        DeclareLaunchArgument('keepout_mask', default_value=str(maps_dir / 'keepout_mask.yaml'),
-                              description='keepout filter mask (rd_keepout builds it from keepout_zones.yaml)'),
+        DeclareLaunchArgument('keepout_mask', default_value=str(keepout_mask),
+                              description='keepout filter mask (built from keepout_zones.yaml for the map it names)'),
+        LogInfo(msg=keepout_note),
         DeclareLaunchArgument('tag_corrector', default_value='true'),
         # the robot keeps its taught tags outside the source tree (RD_TAG_POSES_FILE, set in the units' common.env)
         DeclareLaunchArgument('tag_poses_file', default_value=os.environ.get('RD_TAG_POSES_FILE') or os.path.join(share, 'config', 'tag_poses.yaml')),

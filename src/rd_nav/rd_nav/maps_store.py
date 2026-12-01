@@ -21,7 +21,7 @@ from pathlib import Path
 
 import yaml
 
-RESERVED = {"keepout_mask", "keepout_zones", "slam_request"}   # yaml files in the folder that are not nav maps
+RESERVED = {"keepout_mask", "keepout_none", "keepout_zones", "slam_request"}   # yaml files in the folder that are not nav maps
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _png_cache: dict = {}
 

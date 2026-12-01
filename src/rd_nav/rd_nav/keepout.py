@@ -7,7 +7,6 @@ look cells up 1:1. Cells inside a zone are black (occupied -> lethal cost), ever
 """
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
@@ -70,6 +69,43 @@ def build_mask(maps_dir: Path, zones_file: str = "keepout_zones.yaml") -> dict:
         f"image: keepout_mask.pgm\nmode: trinary\nresolution: {res}\norigin: [{origin[0]}, {origin[1]}, 0]\n"
         f"negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
     return counts
+
+
+def mask_for(maps_dir: Path, active: str | None, zones_file: str = "keepout_zones.yaml") -> Path:
+    """The mask navigation loads for the active map.
+
+    The zones are drawn in ONE map's coordinates (their `map:`). On that map the mask is rebuilt from them when it is
+    older than they are, so an edit of the zones needs a restart of navigation and nothing else. On any other map
+    there are no no-go zones: an all-free mask of that map's size is written and used. Until 2026-11-30 the mask of
+    the old map stayed in force on a new one, with its zones in the wrong places."""
+    maps_dir = Path(maps_dir)
+    try:
+        zones = yaml.safe_load((maps_dir / zones_file).read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        zones = {}
+    mask = maps_dir / "keepout_mask.yaml"
+    if active and zones.get("zones") and Path(str(zones.get("map", "demo.yaml"))).stem == active:
+        try:
+            newest = max((maps_dir / f).stat().st_mtime for f in (zones_file, f"{active}.yaml"))
+            if not mask.exists() or not (maps_dir / "keepout_mask.pgm").exists() or mask.stat().st_mtime < newest:
+                build_mask(maps_dir, zones_file)
+        except OSError:
+            pass                                   # a read-only maps folder: the mask that is there
+        return mask
+    w, h, res, origin = 2, 2, 0.05, [0.0, 0.0]
+    try:
+        meta = yaml.safe_load((maps_dir / f"{active}.yaml").read_text())
+        w, h = pgm_header(maps_dir / str(meta["image"]))
+        res, origin = float(meta["resolution"]), [float(v) for v in meta["origin"][:2]]
+    except (OSError, TypeError, KeyError, ValueError, AssertionError, yaml.YAMLError):
+        pass                                       # no active map: a mask of four free cells
+    with open(maps_dir / "keepout_none.pgm", "wb") as f:
+        f.write(f"P5\n# no no-go zones for {active}: all free\n{w} {h}\n255\n".encode())
+        f.write(bytes([254]) * (w * h))
+    (maps_dir / "keepout_none.yaml").write_text(
+        f"image: keepout_none.pgm\nmode: trinary\nresolution: {res}\norigin: [{origin[0]}, {origin[1]}, 0]\n"
+        f"negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
+    return maps_dir / "keepout_none.yaml"
 
 
 def main(argv: list[str] | None = None) -> int:
