@@ -27,7 +27,7 @@ from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from tf2_ros import TransformException
 
-from .door_pass import Door, DoorPass, PassParams, blend, find_doors, measure_door, run_up_that_fits
+from .door_pass import Door, DoorPass, PassParams, blend, find_doors, measure_door, run_up_for, side_room
 
 
 def _mat(t) -> np.ndarray:
@@ -51,7 +51,7 @@ class DoorNavigator:
         dp("door_pass", True)                      # false: every goal goes to Nav2 as it is
         dp("door_max_opening", 0.85)               # m, as the MAP has it (a map's walls are fat: a real door is 10 to 20 cm
                                                    # wider). A metre-wide opening is Nav2's: it has room there.
-        dp("door_run_up", 1.0)                     # m before the door where the robot lines up
+        dp("door_run_up", 1.9)                     # m before the door where the robot starts lining up
         dp("door_speed", 0.12)                     # m/s through it
         dp("door_timeout_sec", 90.0)
         dp("odom_frame", "odom")
@@ -180,7 +180,7 @@ class DoorNavigator:
             return None
         length = float(np.linalg.norm(np.diff(path, axis=0), axis=1).sum())
         for door in find_doors(path, self.walls, max_opening=float(self.node.get_parameter("door_max_opening").value), cell=self.cell):
-            if door.along >= 0.5 and length - door.along >= DoorPass(self.params).end():
+            if door.along - door.enter >= 0.5 and length - door.along >= DoorPass(self.params).end(door):
                 return door
         return None
 
@@ -190,7 +190,7 @@ class DoorNavigator:
         if t is None:
             return False, "no transform from the map to the odometry frame"
         mid = t @ np.array([door_map.mid[0], door_map.mid[1], 1.0])
-        door = Door(mid=mid[:2], axis=t[:2, :2] @ door_map.axis, width=door_map.width)
+        door = Door(mid=mid[:2], axis=t[:2, :2] @ door_map.axis, width=door_map.width, enter=door_map.enter, leave=door_map.leave)
         self._raw, self._want = {}, True
         try:
             end = time.monotonic() + 3.0                     # the first look, standing: the door as the lidars have it
@@ -204,7 +204,7 @@ class DoorNavigator:
             door = first
             dp = DoorPass(PassParams(**{**self.params.__dict__, "run_up": float(run_up or self.params.run_up)}))
             stop_at = time.monotonic() + float(self.node.get_parameter("door_timeout_sec").value)
-            tick, moved_at, at = 0, time.monotonic(), None
+            tick, moved_at, at, room = 0, time.monotonic(), None, (1.0, 1.0)
             while dp.phase not in ("done", "failed"):
                 if cancelled():
                     return False, "cancelled"
@@ -215,12 +215,17 @@ class DoorNavigator:
                     return False, "the robot's pose was lost"
                 pose = _xy_yaw(b)
                 s, _e = door.coords(pose[:2])
-                if tick % 2 == 0 and s < -0.15:              # while both jambs are ahead: the door as it is seen now
+                if tick % 2 == 0:
                     pts = self._points()
-                    seen = measure_door(pts, door) if pts is not None else None
-                    if seen is not None:
-                        door = blend(door, seen)
-                v, w = dp.step(pose, door)
+                    if pts is not None:                      # the room beside the robot, in its own frame
+                        c, sn = math.cos(pose[2]), math.sin(pose[2])
+                        rel = pts - pose[:2]
+                        room = side_room(np.c_[rel @ np.array([c, sn]), rel @ np.array([-sn, c])], self.params.half_width, self.params.front, self.params.tail)
+                    if s < -0.15:                            # while both jambs are ahead: the door as it is seen now
+                        seen = measure_door(pts, door) if pts is not None else None
+                        if seen is not None:
+                            door = blend(door, seen)
+                v, w = dp.step(pose, door, room)
                 self._drive(v, w)
                 if at is None or math.hypot(pose[0] - at[0], pose[1] - at[1]) > 0.01 or abs(pose[2] - at[2]) > 0.02 or (v == 0.0 and w == 0.0):
                     at, moved_at = pose, time.monotonic()
@@ -246,13 +251,14 @@ class DoorNavigator:
             door = self.door_ahead(self.plan(goal))
             if door is None:
                 break
-            run_up = run_up_that_fits(door, self.walls, self.params)
+            run_up = run_up_for(door, self.walls, self.params)
             yaw = math.atan2(door.axis[1], door.axis[0])
             here = self._tf(self.map_frame, self.base_frame)
             start = door.mid - door.axis * run_up
             near = here is not None and math.hypot(here[0, 2] - start[0], here[1, 2] - start[1]) < 0.35 \
                 and abs(math.atan2(math.sin(_xy_yaw(here)[2] - yaw), math.cos(_xy_yaw(here)[2] - yaw))) < 0.6
-            log.info(f"a door {door.width * 100:.0f} cm wide in the map, {door.along:.1f} m down the route: lining up {run_up:.2f} m before it")
+            log.info(f"a door {door.width * 100:.0f} cm wide in the map, {door.along:.1f} m down the route"
+                     + (f" (narrow for {door.enter:.1f} m before it)" if door.enter > 0.3 else "") + f": lining up {run_up:.2f} m before it")
             if not near:
                 if say:
                     say("to the door")

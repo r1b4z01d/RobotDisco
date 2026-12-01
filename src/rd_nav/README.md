@@ -32,10 +32,13 @@ through), so it has to pass square to the door and centred in it. Three things m
   walls two or three cells thick, and an 81 cm door came out 58 to 62 cm wide: no route. The controller and the
   collision monitor still check the robot at full size.
 - **The door pass** (`door_pass.py`, pure; `door_navigator.py`, the ROS side). A narrow opening on the planned route
-  (walls close on both sides, under 95 cm in the map) is taken in three steps: Nav2 to a metre before the door; the
-  two jambs are found in the live scans, which give the opening's real middle, width and the direction of the wall
-  it is in; the robot lines up on that axis (3 cm, 2 degrees) and drives through at 0.12 m/s holding the middle. A
-  door that is not seen, is blocked, is too narrow or will not line up is handed back to Nav2.
+  (walls close on both sides, under 85 cm in the map; a neck leading to it counts as part of it) is taken in three
+  steps: Nav2 to about two metres before the door; the two jambs are found in the live scans, which give the
+  opening's real middle and width, the direction of the wall it is in and where its near face is; the robot rolls
+  onto that axis (never more than 15 degrees off it, less beside a wall: its corners swing out half a metre per
+  radian) and, lined up to 3 cm and 2 degrees with its nose 12 cm short of the door, drives through at 0.12 m/s
+  holding the middle. Not lined up in time, it backs straight out and tries again, three times. A door that is not
+  seen, is blocked, is too narrow or will not line up is handed back to Nav2.
 - **One switch**: `robot.yaml base.door_pass` (what a restart comes up with), the Backdoor page's *door pass*
   checkbox (for the session), or `ros2 param set /go_to_landmark door_pass true`.
 
