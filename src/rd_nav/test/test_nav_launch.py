@@ -168,6 +168,26 @@ class TestNav(unittest.TestCase):
         self.assertLess(math.hypot(x - truth[0], y - truth[1]), 0.15, f'corrected to ({x:.2f}, {y:.2f})')
         self.assertLess(abs(yaw - truth[2]), 0.1)
 
+    def test_5_a_tag_out_of_view_leaves_the_pose_alone(self):
+        # The tag of test 4 has left the camera: the detector goes on sending frames, without it. A pose set by hand
+        # must then stand. Until 2026-11-30 the corrector kept the tag's last second for good and put the robot back
+        # where it had seen the tag every five seconds, one second after a pose was set by hand.
+        def frame_without_a_tag():
+            m = TagDetectionArray()
+            m.header.frame_id = 'camera_link_optical'
+            m.header.stamp = self.node.get_clock().now().to_msg()
+            self.tags.publish(m)
+            self.spin(0.2)
+        for _ in range(10):                       # two seconds: the sightings are older than the corrector's window
+            frame_without_a_tag()
+        by_hand = (2.7181, 1.9097, 0.09)          # the hallway: 1.2 m from where the tag had put the robot
+        self.initialpose.publish(_initialpose(self.node, *by_hand))
+        end = time.monotonic() + 9.0              # longer than the five seconds between two corrections
+        while time.monotonic() < end:
+            frame_without_a_tag()
+        x, y, _yaw = self.pose()
+        self.assertLess(math.hypot(x - by_hand[0], y - by_hand[1]), 0.15, f'the pose set by hand was moved to ({x:.2f}, {y:.2f})')
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

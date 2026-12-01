@@ -108,13 +108,21 @@ class Consensus:
 
     def add(self, now, tag_id, x, y, yaw):
         self.window.append((now, tag_id, x, y, yaw))
+        self.forget(now)
+
+    def forget(self, now):
+        """Drop what is older than the window. Every reader does this first, not only add(): a sighting must not outlive
+        the window because no taught tag has been seen since. It did until 2026-11-30: the last second of a tag stayed
+        here after the tag left the camera, and the robot's pose was put back where it had seen it every five seconds,
+        a pose set by hand included."""
         while self.window and now - self.window[0][0] > self.window_sec:
             self.window.popleft()
 
     def tags(self):
         return sorted({w[1] for w in self.window})
 
-    def estimate(self):
+    def estimate(self, now):
+        self.forget(now)
         if len(self.window) < self.min_detections:
             return None
         xs = [w[2] for w in self.window]
@@ -182,7 +190,7 @@ class TagCorrector(Node):
         dp("min_interval", 5.0)
         dp("initial_pose_std_xy", 0.10)
         dp("initial_pose_std_yaw", 0.10)
-        dp("tilt_warn", 0.25)
+        dp("max_tilt", 0.25)
         p = lambda k: self.get_parameter(k).value  # noqa: E731
         self.tag_poses_file = p("tag_poses_file")
         self.map_frame, self.base_frame = p("map_frame"), p("base_frame")
@@ -191,7 +199,7 @@ class TagCorrector(Node):
         self.position_threshold, self.yaw_threshold = float(p("position_threshold")), float(p("yaw_threshold"))
         self.min_interval = float(p("min_interval"))
         self.std_xy, self.std_yaw = float(p("initial_pose_std_xy")), float(p("initial_pose_std_yaw"))
-        self.tilt_warn = float(p("tilt_warn"))
+        self.max_tilt = float(p("max_tilt"))
         self.consensus = Consensus(int(p("min_detections")), float(p("window_sec")), float(p("spread_xy")), float(p("spread_yaw")))
         self.tag_poses = load_tag_poses(self.tag_poses_file)
         self.tf = Buffer()
@@ -269,10 +277,11 @@ class TagCorrector(Node):
                 self.get_logger().info(f"tag {tag_id} seen but not taught", throttle_duration_sec=10.0)
                 continue
             T_map_base = T_map_tag @ np.linalg.inv(T_base_tag)
-            self.check_tilt(T_map_base, tag_id)
+            if not self.level(T_map_base, tag_id):
+                continue
             x, y, yaw = mat_to_xy_yaw(T_map_base)
             self.consensus.add(now, tag_id, x, y, yaw)
-        est = self.consensus.estimate()
+        est = self.consensus.estimate(now)
         if est is None:
             return
         x, y, yaw = est
@@ -289,14 +298,19 @@ class TagCorrector(Node):
         if dpos > self.position_threshold or dyaw > self.yaw_threshold:
             self.correct(x, y, yaw, f"off by {dpos:.2f} m / {math.degrees(dyaw):.1f} deg")
 
-    def check_tilt(self, T, tag_id):
+    def level(self, T, tag_id) -> bool:
+        """Whether a sighting puts the robot flat on the floor. One that has it rolled or pitched is a bad reading of the
+        tag (a small or dim tag's orientation flips from frame to frame), and its position and heading are as wrong
+        as its tilt: it is left out. (It was only warned about until 2026-11-30, and used.)"""
         R = T[:3, :3]
         pitch = -math.asin(max(-1.0, min(1.0, R[2, 0])))
         roll = math.atan2(R[2, 1], R[2, 2])
-        if abs(roll) > self.tilt_warn or abs(pitch) > self.tilt_warn:
-            self.get_logger().warn(f"tag {tag_id}: estimated base roll/pitch {math.degrees(roll):.0f}/"
-                                   f"{math.degrees(pitch):.0f} deg; check the camera mount or re-teach",
-                                   throttle_duration_sec=10.0)
+        if abs(roll) > self.max_tilt or abs(pitch) > self.max_tilt:
+            self.get_logger().warn(f"tag {tag_id}: this sighting has the robot rolled / pitched {math.degrees(roll):.0f}/"
+                                   f"{math.degrees(pitch):.0f} deg, ignored (a poor view of the tag; if it is always so, "
+                                   "re-teach it or check the camera mount)", throttle_duration_sec=10.0)
+            return False
+        return True
 
     # ---- publishing
     def pose_msg(self, x, y, yaw):
@@ -360,7 +374,7 @@ class TagCorrector(Node):
         return res
 
     def on_relocalize_now(self, _req, res):
-        est = self.consensus.estimate()
+        est = self.consensus.estimate(time.monotonic())
         if est is None:
             res.message = (f"need {self.consensus.min_detections} agreeing detections of a taught tag in the "
                            f"last {self.consensus.window_sec}s; have {len(self.consensus.window)}")

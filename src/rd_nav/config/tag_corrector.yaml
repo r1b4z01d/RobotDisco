@@ -17,4 +17,4 @@ tag_corrector:
     min_interval: 5.0         # s between automatic corrections
     initial_pose_std_xy: 0.10
     initial_pose_std_yaw: 0.10
-    tilt_warn: 0.25
+    max_tilt: 0.25            # rad: a sighting that has the robot rolled or pitched more than this is a bad reading, ignored

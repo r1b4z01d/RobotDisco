@@ -27,20 +27,32 @@ def test_consensus_needs_agreement():
     c = Consensus(min_detections=3, window_sec=1.0, spread_xy=0.15, spread_yaw=0.1)
     c.add(0.0, 1, 1.0, 1.0, 0.0)
     c.add(0.1, 1, 1.05, 1.0, 0.02)
-    assert c.estimate() is None                              # too few
+    assert c.estimate(0.1) is None                           # too few
     c.add(0.2, 2, 1.0, 1.05, -0.02)
-    x, y, yaw = c.estimate()
+    x, y, yaw = c.estimate(0.2)
     assert abs(x - 1.0167) < 1e-3 and abs(y - 1.0167) < 1e-3 and abs(yaw) < 0.01
     assert c.tags() == [1, 2]
     c.add(0.3, 1, 2.0, 1.0, 0.0)                              # an outlier breaks agreement
-    assert c.estimate() is None
+    assert c.estimate(0.3) is None
     c.add(2.0, 1, 5.0, 5.0, 1.0)                              # the window expires the old ones
-    assert len(c.window) == 1 and c.estimate() is None
+    assert len(c.window) == 1 and c.estimate(2.0) is None
+
+
+def test_consensus_forgets_a_tag_that_is_no_longer_seen():
+    """Three agreeing sightings, then the tag leaves the camera and nothing is added any more: the estimate must go
+    with the window. It stayed for good once (2026-11-30) and the robot's pose was reset to it every five seconds."""
+    c = Consensus(min_detections=3, window_sec=1.0, spread_xy=0.15, spread_yaw=0.1)
+    for t in (10.0, 10.1, 10.2):
+        c.add(t, 5, -4.77, 4.11, 2.2)
+    assert c.estimate(10.3) is not None
+    assert c.estimate(11.0) is not None                      # still inside the window
+    assert c.estimate(11.3) is None and c.tags() == []       # a second after the last sighting: gone
+    assert c.estimate(300.0) is None
 
 
 def test_consensus_wraps_yaw():
     c = Consensus(min_detections=2, window_sec=5.0, spread_xy=1.0, spread_yaw=0.2)
     c.add(0.0, 1, 0, 0, math.pi - 0.05)
     c.add(0.1, 1, 0, 0, -math.pi + 0.05)
-    _, _, yaw = c.estimate()
+    _, _, yaw = c.estimate(0.1)
     assert abs(abs(yaw) - math.pi) < 1e-6
