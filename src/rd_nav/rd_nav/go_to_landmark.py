@@ -46,9 +46,11 @@ class GoToLandmarkServer(Node):
         self.declare_parameter("relocalize_service", "/tag_corrector/relocalize_now")
         self.declare_parameter("relocalize_settle_sec", 2.0)
         self.declare_parameter("require_localized", True)   # refuse when map->base is not available
-        # The last few centimetres (rd_nav/final_approach.py): Nav2 stops inside its tolerance (0.25 m, 0.25 rad), the
-        # policies recorded at a landmark want the robot where it stood. Turn, drive, align, slowly, after Nav2 arrives.
-        self.declare_parameter("final_approach", True)
+        # The last few centimetres (rd_nav/final_approach.py): Nav2 stops inside its tolerance (0.25 m, 0.25 rad); the
+        # final approach then turns, drives and aligns onto the landmark itself, to 3 cm. Off since 2026-11-30 at Bryan's
+        # word: it was added (2026-11-15) while navigation was struggling, and a Go now ends where Nav2 says "arrived".
+        # `final_approach: true` on this node brings it back.
+        self.declare_parameter("final_approach", False)
         self.declare_parameter("final_pos_tol", 0.03)        # m
         self.declare_parameter("final_yaw_tol", 0.025)       # rad
         self.declare_parameter("final_max_start", 0.6)       # m: further off than this, Nav2 did not really arrive: left alone
