@@ -37,7 +37,8 @@ class Door:
     along: float = 0.0             # find_doors: how far down the route the door is, m
     blocked: bool = False          # measure_door: something stands in the opening
     seen: tuple = (0, 0)           # measure_door: returns on the left jamb, on the right
-    squared: bool = False          # measure_door: the axis was taken from the wall the door is in
+    squared: bool = False          # measure_door: the axis was taken from the wall the door is in (else from the two
+                                   # jambs' corners, or kept as guessed)
 
     @property
     def left(self) -> np.ndarray:  # unit vector along the door line, to the left of travel
@@ -50,7 +51,7 @@ class Door:
 
 
 # ---- find: narrow openings on a route
-def find_doors(path, walls: np.ndarray, max_opening: float = 0.95, window: float = 0.30, reach: float = 1.2,
+def find_doors(path, walls: np.ndarray, max_opening: float = 0.85, window: float = 0.30, reach: float = 1.2,
                step: float = 0.05, cell: float = 0.05) -> list:
     """The narrow openings a route goes through, in route order.
 
@@ -147,6 +148,19 @@ def measure_door(points: np.ndarray, guess: Door, depth: float = 0.25, reach: fl
             axis, squared = np.array([line[1], -line[0]]), True
             if axis @ guess.axis < 0:
                 axis = -axis
+    if not squared:
+        # too little of the wall shows to take its direction: the line between the two jambs' corners is the door line
+        # (a jamb's corner: of the returns on its inner edge, the ones nearest the robot; the edge itself runs back
+        # through the wall's thickness, and a return from anywhere along it would tilt the line)
+        el, er = np.nonzero(lft & (w <= wl + 0.03))[0], np.nonzero(rgt & (w >= wr - 0.03))[0]
+        cl = d[el[np.argsort(s[el])[:2]]].mean(0)
+        cr = d[er[np.argsort(s[er])[:2]]].mean(0)
+        across = (cl - cr) / max(np.linalg.norm(cl - cr), 1e-9)
+        corner_axis = np.array([across[1], -across[0]])
+        if corner_axis @ guess.axis < 0:
+            corner_axis = -corner_axis
+        if corner_axis @ guess.axis > math.cos(math.radians(12.0)):      # a door leaf standing proud of its jamb skews this
+            axis = corner_axis
     mid = guess.mid + guess.left * ((wl + wr) / 2.0)
     return Door(mid=mid, axis=axis / np.linalg.norm(axis), width=wl - wr, along=guess.along, blocked=blocked,
                 seen=(int(lft.sum()), int(rgt.sum())), squared=squared)
@@ -237,17 +251,21 @@ class DoorPass:
         return 0.0, 0.0
 
 
-def run_up_that_fits(door: Door, walls: np.ndarray, p: PassParams, longest: float | None = None, shortest: float = 0.6) -> float:
-    """How far before the door the robot can line up: `longest` if the floor is free there, else less (a door off a
-    narrow corridor has the opposite wall behind the run-up), never under `shortest`."""
-    from scipy.spatial import cKDTree
+def run_up_that_fits(door: Door, walls: np.ndarray, p: PassParams, longest: float | None = None, shortest: float = 0.6,
+                     margin: float = 0.05) -> float:
+    """How far before the door the robot can line up: `longest` if it can stand there square to the door, else less
+    (a door off a narrow corridor has the opposite wall behind the run-up), never under `shortest`. Walls beside the
+    run-up do not shorten it: the robot arrives there along the route, it does not spin there."""
     longest = p.run_up if longest is None else longest
-    tree = cKDTree(walls) if len(walls) else None
+    if not len(walls):
+        return longest
+    d = np.asarray(walls, dtype=float) - door.mid
+    s, w = d @ door.axis, d @ door.left
+    beside = np.abs(w) <= p.half_width + margin
     r = longest
-    while r > shortest and tree is not None:
-        centre = door.mid - door.axis * r
-        # the robot turns on the spot there: the circle its tail sweeps must be free
-        if not tree.query_ball_point(centre, p.tail + 0.05):
+    while r > shortest:
+        # the robot's outline with its centre r before the door line: from its tail to its nose
+        if not (beside & (s >= -r - p.tail - margin) & (s <= -r + p.front + margin)).any():
             break
         r -= 0.05
-    return max(shortest, r)
+    return max(shortest, round(r, 2))

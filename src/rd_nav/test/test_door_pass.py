@@ -125,4 +125,20 @@ def test_the_run_up_shortens_before_a_wall_behind_it():
     assert run_up_that_fits(door, cells, p) == pytest.approx(1.0)
     behind = np.c_[np.full(60, -1.45), np.linspace(-1.5, 1.5, 60)]            # a corridor wall 1.45 m in front of the door
     r = run_up_that_fits(door, np.vstack([cells, behind]), p)
-    assert 0.6 <= r < 0.85
+    assert 0.6 <= r < 0.85                                                    # its tail (0.6 m) has to stay off that wall
+    # walls close beside the run-up (the robot comes down a corridor to the door) do not shorten it
+    sides = np.vstack([np.c_[np.linspace(-2.5, -0.2, 50), np.full(50, s_)] for s_ in (0.55, -0.55)])
+    assert run_up_that_fits(door, np.vstack([cells, sides]), p) == pytest.approx(1.0)
+
+
+def test_the_door_line_comes_from_the_jamb_corners_when_the_wall_does_not_show():
+    """A door whose wall is only a stub on each side (a jamb and little else): nothing to square on, but the two
+    corners still say where the door line is."""
+    segs, axis, left = wall_with_door(opening=0.81, angle_deg=40.0, length=0.14)
+    rng = np.random.default_rng(5)
+    pose = tuple(-axis * 1.0) + (math.radians(40.0),)
+    k = math.radians(8.0)
+    seen = measure_door(scan(pose, segs, rng), Door(mid=left * 0.06, axis=axis * math.cos(k) + left * math.sin(k), width=0.6))
+    assert seen is not None and not seen.squared
+    assert seen.width == pytest.approx(0.81, abs=0.03) and abs(seen.mid @ left) < 0.02
+    assert math.degrees(math.acos(min(1.0, seen.axis @ axis))) < 3.0          # from 8 degrees off to within 3

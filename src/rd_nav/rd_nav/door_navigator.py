@@ -49,7 +49,8 @@ class DoorNavigator:
         self.cmd_pub = cmd_pub                     # the navigation's own velocity topic
         dp = node.declare_parameter
         dp("door_pass", True)                      # false: every goal goes to Nav2 as it is
-        dp("door_max_opening", 0.95)               # m, as the MAP has it (a map's walls are fat: a real door is 10 to 20 cm wider)
+        dp("door_max_opening", 0.85)               # m, as the MAP has it (a map's walls are fat: a real door is 10 to 20 cm
+                                                   # wider). A metre-wide opening is Nav2's: it has room there.
         dp("door_run_up", 1.0)                     # m before the door where the robot lines up
         dp("door_speed", 0.12)                     # m/s through it
         dp("door_timeout_sec", 90.0)
