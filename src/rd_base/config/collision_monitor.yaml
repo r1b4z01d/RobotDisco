@@ -19,7 +19,10 @@ collision_monitor:
       type: "polygon"
       # Nose at x=0.50: 5 cm past the footprint nose (0.45) and 3 cm past the body-filter outline (0.47).
       # It was 0.60 until 2026-11-03: a thin object 0.56 m dead ahead then held the robot stopped for good.
-      points: "[[0.3, 0.3], [0.5, 0.0], [0.3, -0.3], [-0.35, -0.2], [-0.35, 0.2]]"
+      # Its sides are the footprint's (0.32 m each way: robot.yaml base.footprint), at Bryan's word 2026-12-01; they were
+      # 0.30 at the front and 0.20 at the back. The lidar scans have everything inside the footprint taken out before the
+      # monitor sees them, so along the sides this polygon has nothing left to stop for: it stops for what is ahead.
+      points: "[[0.3, 0.32], [0.5, 0.0], [0.3, -0.32], [-0.35, -0.32], [-0.35, 0.32]]"
       action_type: "stop"
       min_points: 4
       visualize: true
@@ -27,9 +30,10 @@ collision_monitor:
       enabled: true
     PolygonSlow:
       type: "polygon"
-      # Pulled in twice at Bryan's word (2026-11-13): from 0.8 x 0.4 to 0.65 x 0.4, then to this. It stays just
-      # outside the stop polygon: 5 cm past its nose (0.50), 15 cm past its tail (-0.35), 5 cm past its sides (0.30).
-      points: "[[0.55, 0.35], [0.55, -0.35], [-0.5, -0.35], [-0.5, 0.35]]"
+      # Pulled in twice at Bryan's word (2026-11-13): from 0.8 x 0.4 to 0.65 x 0.4, then to 0.55 x 0.35. Since
+      # 2026-12-01 its sides are the footprint's too (0.32, was 0.35): a door jamb or a wall 3 cm from the robot's side
+      # no longer slows it. It is still 5 cm past the stop polygon's nose (0.50) and 15 cm past its tail (-0.35).
+      points: "[[0.55, 0.32], [0.55, -0.32], [-0.5, -0.32], [-0.5, 0.32]]"
       action_type: "slowdown"
       min_points: 4
       slowdown_ratio: 0.6            # was 0.3: twice the speed inside the slow polygon, at Bryan's word (2026-11-13)

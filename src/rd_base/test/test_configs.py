@@ -1,6 +1,7 @@
 """The YAML files parse and carry the parameters the launch relies on."""
 from pathlib import Path
 
+import pytest
 import yaml
 
 CFG = Path(__file__).resolve().parents[1] / 'config'
@@ -35,6 +36,12 @@ def test_collision_monitor_jazzy_names():
         assert 'min_points' in m[p] and 'max_points' not in m[p], p
         pts = yaml.safe_load(m[p]['points'])
         assert len(pts) >= 3 and all(len(v) == 2 for v in pts)
+    # both polygons are exactly as wide as the robot (robot.yaml base.footprint), no wider and no narrower
+    from rd_bringup import config
+    half_width = max(abs(float(y)) for _x, y in config.get('base.footprint'))
+    for p in m['polygons']:
+        ys = [float(y) for _x, y in yaml.safe_load(m[p]['points'])]
+        assert max(ys) == pytest.approx(half_width) and min(ys) == pytest.approx(-half_width), p
 
 
 def test_joystick_deadman():
