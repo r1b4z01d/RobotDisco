@@ -65,6 +65,54 @@ def test_hand_link_refuses_a_closed_port():
         HandLink("127.0.0.1", 1, timeout=0.1, probe_timeout=1.0).connect()
 
 
+def test_the_hand_node_finds_a_hand_that_comes_up_after_it():
+    """The hand is on the arm's switched tool supply and may be off when the node starts. The node asks again by
+    itself: once the hand answers, commands reach it (they were dropped for good until 2026-12-01)."""
+    import socket
+
+    import rclpy
+    from std_msgs.msg import Float32MultiArray
+
+    from rd_arm.hand_node import HandNode
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()                                   # a port with no hand on it yet
+    rclpy.init(args=["--ros-args", "-p", "host:=127.0.0.1", "-p", f"port:={port}", "-p", "probe_timeout:=0.3",
+                     "-p", "retry_sec:=0.3", "-p", "retry_probe_timeout:=0.5"])
+    node, hand = None, None
+    try:
+        node = HandNode()
+        assert node.link is None                    # nothing answered at start
+        states = []
+        node.create_subscription(Float32MultiArray, "/hand/state", states.append, 10)
+        end = time.monotonic() + 1.0
+        while time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        assert states and states[-1].layout.dim[0].label.startswith("disconnected")
+        node.on_curls(Float32MultiArray(data=[1.0, 1.0, 1.0, 1.0]))      # dropped: there is no hand
+        hand = FakeHand(port=port).start()          # the tool supply comes on
+        end = time.monotonic() + 12.0
+        while time.monotonic() < end and node.link is None:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        assert node.link is not None, "the node never asked the hand again"
+        assert max(hand.curls) < 0.05               # nothing from before it came up was sent to it
+        node.on_curls(Float32MultiArray(data=[1.0, 1.0, 1.0, 1.0]))
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end and min(hand.curls) < 0.95:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        assert min(hand.curls) > 0.95               # and now it is told
+        assert states[-1].layout.dim[0].label.startswith("ok")
+    finally:
+        if hand is not None:
+            hand.stop()
+        if node is not None:
+            if node.link is not None:
+                node.link.close()
+            node.destroy_node()
+        rclpy.try_shutdown()
+
+
 def test_dashboard_power_up_from_off():
     d = FakeDashboard(brake_delay=0.05).start()
     try:

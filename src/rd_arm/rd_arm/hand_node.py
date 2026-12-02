@@ -8,12 +8,16 @@
   srv  /hand/reconnect           std_srvs/Trigger   re-probe the firmware
 
 The link is UDP with a liveness probe; a dead hand is an error at connect and counted send errors afterwards
-(diagnostic in /hand/state's layout label). Address and port from robot.yaml (RD__hand__ip in the rig).
+(diagnostic in /hand/state's layout label). While the hand does not answer it is asked again every few seconds: it is
+on the arm's tool supply, which is switched and cycled, and this node may well start before it (2026-12-01: the arm unit
+was restarted with the hand off, the one probe failed, and every command was dropped until someone called
+/hand/reconnect). Address and port from robot.yaml (RD__hand__ip in the rig).
 """
 from __future__ import annotations
 from rd_bringup.process import exit_with_parent
 
 import math
+import threading
 import time
 
 import rclpy
@@ -36,6 +40,8 @@ class HandNode(Node):
         self.declare_parameter("speed", DEFAULT_SPEED)
         self.declare_parameter("state_rate_hz", 10.0)
         self.declare_parameter("probe_timeout", 12.0)
+        self.declare_parameter("retry_sec", 4.0)               # while the hand does not answer: ask again this often
+        self.declare_parameter("retry_probe_timeout", 1.5)     # and wait this long for its answer each time
         self.declare_parameter("wiggle_hz", 1.5)
         self.declare_parameter("wiggle_curl", 0.6)
         self.declare_parameter("wiggle_phase", 0.25)
@@ -54,19 +60,39 @@ class HandNode(Node):
         self.create_service(Trigger, "/hand/reconnect", self.on_reconnect)
         self.create_timer(1.0 / float(self.get_parameter("state_rate_hz").value), self.tick_state)
         self.create_timer(1.0 / 20.0, self.tick_wiggle)
-        self.connect()
+        self._retrying = False
+        if not self.connect():
+            self.get_logger().warn(f"the hand will be asked again every {float(self.get_parameter('retry_sec').value):.0f} s")
+        self.create_timer(float(self.get_parameter("retry_sec").value), self.tick_reconnect)
 
     # ---- link
-    def connect(self) -> bool:
+    def connect(self, probe_timeout: float | None = None, quiet: bool = False) -> bool:
         host, port = self.get_parameter("host").value, int(self.get_parameter("port").value)
         try:
-            self.link = HandLink(host, port, speed=self.speed, probe_timeout=float(self.get_parameter("probe_timeout").value)).connect()
-            self.get_logger().info(f"hand at {host}:{port}/udp answered (firmware up {self.link.firmware_uptime_ms} ms)")
+            link = HandLink(host, port, speed=self.speed,
+                            probe_timeout=float(self.get_parameter("probe_timeout").value if probe_timeout is None else probe_timeout)).connect()
+            self.link = link
+            self.get_logger().info(f"hand at {host}:{port}/udp answered (firmware up {link.firmware_uptime_ms} ms)")
             return True
         except RuntimeError as e:
             self.link = None
-            self.get_logger().error(str(e))
+            if not quiet:
+                self.get_logger().error(str(e))
             return False
+
+    def tick_reconnect(self):
+        """No hand yet: ask again, off the node's own thread (a probe waits for its answer). Nothing is sent to a hand
+        that comes back: it moves on the next command, not on one from before it went away."""
+        if self.link is not None or self._retrying:
+            return
+        self._retrying = True
+
+        def ask():
+            try:
+                self.connect(probe_timeout=float(self.get_parameter("retry_probe_timeout").value), quiet=True)
+            finally:
+                self._retrying = False
+        threading.Thread(target=ask, daemon=True, name="hand-reconnect").start()
 
     def send(self, offsets) -> bool:
         if self.link is None:
