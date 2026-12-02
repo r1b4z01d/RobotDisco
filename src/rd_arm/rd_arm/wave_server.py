@@ -15,6 +15,7 @@ from rd_bringup.process import exit_with_parent
 import threading
 import time
 
+import numpy as np
 import rclpy
 import yaml
 from geometry_msgs.msg import Pose
@@ -35,7 +36,7 @@ from rd_interfaces.srv import ArmPower
 
 from . import motions
 from .moveit_client import JOINT_NAMES, MoveItClient, trajectory_msg
-from .retrace import Trail, path_length, way_home
+from .retrace import Trail, hand_at, path_length, way_home
 
 
 class WaveServer(Node):
@@ -152,45 +153,77 @@ class WaveServer(Node):
         if not self.moveit.ready(timeout=5.0):
             return False, "move_group or the trajectory controller is not up"
         target = self.poses[name]
-        if motions.joint_distance(q, target) < float(self.get_parameter("start_tolerance").value):
+        tol = float(self.get_parameter("start_tolerance").value)
+        if motions.joint_distance(q, target) < tol:
             return True, f"already at the {said}" if said != "home" else "already home"
-        if name == "vla_home" and self.trail is not None and self.get_parameter("retrace_home").value:
-            way, note = way_home(self.trail, q, target, tube=float(self.get_parameter("retrace_tube").value),
-                                 v_max=float(self.get_parameter("retrace_speed").value), a_max=float(self.get_parameter("retrace_accel").value),
-                                 skip_seconds=float(self.get_parameter("retrace_skip_seconds").value),
-                                 most=int(self.get_parameter("retrace_points").value),
-                                 nearer_only=bool(self.get_parameter("retrace_nearer_only").value))
-            if way is not None:
-                ok, msg = self.moveit.execute(self._trajectory(way))
-                self.get_logger().info(f"home: {note}: {'done' if ok else msg}")
-                if ok:
-                    return True, "home, " + note.split(" (")[0]
-                q = self.current_q() or q                    # it stopped somewhere on the way: plan from there
-            else:
+        retrace = self.trail is not None and bool(self.get_parameter("retrace_home").value)
+        home = self.poses.get("vla_home")
+        if name != "vla_home" and retrace and home is not None and motions.joint_distance(q, home) > tol and self.trail.usable_from(q):
+            # Out at a job and asked for somewhere else (the travel pose, before a drive): home first, the way it came, and
+            # on from there. A planned move from where a job ended goes straight through whatever the job was at.
+            ok, note = self.go_named("vla_home", "home")
+            if not ok:
+                return False, f"could not back out to home first: {note}"
+            q = self.current_q() or q
+        if name == "vla_home" and retrace:
+            way, note = self._way_home(q, target)
+            if way is None:
                 self.get_logger().info(f"home: planned ({note})")
+            else:
+                ok, msg = self._execute(lambda: self._trajectory(self._way_home(self.current_q() or q, target)[0] or way))
+                self.get_logger().info(f"home: {note}: {'done' if ok else msg}")
+                # A way home that was refused or stopped is NOT followed by a planned move: the arm is out at a job, and
+                # a planner knows nothing of what the job was at (2026-12-01: after a protective stop in the bed, the
+                # planned move that followed stopped the arm again within a second).
+                return (True, "home, " + note.split(" (")[0]) if ok else (False, f"the way home was stopped: {msg}")
         vel = float(self.get_parameter("approach_velocity_scale").value)
         traj = self.plan_direct(target, q, vel)
         if traj is None:
             return False, self.moveit.message
-        ok, msg = self.moveit.execute(traj.joint_trajectory)
+        ok, msg = self._execute(lambda: traj.joint_trajectory)
         return ok, (said if ok else msg)
 
+    def _way_home(self, q, target):
+        g = lambda n: self.get_parameter(n).value      # noqa: E731
+        return way_home(self.trail, q, target, tube=float(g("retrace_tube")), v_max=float(g("retrace_speed")), a_max=float(g("retrace_accel")),
+                        skip_seconds=float(g("retrace_skip_seconds")), most=int(g("retrace_points")), nearer_only=bool(g("retrace_nearer_only")))
+
+    def _execute(self, trajectory, tries: int = 3, wait: float = 1.5) -> tuple[bool, str]:
+        """Run `trajectory()` on the controller. A controller that is not taking goals yet (it is being switched back
+        in after a stream, or the arm's program has just been restarted after a stop) is asked again a few times."""
+        ok, msg = False, ""
+        for attempt in range(tries):
+            ok, msg = self.moveit.execute(trajectory())
+            if ok or msg != "controller rejected the trajectory":
+                break
+            time.sleep(wait)
+        return ok, msg
+
     def plan_direct(self, target, q, vel):
-        """The most direct of a few plans to `target`: a sampling planner's paths differ from call to call, and the one
-        that swings the arm out wide has far more joint travel than the one that folds it across. A plan within a
-        quarter of the straight joint move is taken at once."""
-        best, best_len, direct = None, float("inf"), motions.joint_distance(q, target)
+        """The best of a few plans to `target`. A sampling planner's paths differ from call to call: the one that swings
+        the arm out wide has far more joint travel than the one that folds it across, and one that starts by taking the
+        hand lower or further out than it is goes through whatever the hand was over. So a plan is judged first by how
+        far it takes the hand down or out from where it starts, then by its joint travel; one that does neither and is
+        within a quarter of the straight joint move is taken at once."""
+        start = hand_at(q)
+        reach0 = float(np.hypot(start[0], start[1]))
+        best, best_cost, direct = None, (float("inf"), float("inf")), motions.joint_distance(q, target)
         for i in range(max(1, int(self.get_parameter("plan_tries").value))):
             traj = self.moveit.plan_to_joints(target, q_start=q, velocity_scale=vel, accel_scale=vel)
             if traj is None:
                 continue
-            length = path_length([list(p.positions) for p in traj.joint_trajectory.points])
-            if length < best_len:
-                best, best_len = traj, length
-            if length <= 1.25 * direct + 0.05:
+            pts = [list(p.positions) for p in traj.joint_trajectory.points]
+            hands = np.array([hand_at(p) for p in pts[::max(1, len(pts) // 40)]])
+            down = max(0.0, float(start[2] - hands[:, 2].min()) - 0.03)
+            out = max(0.0, float(np.hypot(hands[:, 0], hands[:, 1]).max()) - reach0 - 0.03)
+            cost = (round(down + out, 2), path_length(pts))
+            if cost < best_cost:
+                best, best_cost = traj, cost
+            if cost[0] == 0.0 and cost[1] <= 1.25 * direct + 0.05:
                 break
         if best is not None:
-            self.get_logger().info(f"planned move: {best_len:.2f} rad of joint travel for a {direct:.2f} rad move")
+            self.get_logger().info(f"planned move: {best_cost[1]:.2f} rad of joint travel for a {direct:.2f} rad move"
+                                   + (f"; it takes the hand {best_cost[0] * 100:.0f} cm down or out on the way" if best_cost[0] else ""))
         return best
 
     def _trajectory(self, way) -> JointTrajectory:

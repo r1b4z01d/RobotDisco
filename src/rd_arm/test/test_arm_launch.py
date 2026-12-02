@@ -218,6 +218,28 @@ class TestArm(unittest.TestCase):
         for q in seen:
             for i in range(6):
                 self.assertLessEqual(abs(q[i] - vla_home[i]), abs(start[i] - vla_home[i]) + 0.05, f'joint {i} swung out on the way home')
+        # out at a job again, and asked to stow for a drive: it backs out to home the way it came first, then stows
+        r = self.call(self.stream, SetBool.Request(data=True))
+        self.assertTrue(r.success, r.message)
+        self.wait_for(lambda: 'forward_position_controller' in self.active_controllers(), 10, 'forward position controller')
+        target = list(self.joints())
+        target[0] += 0.4
+        target[2] -= 0.3
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 3.0:
+            self.joint_target.publish(Float64MultiArray(data=target))
+            self.spin(0.1)
+        r = self.call(self.stream, SetBool.Request(data=False))
+        self.assertTrue(r.success)
+        travel = yaml.safe_load(open(get_package_share_directory('rd_arm') + '/config/poses.yaml'))['poses']['travel']
+        seen = []
+        watch = self.node.create_timer(0.05, lambda: seen.append(self.joints()))
+        go_travel = self.node.create_client(Trigger, '/arm/go_travel')
+        r = self.call(go_travel, Trigger.Request(), timeout=90)       # straight after the stream: the controller is asked again if it is not ready
+        watch.cancel()
+        self.assertTrue(r.success, r.message)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), travel)), 0.05, 'did not reach the travel pose')
+        self.assertLess(min(max(abs(a - b) for a, b in zip(q, vla_home)) for q in seen), 0.05, 'it did not pass through home on the way to the travel pose')
 
 
 @launch_testing.post_shutdown_test()
