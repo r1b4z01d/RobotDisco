@@ -343,6 +343,42 @@ def test_the_keys_and_the_music_box_follow_whatever_is_playing(tmp_path):
     local.stop(quiet=True)
 
 
+def test_a_job_heard_wrong_still_runs_and_a_model_that_only_says_so_is_made_to_do_it():
+    """"Pickup tigger" reaches the robot as "pick up taker" or "pick up figure". The rule matches by sound, so the job
+    does not depend on the language model; and when a local model answers "I'm driving to ..." without calling its
+    tool, the job it names is started for real (2026-12-01: it said so four times and the robot stood still)."""
+    job = ({"id": "left-bookshelf", "name": "Left Bookshelf"}, {"id": "pickup-tigger", "name": "pickup tigger"})
+    for heard in ("pickup tigger", "pick up tigger", "pick up the taker", "pick up taker", "pick up figure", "pick up the ticker", "please pick up taker now"):
+        assert match_task(heard, [job]) == job, heard
+    for heard in ("pick up", "pick up the phone", "pick up the toys", "pick up the pace", "pick up sticks", "put down tigger", "play tigger",
+                  "did you pick up tigger", "what time is it"):
+        assert match_task(heard, [job]) is None, heard
+    # two jobs that sound alike: neither is guessed at
+    twin = ({"id": "kitchen", "name": "Kitchen"}, {"id": "pickup-ticker", "name": "pickup ticker"})
+    assert match_task("pick up figure", [job, twin]) is None and match_task("pickup tigger", [job, twin]) == job
+
+    class Runner(NoTaskRunner):
+        busy, started = False, []
+
+        def names(self): return ["pickup tigger"]
+        def match(self, text): return match_task(text, [job])
+        def run(self, text): self.started.append(text); return "Heading to the Left Bookshelf to pickup tigger."
+        def start(self, lm, t): self.started.append(t["name"]); return "Heading to the Left Bookshelf to pickup tigger."
+
+    runner = Runner()
+    b = Brain(WeatherSkill(), NewsSkill(), HomeAssistantSkill(), MusicSkill(music_dir="/nonexistent", player_cmd=["true"]), ClockSkill(),
+              navigator=FakeNav(), tasks=runner, llm_enabled=False, llm_backend="none")
+    assert b.handle("pick up taker") == "Heading to the Left Bookshelf to pickup tigger." and runner.started == ["pickup tigger"]   # by rule, no model
+    # the model's sentence without a tool call: the job is started, and the runner's words are the answer
+    said = "I'm driving to the Left Bookshelf to pick up Tigger. Run_task: picking up Tigger."
+    assert b._said_not_done("get the tiger", said) == "Heading to the Left Bookshelf to pickup tigger." and len(runner.started) == 2
+    assert b._said_not_done("did you get the tiger", said) is None                       # a question: its answer is a report
+    assert b._said_not_done("get the tiger", "Tigger is a character from Winnie the Pooh.") is None      # no setting off in it
+    assert b._said_not_done("get the tiger", "I'm driving to the kitchen.") is None       # no job named
+    runner.busy = True
+    assert b._said_not_done("get the tiger", said) is None and len(runner.started) == 2    # already at it: the sentence is a report
+
+
 def test_whisper_echoing_its_prompt_is_not_a_command():
     """Noise makes Whisper write its prompt down. The old prompt held "turn on the kitchen light", and the robot did."""
     from rd_voice.ears_worker import INITIAL_PROMPT, prompt_echo

@@ -790,6 +790,24 @@ class Brain:
                 "parameters": {"type": "object", "properties": props, "required": required}}})
         return tools
 
+    def _said_not_done(self, heard: str, reply: str) -> Optional[str]:
+        """A small local model sometimes SAYS it is setting off on a job without calling the tool for it: "I'm driving to
+        the Left Bookshelf to pick up Tigger", four times in a row, and the robot stood still (2026-12-01; its own earlier
+        answers are in its memory as plain sentences, and it repeats them). When its sentence announces a job the robot
+        knows and nothing was called, the job is started for real and what the runner says is the answer. Not while a
+        job is running (then the sentence is a report), and not in answer to a question."""
+        from .tasks import _QUESTION, sound_key
+        if self.tasks.busy or _QUESTION.match((heard or "").lower().strip()):
+            return None
+        if not re.search(r"\b(?:driving|heading|going|on my way|setting off|i'?ll|i will|let me|right away|here goes)\b", reply.lower()):
+            return None
+        said = sound_key(reply)[0]
+        for name in self.tasks.names():
+            key = sound_key(name)[0]
+            if key and key in said:
+                return self.tasks.run(name)
+        return None
+
     def _ask_ollama(self, text: str, person: Optional[str]) -> Optional[str]:
         """Local model through Ollama's chat API with tool calling (a few rounds max)."""
         if time.time() - self._history_time > self.history_ttl:
@@ -797,6 +815,7 @@ class Brain:
         messages = [{"role": "system", "content": self._system_prompt(person)}] + self._history \
                    + [{"role": "user", "content": text}]
         t0 = time.perf_counter()
+        called = False
         for _round in range(4):
             body = {"model": self.ollama_model, "messages": messages, "tools": self._ollama_tools(),
                     "stream": False, "keep_alive": "24h",
@@ -820,6 +839,10 @@ class Brain:
             if not calls:
                 reply = re.sub(r"\s+", " ", (msg.get("content") or "")).strip()
                 reply = re.sub(r"<think>.*?</think>", "", reply).strip()
+                done = self._said_not_done(text, reply) if reply and not called else None
+                if done:
+                    self._log(f"ollama said it without doing it: {text!r} -> {reply!r}; started for real -> {done!r}")
+                    reply = done
                 if reply:
                     self._history = (self._history + [{"role": "user", "content": text},
                                                       {"role": "assistant", "content": reply}])[-self.max_history:]
@@ -827,6 +850,7 @@ class Brain:
                 self._log(f"ollama {time.perf_counter() - t0:.1f}s: {text!r} -> {reply!r}")
                 return reply or None
             messages.append(msg)
+            called = True
             for call in calls:
                 fn = call.get("function", {}) or {}
                 name, args = fn.get("name", ""), fn.get("arguments", {}) or {}

@@ -24,7 +24,26 @@ def normalise(text: str) -> str:
     return t.strip()
 
 
-def match_task(text: str, tasks: List[Tuple[dict, dict]], cutoff: float = 0.78) -> Optional[Tuple[dict, dict]]:
+_SMALL = {"the", "a", "an", "my", "that", "this", "some", "to", "go"}
+_SAME_SOUND = str.maketrans("cqgzv", "kkksf")
+
+
+def sound_key(text: str) -> tuple:
+    """How a phrase sounds, roughly: its letters run together with the small words dropped, c / q / g read as k and
+    doubled letters once (a c before e, i or y is an s); and that again without its vowels. ("pick up the taker" and "pickup tigger" have the same
+    bones: pkptkr. Speech-to-text gets the consonants right far more often than the vowels.)"""
+    full = "".join(c for w in text.lower().split() if w not in _SMALL for c in w if c.isalnum())
+    full = re.sub(r"c(?=[eiy])", "s", full).translate(_SAME_SOUND)      # a soft c is an s ("pace" is not "pake")
+    full = re.sub(r"(.)\1+", r"\1", full)
+    return full, full[:1] + "".join(c for c in full[1:] if c not in "aeiouy")
+
+
+def sounds_like(a: tuple, b: tuple) -> float:
+    import difflib
+    return 0.5 * difflib.SequenceMatcher(None, a[0], b[0]).ratio() + 0.5 * difflib.SequenceMatcher(None, a[1], b[1]).ratio()
+
+
+def match_task(text: str, tasks: List[Tuple[dict, dict]], cutoff: float = 0.78, sound_cutoff: float = 0.79) -> Optional[Tuple[dict, dict]]:
     """The task whose spoken name the utterance is (or contains); a question about a job is not an order."""
     import difflib
     q = normalise(text)
@@ -38,6 +57,13 @@ def match_task(text: str, tasks: List[Tuple[dict, dict]], cutoff: float = 0.78) 
     close = difflib.get_close_matches(q, [n[0] for n in names], n=1, cutoff=cutoff)
     if close:
         return next(n[1:] for n in names if n[0] == close[0])
+    # Heard wrong, but it sounds like one of the jobs: "pick up taker" and "pick up figure" were both "pickup tigger"
+    # (2026-12-01; they then went to the language model, which said it was driving and did nothing). Only when one job
+    # is clearly the nearest.
+    kq = sound_key(q)
+    scored = sorted(((sounds_like(kq, sound_key(n[0])), i) for i, n in enumerate(names)), reverse=True)
+    if scored and scored[0][0] >= sound_cutoff and (len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.08):
+        return names[scored[0][1]][1:]
     return None
 
 
