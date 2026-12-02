@@ -28,12 +28,14 @@ from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
 from std_srvs.srv import SetBool, Trigger
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from rd_interfaces.action import Wave
 from rd_interfaces.srv import ArmPower
 
 from . import motions
 from .moveit_client import JOINT_NAMES, MoveItClient, trajectory_msg
+from .retrace import Trail, path_length, way_home
 
 
 class WaveServer(Node):
@@ -46,6 +48,13 @@ class WaveServer(Node):
         self.declare_parameter("max_dq", 0.05)              # per-sample joint step cap (rad)
         self.declare_parameter("start_tolerance", 0.01)     # rad: skip the approach plan when already there
         self.declare_parameter("keepout_file", "")
+        # going home: back along the path the arm came by (rd_arm/retrace.py) when there is one, else a planned move, the
+        # most direct of a few plans (a planner's first idea is often to swing the arm out wide)
+        self.declare_parameter("retrace_home", True)
+        self.declare_parameter("retrace_speed", 0.5)        # rad/s, the fastest joint
+        self.declare_parameter("retrace_accel", 1.0)        # rad/s^2
+        self.declare_parameter("retrace_tube", 0.03)        # rad: how far the way back may leave the way out, to cut its dithering
+        self.declare_parameter("plan_tries", 4)             # plans to choose from when it has to plan
         self.declare_parameter("poses_file", "")
         self.cb = ReentrantCallbackGroup()
         self.moveit = MoveItClient(self, self.get_parameter("controller").value, self.cb)
@@ -59,6 +68,7 @@ class WaveServer(Node):
         self.server = ActionServer(self, Wave, "wave", execute_callback=self.execute, goal_callback=self.on_goal,
                                    cancel_callback=lambda h: CancelResponse.ACCEPT, callback_group=self.cb)
         self.poses = motions.load_poses(self.get_parameter("poses_file").value or None)
+        self.trail = Trail(self.poses["vla_home"]) if "vla_home" in self.poses else None
         self._scene_done = False
         self.create_timer(2.0, self.publish_keepout, callback_group=self.cb)
         self.create_service(Trigger, "/arm/go_home", self.on_go_home, callback_group=self.cb)
@@ -73,6 +83,8 @@ class WaveServer(Node):
         pos = dict(zip(m.name, m.position))
         if all(n in pos for n in JOINT_NAMES):
             self._q = [float(pos[n]) for n in JOINT_NAMES]
+            if self.trail is not None:
+                self.trail.add(self._q)
 
     def on_odom(self, m: Odometry):
         if abs(m.twist.twist.linear.x) > 0.02 or abs(m.twist.twist.angular.z) > 0.05:
@@ -139,12 +151,50 @@ class WaveServer(Node):
         target = self.poses[name]
         if motions.joint_distance(q, target) < float(self.get_parameter("start_tolerance").value):
             return True, f"already at the {said}" if said != "home" else "already home"
+        if name == "vla_home" and self.trail is not None and self.get_parameter("retrace_home").value:
+            way, note = way_home(self.trail, q, target, tube=float(self.get_parameter("retrace_tube").value),
+                                 v_max=float(self.get_parameter("retrace_speed").value), a_max=float(self.get_parameter("retrace_accel").value))
+            if way is not None:
+                ok, msg = self.moveit.execute(self._trajectory(way))
+                self.get_logger().info(f"home: {note}: {'done' if ok else msg}")
+                if ok:
+                    return True, "home, " + note.split(" (")[0]
+                q = self.current_q() or q                    # it stopped somewhere on the way: plan from there
+            else:
+                self.get_logger().info(f"home: planned ({note})")
         vel = float(self.get_parameter("approach_velocity_scale").value)
-        traj = self.moveit.plan_to_joints(target, q_start=q, velocity_scale=vel, accel_scale=vel)
+        traj = self.plan_direct(target, q, vel)
         if traj is None:
             return False, self.moveit.message
         ok, msg = self.moveit.execute(traj.joint_trajectory)
         return ok, (said if ok else msg)
+
+    def plan_direct(self, target, q, vel):
+        """The most direct of a few plans to `target`: a sampling planner's paths differ from call to call, and the one
+        that swings the arm out wide has far more joint travel than the one that folds it across. A plan within a
+        quarter of the straight joint move is taken at once."""
+        best, best_len, direct = None, float("inf"), motions.joint_distance(q, target)
+        for i in range(max(1, int(self.get_parameter("plan_tries").value))):
+            traj = self.moveit.plan_to_joints(target, q_start=q, velocity_scale=vel, accel_scale=vel)
+            if traj is None:
+                continue
+            length = path_length([list(p.positions) for p in traj.joint_trajectory.points])
+            if length < best_len:
+                best, best_len = traj, length
+            if length <= 1.25 * direct + 0.05:
+                break
+        if best is not None:
+            self.get_logger().info(f"planned move: {best_len:.2f} rad of joint travel for a {direct:.2f} rad move")
+        return best
+
+    def _trajectory(self, way) -> JointTrajectory:
+        jt = JointTrajectory()
+        jt.joint_names = list(JOINT_NAMES)
+        for t, q, qd in way:
+            p = JointTrajectoryPoint(positions=[float(v) for v in q], velocities=[float(v) for v in qd])
+            p.time_from_start.sec, p.time_from_start.nanosec = int(t), int(round((t - int(t)) * 1e9))
+            jt.points.append(p)
+        return jt
 
     # ---- goal gating
     def on_goal(self, goal):

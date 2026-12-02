@@ -199,6 +199,25 @@ class TestArm(unittest.TestCase):
         r = self.call(self.stream, SetBool.Request(data=False))
         self.assertTrue(r.success)
         self.wait_for(lambda: 'joint_trajectory_controller' in self.active_controllers(), 10, 'trajectory controller back')
+        # home again from where the stream left the arm: back along the path it came by (rd_arm/retrace.py), not along
+        # whatever a planner thinks of (which swung the real arm out wide after every place, 2026-12-01)
+        import yaml
+        vla_home = yaml.safe_load(open(get_package_share_directory('rd_arm') + '/config/poses.yaml'))['poses']['vla_home']
+        self.assertGreater(max(abs(a - b) for a, b in zip(self.joints(), vla_home)), 0.2, 'the stream did not take the arm anywhere')
+        go_home = self.node.create_client(Trigger, '/arm/go_home')
+        self.assertTrue(go_home.wait_for_service(timeout_sec=10))
+        seen = []
+        watch = self.node.create_timer(0.05, lambda: seen.append(self.joints()))
+        r = self.call(go_home, Trigger.Request(), timeout=60)
+        watch.cancel()
+        self.assertTrue(r.success, r.message)
+        self.assertIn('back the way it came', r.message)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), vla_home)), 0.03, 'did not get home')
+        # and on the way no joint went further from home than it was when it set off (no swinging out)
+        start = seen[0]
+        for q in seen:
+            for i in range(6):
+                self.assertLessEqual(abs(q[i] - vla_home[i]), abs(start[i] - vla_home[i]) + 0.05, f'joint {i} swung out on the way home')
 
 
 @launch_testing.post_shutdown_test()

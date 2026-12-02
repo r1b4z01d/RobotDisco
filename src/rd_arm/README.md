@@ -44,3 +44,16 @@ closed and reported back, the wave with MoveIt-planned moves to the transport po
 Hardware only (phase 8): the real dashboard and PolyScope's remote-control mode, headless mode's program
 resend, the tool voltage, speed scaling, servo smoothness against v1's servoJ (the plan's gate), the keepout
 box against the CAD, cuMotion's trajectories on the scaled JTC (validated on the rig's JTC, below).
+
+### Going home
+
+`/arm/go_home` takes the arm back **the way it came** when it can (`rd_arm/retrace.py`). The joint path is recorded from
+the moment the arm leaves `vla_home` (a point every 0.015 rad of travel); going home plays it backwards with its
+dithering cut out (the way back never leaves what the arm really did by more than 0.03 rad a joint: a hesitation is
+skipped, a detour round something is not), its corners rounded, at half a radian a second from rest to rest. After a
+pick or a place that is the policy's own approach in reverse, so the arm folds back the way it reached out.
+
+When there is no usable recording (the arm did not start from home, the joint states had a gap, or the way it came is
+more than two and a half times a direct move, as after a wave or a long teleoperation) the move is planned, and the
+most direct of up to four plans is taken: a sampling planner's paths differ from call to call, and the one that swings
+the arm out wide has far more joint travel. `retrace_home: false` on the wave server plans every time.
