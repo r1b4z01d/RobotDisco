@@ -33,7 +33,8 @@ face:
     mouth_smile_happy: 70.0
     mouth_gestures: true
     greeting_enabled: true
-    greeting_text: hello
+    greeting_named_only: true               # hello only to someone recognised who has been given a name; nobody else is greeted
+    greeting_text: hello                    # the hello for everyone else, when greeting_named_only is false
     greeting_known_text: "hello {name}"
     greeting_late_text: "oh, hi {name}"
     greeting_wait: 2.0

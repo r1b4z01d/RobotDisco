@@ -82,6 +82,9 @@ class FaceNode(Node):
         dp("greeting_enabled", True); dp("greeting_text", "hello"); dp("greeting_known_text", "hello {name}")
         dp("greeting_late_text", "oh, hi {name}"); dp("greeting_wait", 2.0); dp("greeting_name_window", 10.0)
         dp("greeting_happy_seconds", 30.0); dp("greeting_cooldown", 3600.0)
+        # hello is only for someone the robot recognises AND knows by a name a person gave them (Bryan, 2026-12-01): a
+        # stranger, and a face it has seen before and only numbered itself (person_7), get no hello and no wave
+        dp("greeting_named_only", True)
         dp("wave_enabled", True); dp("wave_known_only", True); dp("wave_cooldown", 20.0)
         # the WLED matrix panels: a steady heart when a known person is recognised, then back to their own effect
         dp("wled_enabled", True); dp("wled_heart_seconds", 3.0)
@@ -500,6 +503,11 @@ class FaceNode(Node):
                 self.mark_greeted(pid)
                 self.do_wave(f"recognised {name}")
                 self.panels.show_heart()
+            elif p("greeting_named_only"):
+                # no name, no hello. Recognising someone takes a moment, so the name is waited for a while; a face that is
+                # recognised and has none is not waited for
+                if pid is not None or now >= self.greeting_due + float(p("greeting_name_window")):
+                    self.greeting_due = None
             elif now >= self.greeting_due:
                 self.speak(str(p("greeting_text")))
                 self.greeting_due = None

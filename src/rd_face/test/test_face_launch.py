@@ -1,7 +1,7 @@
 """Launch test: the face headless. Frames come out on /face/image at the render rate; a mouth feed changes the
 mouth; a recognised person (the debug topic) is greeted by name through the Say action and gets a wave; the
-same person back within the cooldown gets a wink and no hello; a stranger gets the generic hello after the
-wait. Say and Wave are stub action servers inside the test that record their goals. A fake WLED on loopback (its
+same person back within the cooldown gets a wink and no hello; a stranger, and a face with no name, get no hello.
+Say and Wave are stub action servers inside the test that record their goals. A fake WLED on loopback (its
 JSON layout over HTTP, a UDP socket) records the heart the panels get for a recognised person."""
 import json
 import socket
@@ -159,7 +159,8 @@ class TestFace(unittest.TestCase):
         # the heart on the panels: DNRGB realtime frames (two packets per 512-LED frame), then the zero-timeout packet
         self.wait_for(lambda: self.heart and self.heart[-1] == bytes([4, 0, 0, 0, 0, 0, 0]), 5, 'the heart on the WLED panels')
         frames = [p for p in self.heart[:-1] if p[2:4] == bytes([0, 0])]
-        self.assertGreaterEqual(len(frames), 5)
+        self.assertGreaterEqual(len(frames), 2)     # a steady heart, sent again every quarter second for 0.6 s (it beat, and
+                                                    # was sent far more often, until 2026-11-13: this wanted 5 and failed since)
         self.assertTrue(all(p[0] == 4 and p[1] == 2 for p in self.heart[:-1]))
         self.assertEqual(len(frames[0]), 4 + 480 * 3)
         self.assertTrue(any(frames[0][4:]), 'the frame is dark: no heart in it')
@@ -178,18 +179,24 @@ class TestFace(unittest.TestCase):
         self.assertTrue(self.heart, 'someone the robot knows gets the heart with the wink too')
         self.spin(1.5)
 
-    def test_5_stranger_gets_the_generic_hello(self):
+    def test_5_no_hello_without_a_name(self):
+        # hello is for someone the robot recognises and knows by a name a person gave them. A stranger gets none ...
         self.said.clear()
         self.waves.clear()
         self.heart.clear()
-        for _ in range(25):
+        for _ in range(40):
             self.person.publish(String(data=json.dumps({'box': [100, 100, 120, 160]})))     # seen, not identified
             self.spin(0.1)
-        self.wait_for(lambda: self.said, 10, 'the generic hello')
-        self.assertEqual(self.said[0], 'hello')
-        self.assertEqual(self.waves, [])          # wave_known_only
-        self.spin(0.5)
-        self.assertEqual(self.heart, [])          # the heart is for people the robot knows
+        self.assertEqual(self.said, [], 'a stranger was greeted')
+        self.assertEqual(self.waves, [])
+        self.assertEqual(self.heart, [])
+        self.spin(8.0)                            # the face is gone long enough to count as a new arrival
+        # ... and neither does a face it has seen before and only numbered itself
+        for _ in range(40):
+            self.person.publish(String(data=json.dumps({'id': 'person_9', 'name': None, 'score': 0.8, 'box': [100, 100, 120, 160]})))
+            self.spin(0.1)
+        self.assertEqual(self.said, [], 'a face without a name was greeted')
+        self.assertEqual(self.waves, [])
 
 
 @launch_testing.post_shutdown_test()
