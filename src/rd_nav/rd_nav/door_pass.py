@@ -257,7 +257,8 @@ class PassParams:
     k_w: float = 1.8
     max_steer: float = 0.26        # rad (15 deg): the most the robot turns off the door's axis to get onto it. Its tail
                                    # is 60 cm long: turned further, the tail swings wider than the robot is.
-    facing: float = 0.6            # rad (35 deg): arrived further round than this, it is not facing the door: Nav2's
+    facing: float = 0.75           # rad (43 deg): arrived further round than this, it is not facing the door: Nav2's
+                                   # (Nav2 itself may leave it 0.5 rad off: its goal checker's heading tolerance)
     line_tol: float = 0.03         # m off the axis, lined up
     yaw_tol: float = 0.035         # rad (2 deg) off the axis, lined up
     max_tries: int = 3             # line-ups before giving the door back to the navigation
