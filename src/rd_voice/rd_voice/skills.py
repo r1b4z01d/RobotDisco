@@ -14,6 +14,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -324,6 +325,7 @@ class MusicSkill:
         self.index = -1
         self.now_playing: Optional[str] = None
         self._ducked = False
+        self._paused = False
 
     def library(self) -> List[str]:
         out = []
@@ -395,6 +397,42 @@ class MusicSkill:
         where = f" from {folder}" if folder and os.path.dirname(p) != self.music_dir else ""
         return f"This is {self._label(p)}{where}."
 
+    # -- pause / carry on / what is loaded (the console's music box and the Stream Deck's keys) ----------------
+    def pause(self) -> str:
+        """Hold the player where it is (the process is stopped, not ended: the song carries on from the same place)."""
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                return "Nothing is playing."
+            if not self._paused:
+                try:
+                    self._proc.send_signal(signal.SIGSTOP)
+                except OSError:
+                    return "The music player did not answer."
+                self._paused = True
+            return "Paused."
+
+    def resume(self) -> str:
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                return "Nothing is paused."
+            if self._paused:
+                try:
+                    self._proc.send_signal(signal.SIGCONT)
+                except OSError:
+                    return "The music player did not answer."
+                self._paused = False
+            return "Playing."
+
+    def status(self) -> dict:
+        """{state: playing | paused | stopped, artist, title}: the title from the file's name, the artist from its folder."""
+        with self._lock:
+            p = self.now_playing
+            if p is None or self._proc is None or self._proc.poll() is not None:
+                return {"state": "stopped", "artist": "", "title": ""}
+            folder = os.path.dirname(p)
+            artist = os.path.basename(folder) if os.path.abspath(folder) != os.path.abspath(self.music_dir) else ""
+            return {"state": "paused" if self._paused else "playing", "artist": artist, "title": self._label(p)}
+
     def _start(self, path: str, prefix: str) -> str:
         """Replace the player with ``path`` (caller holds the lock)."""
         self._kill_current()
@@ -423,9 +461,12 @@ class MusicSkill:
 
     def _kill_current(self) -> None:
         p = self._proc
+        was_paused, self._paused = self._paused, False
         self._proc, self.now_playing = None, None
         if p is not None and p.poll() is None:
             try:
+                if was_paused:                     # a held process does not hear "terminate" until it is let go
+                    p.send_signal(signal.SIGCONT)
                 p.terminate()
                 p.wait(timeout=2)
             except Exception:
@@ -433,7 +474,7 @@ class MusicSkill:
 
     def stop(self, quiet: bool = False) -> str:
         with self._lock:
-            was = self.is_playing()
+            was = self._proc is not None and self._proc.poll() is None      # playing or paused
             self._gen += 1
             self._kill_current()
             self.queue, self.index = [], -1
@@ -442,7 +483,7 @@ class MusicSkill:
         return "" if quiet else "Nothing is playing."
 
     def is_playing(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        return self._proc is not None and self._proc.poll() is None and not self._paused
 
     # -- ducking (the player's own PulseAudio stream) ----------------------------------
     def duck(self) -> None:

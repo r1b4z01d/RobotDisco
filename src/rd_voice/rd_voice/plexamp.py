@@ -319,6 +319,31 @@ class MusicSources:
     def stop(self, quiet: bool = False) -> str:
         return self._on("stop", quiet)
 
+    def pause(self) -> str:
+        return self._on("pause")
+
+    def resume(self) -> str:
+        return self._on("resume")
+
+    def status(self) -> dict:
+        """{source: local | plex, state: playing | paused | stopped, artist, title} of whatever is playing: what the
+        console's music box and the Stream Deck's keys show and act on. Plexamp started from somewhere else (its own
+        app, a phone) is found too, when nothing was started from here."""
+        stopped = {"state": "stopped", "artist": "", "title": ""}
+        target = self.active or self.local
+        try:
+            st = target.status()
+        except (OSError, ET.ParseError, KeyError, ValueError):
+            st = dict(stopped)
+        if st.get("state") == "stopped" and target is not self.plex:
+            try:
+                other = self.plex.status()
+                if other.get("state") in ("playing", "paused"):
+                    self.active, target, st = self.plex, self.plex, other
+            except (OSError, ET.ParseError, KeyError, ValueError):
+                pass
+        return {"source": "plex" if target is self.plex else "local", **st}
+
     def is_playing(self) -> bool:
         return bool(self.active is not None and self._on("is_playing") is True) or self.local.is_playing()
 

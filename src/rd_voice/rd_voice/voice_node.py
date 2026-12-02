@@ -7,6 +7,9 @@ rd_nav's GoToLandmark (the places are the landmarks), landmark tasks are GoToLan
   sub  /speaking          Bool     the Say server: mute the ears while the robot talks
   sub  /face/person       String   who is in view (the brain's "person" context)
   pub  /voice/heard, /voice/command, /voice/reply, /voice/state   String
+  pub  /voice/music       String   JSON once a second: {source: local | plex, state: playing | paused | stopped, artist, title}
+  sub  /voice/music_cmd   String   toggle | play | pause | resume | next | previous | stop: for whatever is playing (the
+                                   console's music box and the Stream Deck's keys; nothing is said)
 """
 from __future__ import annotations
 from rd_bringup.process import exit_with_parent
@@ -182,6 +185,11 @@ class VoiceNode(Node):
                                 start_unit=(lambda: units.start(unit)) if unit else None)
             self.music = MusicSources(plex, self.music, log=lambda s: self.get_logger().info(s))
             self.get_logger().info(f"music: the local folder; Plexamp at {p('plexamp_url')} (unit '{unit}') when asked for by name")
+        # what is playing, for the console's music box and the Stream Deck's keys, and their orders for it: the source
+        # that started the music (the robot's folder, Plex) is the one they pause, carry on and skip
+        self.pub_music = self.create_publisher(String, "/voice/music", 10)
+        self.create_subscription(String, "/voice/music_cmd", self.on_music_cmd, 10, callback_group=self.cb)
+        self.create_timer(1.0, self._music_tick, callback_group=self.cb)
         self.panels = None
         if str(p("panels_music_effect")).strip() and str(p("panels_host")).strip():
             from .wled import MusicPanels
@@ -284,6 +292,36 @@ class VoiceNode(Node):
         if text:
             self.pub_heard.publish(String(data=text))
             self.handle_transcript(text)
+
+    def music_status(self) -> dict:
+        try:
+            st = dict(self.music.status())
+        except Exception:  # noqa: BLE001  (a player that does not answer is a player that is not playing)
+            st = {"state": "stopped", "artist": "", "title": ""}
+        st.setdefault("source", "local")
+        return st
+
+    def _music_tick(self):
+        self.pub_music.publish(String(data=json.dumps(self.music_status())))
+
+    def on_music_cmd(self, m: String):
+        """A key or a button: acted on, not answered out loud."""
+        cmd = m.data.strip().lower()
+        try:
+            state = self.music_status()["state"]
+            if cmd == "toggle":
+                cmd = "pause" if state == "playing" else "resume" if state == "paused" else "play"
+            if cmd == "play":
+                self.music.play("")
+            elif cmd in ("pause", "resume"):
+                getattr(self.music, cmd)()
+            elif cmd in ("next", "previous", "stop"):
+                self.brain.music_action(cmd)
+            else:
+                self.get_logger().warn(f"music: no such order {m.data!r}")
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warn(f"music {cmd}: {type(e).__name__}: {e}")
+        self._music_tick()
 
     def on_run_task(self, m: String):
         if "/" in m.data:

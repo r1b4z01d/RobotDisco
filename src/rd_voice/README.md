@@ -34,5 +34,8 @@ named:
 | "play carl on Spotify" | Spotify: not set up yet, and the robot says so |
 | "play carl from your local music" | the folder, said out loud |
 
-Skip, back, pause, "what is this" and stop go to whichever source started the music. Until 2026-12-01 Plex was the
+Skip, back, pause, "what is this" and stop go to whichever source started the music. So do the console's music box
+and the Stream Deck's three music keys: the assistant publishes what is playing on `/voice/music` (source, state,
+artist, title) and takes their orders on `/voice/music_cmd`; the manager's `/api/music` is that, and asks Plexamp itself
+only when the assistant is not running. Pausing local music holds the player where it is. Until 2026-12-01 Plex was the
 default and the folder its fallback.

@@ -301,6 +301,10 @@ class RosBridge:
         self.override_client = n.create_client(_SetBool, "/arm/drive_override", callback_group=self.cb)
         self.arm_guard = (None, 0.0)
         n.create_subscription(String, "/arm/footprint_state", lambda m: setattr(self, "arm_guard", (m.data, time.time())), 5, callback_group=self.cb)
+        # the music, whatever is playing it (rd_voice: the robot's own folder or Plex): its state once a second, orders for it
+        self.music = (None, 0.0)
+        n.create_subscription(String, "/voice/music", lambda m: setattr(self, "music", (m.data, time.time())), 5, callback_group=self.cb)
+        self.music_cmd_pub = n.create_publisher(String, "/voice/music_cmd", 10)
         # the odometry check (rd_base/odom_check.py): a measured straight run or spin, and what it proposes
         self.odom_check = (None, 0.0)
         n.create_subscription(String, "/odom_check/state", lambda m: setattr(self, "odom_check", (m.data, time.time())), 5, callback_group=self.cb)
@@ -679,6 +683,21 @@ class RosBridge:
             return {"running": True, **json.loads(raw)}
         except ValueError:
             return {"running": False, "locked": False}
+
+    def music_status(self) -> dict | None:
+        """{source, state, artist, title} from the voice assistant, which knows what is playing; None when it is not
+        saying (the assistant is down: the caller may still ask Plexamp itself)."""
+        raw, t = self.music
+        if raw is None or time.time() - t > 3.5:
+            return None
+        try:
+            return dict(json.loads(raw))
+        except ValueError:
+            return None
+
+    def music_cmd(self, action: str) -> None:
+        from std_msgs.msg import String
+        self.music_cmd_pub.publish(String(data=action))
 
     def odom_check_state(self) -> dict:
         """The odometry check's state (rd_base/odom_check.py): running false = no check (the base unit is down)."""

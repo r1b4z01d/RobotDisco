@@ -3,6 +3,7 @@ Checks what the pages need: a live pose, scans in the map frame, the map, camera
 at the robot with a stitched photo, GoToLandmark from the API, HALT, the WebSocket stream, a spoken sentence,
 typed text reaching the voice assistant (ears and LLM off) and its reply coming back."""
 import json
+import sys
 import os
 import re
 import tempfile
@@ -37,8 +38,13 @@ def generate_test_description():
                                    launch_arguments=[('use_sim_time', 'true'), ('tag_corrector', 'false')])
     cams = Node(package='rd_perception', executable='fake_cameras', name='fake_cameras', parameters=[{'use_sim_time': True}])
     say = Node(package='rd_audio', executable='say_server', name='say_server', parameters=[{'engine': 'fake', 'player': 'none', 'sink_watchdog': False, 'sink': ''}])
+    # the voice assistant with a music folder of one song and a "player" that plays silence for a minute
+    (TMP / 'music' / 'Daft Punk').mkdir(parents=True, exist_ok=True)
+    (TMP / 'music' / 'Daft Punk' / '01 Around the World.mp3').write_bytes(b'x')
     voice = Node(package='rd_voice', executable='voice', name='voice',
-                 parameters=[{'ears_enabled': False, 'llm_enabled': False, 'llm_backend': 'none', 'volume_sink': ''}])
+                 parameters=[{'ears_enabled': False, 'llm_enabled': False, 'llm_backend': 'none', 'volume_sink': '', 'plex_server': '',
+                              'music_dir': str(TMP / 'music'), 'player_cmd': [sys.executable, '-c', 'import time; time.sleep(60)'],
+                              'panels_host': ''}])
     manager = Node(package='rd_manager', executable='manager', name='rd_manager', output='screen',
                    arguments=['--port', str(PORT), '--sim', 'true', '--data', str(TMP), '--landmarks-dir', str(TMP / 'landmarks'), '--routes-dir', str(TMP / 'routes')])
     return launch.LaunchDescription([sim, nav, cams, say, voice, manager, launch_testing.actions.ReadyToTest()]), {}
@@ -172,6 +178,32 @@ class TestManager(unittest.TestCase):
             self.assertEqual(heard[-1], {'cmd': 'stop'})
         finally:
             rclpy.shutdown()
+
+    def test_8_the_music_keys_follow_what_is_playing(self):
+        # the console's music box and the Stream Deck's keys ask the manager; the manager asks the voice assistant, which
+        # has the player (here the robot's own folder): play / pause / carry on / skip act on that, not on Plexamp
+        self.wait_for(lambda: get('/api/music').get('source') == 'local', 60, "the voice assistant's word on the music")
+        self.assertEqual(get('/api/music')['state'], 'stopped')
+        status, r = post('/api/music/sideways', {})
+        self.assertEqual(status, 404, r)
+        status, r = post('/api/music/toggle', {})                 # nothing loaded: the assistant starts the music
+        self.assertEqual(status, 200, r)
+        self.wait_for(lambda: get('/api/music')['state'] == 'playing', 20, 'the music to start')
+        m = get('/api/music')
+        self.assertEqual((m['source'], m['artist'], m['title'], m['available']), ('local', 'Daft Punk', 'Around the World', True))
+        status, r = post('/api/music/toggle', {})                 # playing: paused
+        self.assertEqual((status, r['state']), (200, 'paused'), r)
+        self.wait_for(lambda: get('/api/music')['state'] == 'paused', 10, 'the pause')
+        status, r = post('/api/music/toggle', {})                 # paused: carries on
+        self.assertEqual((status, r['state']), (200, 'playing'), r)
+        self.wait_for(lambda: get('/api/music')['state'] == 'playing', 10, 'the music to carry on')
+        status, r = post('/api/music/next', {})
+        self.assertEqual(status, 200, r)
+        time.sleep(1.5)
+        self.assertEqual(get('/api/music')['state'], 'playing')   # one song in the folder: it comes round again
+        status, r = post('/api/voice/text', {'text': 'robot disco stop the music'})
+        self.assertEqual(status, 200, r)
+        self.wait_for(lambda: get('/api/music')['state'] == 'stopped', 15, 'the music to stop')
 
     def test_5_say_and_ws(self):
         status, r = post('/api/say', {'text': 'hello from the manager', 'wait': True})

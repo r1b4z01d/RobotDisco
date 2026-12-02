@@ -1179,13 +1179,22 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             music["skill"]._cmd = int(time.time())     # command ids must keep rising across restarts, and clear of the voice assistant's
         return music["skill"]
 
+    def _voice_music():
+        """What the voice assistant says is playing (its own folder or Plex), or None when it is not saying."""
+        return B.music_status() if B else None
+
     @app.get("/api/music")
     def api_music():
-        """{available, state: playing | paused | stopped, artist, title}; available is false while the player is not running."""
+        """{available, source: local | plex, state: playing | paused | stopped, artist, title} of whatever is playing.
+        The voice assistant says (it started the music and knows which player has it); when it is not running, Plexamp
+        is asked directly, and available is false when that does not answer either."""
+        live = _voice_music()
+        if live is not None:
+            return {"available": True, **live}
         if music["status"] is not None and time.monotonic() - music["t"] < 1.0:
             return music["status"]
         try:
-            out = {"available": True, **_music().status()}
+            out = {"available": True, "source": "plex", **_music().status()}
         except Exception as e:  # noqa: BLE001  the unit is stopped until the first "play music", or rd_voice is not installed here
             out = {"available": False, "state": "stopped", "artist": "", "title": "", "error": str(e)[:120]}
         music["status"], music["t"] = out, time.monotonic()
@@ -1193,7 +1202,22 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
 
     @app.post("/api/music/{action}")
     def api_music_do(action: str):
-        """toggle (pause, carry on, or start the music when nothing is loaded), next, previous."""
+        """toggle (pause, carry on, or start the music when nothing is loaded), next, previous: for whatever is playing."""
+        if action not in ("toggle", "pause", "resume", "next", "previous"):
+            raise HTTPException(404, f"no music action {action!r}")
+        live = _voice_music()
+        if live is not None:
+            # the voice assistant has the player: the order goes to it, and it acts on the source that is playing
+            state = live.get("state", "stopped")
+            if action == "toggle" and state == "stopped":
+                sent = B.voice_text("play music")          # as "Robot Disco, play music": it picks the songs and sets the panels
+                if not sent.get("listeners"):
+                    raise HTTPException(503, "the voice assistant is not running, so nothing can start the music")
+                return {"available": True, **live, "state": "starting"}
+            do = ("pause" if state == "playing" else "resume") if action == "toggle" else action
+            B.music_cmd(do)
+            after = {"pause": "paused", "resume": "playing"}.get(do, state)
+            return {"available": True, **live, "state": after}
         if action == "toggle":
             try:
                 state = _music().status()["state"]

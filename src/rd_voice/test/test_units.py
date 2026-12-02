@@ -285,6 +285,64 @@ def test_music_is_the_robots_own_folder_unless_plex_or_spotify_is_named(tmp_path
     local.stop(quiet=True)
 
 
+def test_the_keys_and_the_music_box_follow_whatever_is_playing(tmp_path):
+    """Pause, carry on and "what is on" go to the source that is playing: the robot's own folder (a real pause: the
+    player is held, not ended) or Plex, also when Plex was started from somewhere else."""
+    import sys
+    from rd_voice.plexamp import MusicSources
+    (tmp_path / "Daft Punk").mkdir()
+    (tmp_path / "Daft Punk" / "01 Around the World.mp3").write_bytes(b"x")
+    local = MusicSkill(music_dir=str(tmp_path), player_cmd=[sys.executable, "-c", "import time; time.sleep(30)"])
+    assert local.status() == {"state": "stopped", "artist": "", "title": ""} and local.pause() == "Nothing is playing."
+    local.play("around the world")
+    assert local.status() == {"state": "playing", "artist": "Daft Punk", "title": "Around the World"} and local.is_playing()
+    pid = local._proc.pid
+    held = lambda: open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "T"      # noqa: E731
+    assert local.pause() == "Paused." and local.status()["state"] == "paused" and not local.is_playing()
+    for _ in range(50):
+        if held():
+            break
+        time.sleep(0.02)
+    assert held()                                                 # the same process, held where it was
+    assert local.resume() == "Playing." and local.status()["state"] == "playing" and local._proc.pid == pid and not held()
+    local.pause()
+    assert local.stop() == "Music stopped." and local.status()["state"] == "stopped"      # a held player still stops
+
+    class Plex:
+        state, did = "stopped", []
+
+        def available(self): return True
+        def play(self, q=""): Plex.state = "playing"; return "Playing from Plex."
+        def stop(self, quiet=False): Plex.state = "stopped"; return ""
+        def pause(self): Plex.state = "paused"; self.did.append("pause"); return "Paused."
+        def resume(self): Plex.state = "playing"; self.did.append("resume"); return "Playing."
+        def next(self, auto=False): self.did.append("next"); return "Next song."
+        def is_playing(self, fresh=False): return Plex.state == "playing"
+        def status(self): return {"state": Plex.state, "artist": "EPMD" if Plex.state != "stopped" else "", "title": "Hardcore" if Plex.state != "stopped" else ""}
+
+    plex = Plex()
+    m = MusicSources(plex, local)
+    assert m.status() == {"source": "local", "state": "stopped", "artist": "", "title": ""}
+    m.play("around the world")                                    # the folder: the keys are the folder's
+    assert m.status() == {"source": "local", "state": "playing", "artist": "Daft Punk", "title": "Around the World"}
+    m.pause()
+    assert m.status()["state"] == "paused" and plex.did == []
+    m.resume()
+    assert m.status()["state"] == "playing"
+    m.play_plex("hardcore")                                       # Plex by name: the folder stops, the keys are Plex's
+    assert m.status() == {"source": "plex", "state": "playing", "artist": "EPMD", "title": "Hardcore"} and local.status()["state"] == "stopped"
+    m.pause(); m.resume(); m.next()
+    assert plex.did == ["pause", "resume", "next"]
+    m.stop()
+    # Plex started from its own app while nothing was started from here: found, and the keys are Plex's
+    m2 = MusicSources(plex, local)
+    Plex.state = "playing"
+    assert m2.status()["source"] == "plex" and m2.status()["title"] == "Hardcore"
+    m2.pause()
+    assert Plex.state == "paused"
+    local.stop(quiet=True)
+
+
 def test_whisper_echoing_its_prompt_is_not_a_command():
     """Noise makes Whisper write its prompt down. The old prompt held "turn on the kitchen light", and the robot did."""
     from rd_voice.ears_worker import INITIAL_PROMPT, prompt_echo
