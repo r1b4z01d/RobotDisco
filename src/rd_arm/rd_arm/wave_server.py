@@ -54,6 +54,8 @@ class WaveServer(Node):
         self.declare_parameter("retrace_speed", 0.5)        # rad/s, the fastest joint
         self.declare_parameter("retrace_accel", 1.0)        # rad/s^2
         self.declare_parameter("retrace_tube", 0.03)        # rad: how far the way back may leave the way out, to cut its dithering
+        self.declare_parameter("retrace_skip_seconds", 1.0)  # the end of the recording that is not gone through again
+        self.declare_parameter("retrace_points", 4)          # waypoints between where the arm is and home, at most
         self.declare_parameter("plan_tries", 4)             # plans to choose from when it has to plan
         self.declare_parameter("poses_file", "")
         self.cb = ReentrantCallbackGroup()
@@ -153,7 +155,9 @@ class WaveServer(Node):
             return True, f"already at the {said}" if said != "home" else "already home"
         if name == "vla_home" and self.trail is not None and self.get_parameter("retrace_home").value:
             way, note = way_home(self.trail, q, target, tube=float(self.get_parameter("retrace_tube").value),
-                                 v_max=float(self.get_parameter("retrace_speed").value), a_max=float(self.get_parameter("retrace_accel").value))
+                                 v_max=float(self.get_parameter("retrace_speed").value), a_max=float(self.get_parameter("retrace_accel").value),
+                                 skip_seconds=float(self.get_parameter("retrace_skip_seconds").value),
+                                 most=int(self.get_parameter("retrace_points").value))
             if way is not None:
                 ok, msg = self.moveit.execute(self._trajectory(way))
                 self.get_logger().info(f"home: {note}: {'done' if ok else msg}")

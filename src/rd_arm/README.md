@@ -48,10 +48,16 @@ box against the CAD, cuMotion's trajectories on the scaled JTC (validated on the
 ### Going home
 
 `/arm/go_home` takes the arm back **the way it came** when it can (`rd_arm/retrace.py`). The joint path is recorded from
-the moment the arm leaves `vla_home` (a point every 0.015 rad of travel); going home plays it backwards with its
-dithering cut out (the way back never leaves what the arm really did by more than 0.03 rad a joint: a hesitation is
-skipped, a detour round something is not), its corners rounded, at half a radian a second from rest to rest. After a
-pick or a place that is the policy's own approach in reverse, so the arm folds back the way it reached out.
+the moment the arm leaves `vla_home` (a point every 0.015 rad of travel, with its time); going home plays it backwards:
+
+- without its **last second** (`retrace_skip_seconds`): what the arm did at the very end of the job, setting the thing
+  down and hunting about over it, is not gone through again; the first move is to where the arm was a second before;
+- with its dithering cut out (never more than 0.03 rad a joint from what the arm really did: a hesitation is skipped,
+  a detour round something is not);
+- boiled down to **a few waypoints** (`retrace_points`, four at most between the arm and home: the places the path
+  bends at), which the trajectory controller joins with a smooth spline, at half a radian a second from rest to rest.
+
+After a pick or a place that is the policy's own approach in reverse, so the arm folds back the way it reached out.
 
 When there is no usable recording (the arm did not start from home, the joint states had a gap, or the way it came is
 more than two and a half times a direct move, as after a wave or a long teleoperation) the move is planned, and the

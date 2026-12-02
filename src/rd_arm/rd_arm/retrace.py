@@ -5,12 +5,15 @@ free path, and the one it picks swings the arm out wide (2026-12-01: "always swi
 path the arm has just taken is known to be free, so the way home is that path backwards:
 
     Trail       the joint path since the arm last stood at home, recorded as it moves
-    way_home    that path reversed, its dithering cut out, its corners rounded, timed
+    way_home    that path reversed, without its last second, its dithering cut out, boiled down to a few points, timed
 
-The cutting-out never leaves what the arm really did by more than `tube` (a few hundredths of a radian per joint): a
-loop or a hesitation is skipped, a detour around something is not. When there is no usable trail (the arm did not start
-from home, the recording has a gap, the way back would be far longer than a direct move) there is none, and the caller
-plans as before.
+The last second of the recording is what the arm did at the very end of the job (setting the thing down, hunting about
+over it): the way home does not go through that again, it leaves for where the arm was a second before. The cutting-out
+of dithering never leaves what the arm really did by more than `tube` (a few hundredths of a radian per joint): a loop
+or a hesitation is skipped, a detour around something is not. What is left is then reduced to a few waypoints (Bryan,
+2026-12-01: "just a few points for the return"), and the controller's spline through them is the smoothing. When there
+is no usable trail (the arm did not start from home, the recording has a gap, the way back would be far longer than a
+direct move) there is none, and the caller plans as before.
 
 Pure (numpy only). Joint vectors are lists of radians in the controller's joint order; distances between two of them
 are the largest single-joint difference, so a speed limit on the path is a speed limit on every joint.
@@ -18,6 +21,7 @@ are the largest single-joint difference, so a speed limit on the path is a speed
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 
@@ -33,23 +37,34 @@ class Trail:
         self.home = [float(v) for v in home]
         self.home_tol, self.step, self.gap, self.max_points = home_tol, step, gap, max_points
         self.points: list = []
+        self.times: list = []            # when each point was recorded (seconds, any steady clock)
         self.broken = True               # nothing known until the arm has been seen at home
 
-    def add(self, q) -> None:
+    def add(self, q, now: float | None = None) -> None:
         q = [float(v) for v in q]
+        now = time.monotonic() if now is None else float(now)
         if dist(q, self.home) <= self.home_tol:
-            self.points, self.broken = [q], False        # at home: the trail starts (again) here
+            self.points, self.times, self.broken = [q], [now], False     # at home: the trail starts (again) here
             return
         if self.broken or not self.points:
             return
         d = dist(q, self.points[-1])
         if d > self.gap:                 # joint states stopped for a while and the arm is somewhere else: not a path
-            self.points, self.broken = [], True
+            self.points, self.times, self.broken = [], [], True
         elif d >= self.step:
             if len(self.points) >= self.max_points:      # an afternoon of teleoperation is not a way home
-                self.points, self.broken = [], True
+                self.points, self.times, self.broken = [], [], True
             else:
                 self.points.append(q)
+                self.times.append(now)
+
+    def before_the_end(self, seconds: float) -> list:
+        """The trail without what was recorded in its last `seconds` (never less than its first two points)."""
+        if seconds <= 0.0 or len(self.points) <= 2:
+            return list(self.points)
+        cut = self.times[-1] - seconds
+        keep = max(2, sum(1 for t in self.times if t <= cut))
+        return self.points[:keep]
 
     def usable_from(self, q, end_tol: float = 0.08) -> bool:
         """Whether the trail leads from home to where the arm is now."""
@@ -84,24 +99,33 @@ def shortcut(path, tube: float = 0.03, sample: float = 0.01) -> list:
     return [list(p) for p in out]
 
 
-def smooth(path, step: float = 0.02, window: int = 7) -> list:
-    """`path` sampled every `step` along its length and its corners rounded (a running mean; both ends stay put)."""
+def few(path, most: int = 4, tol: float = 0.02) -> tuple:
+    """(`path` boiled down to its two ends and at most `most` points between them, how far that strays from it).
+
+    The points kept are the ones the path bends at (Ramer-Douglas-Peucker, its tolerance widened until few enough are
+    left): a straight reach comes out as two points, a reach round something as three or four."""
     pts = np.asarray(path, dtype=float)
-    if len(pts) < 2:
-        return [list(p) for p in pts]
-    seg = np.max(np.abs(np.diff(pts, axis=0)), axis=1)
-    s = np.r_[0.0, np.cumsum(seg)]
-    if s[-1] < 1e-9:
-        return [list(pts[0]), list(pts[-1])]
-    at = np.linspace(0.0, s[-1], max(2, int(math.ceil(s[-1] / step)) + 1))
-    dense = np.column_stack([np.interp(at, s, pts[:, k]) for k in range(pts.shape[1])])
-    w = max(1, min(window, (len(dense) - 1) // 2 * 2 - 1)) if len(dense) > 4 else 1
-    if w > 1:
-        half = w // 2
-        pad = np.vstack([np.repeat(dense[:1], half, 0), dense, np.repeat(dense[-1:], half, 0)])
-        dense = np.column_stack([np.convolve(pad[:, k], np.ones(w) / w, "valid") for k in range(pad.shape[1])])
-        dense[0], dense[-1] = pts[0], pts[-1]
-    return [list(p) for p in dense]
+    if len(pts) <= 2:
+        return [list(p) for p in pts], 0.0
+
+    def keep(lo: int, hi: int, eps: float, out: set) -> None:
+        if hi <= lo + 1:
+            return
+        a, b = pts[lo], pts[hi]
+        ab = b - a
+        t = np.clip(((pts[lo + 1:hi] - a) @ ab) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+        off = np.max(np.abs(pts[lo + 1:hi] - (a + t[:, None] * ab)), axis=1)
+        k = int(np.argmax(off))
+        if off[k] > eps:
+            out.add(lo + 1 + k)
+            keep(lo, lo + 1 + k, eps, out)
+            keep(lo + 1 + k, hi, eps, out)
+    while True:
+        idx = {0, len(pts) - 1}
+        keep(0, len(pts) - 1, tol, idx)
+        if len(idx) <= most + 2:
+            return [list(pts[i]) for i in sorted(idx)], tol
+        tol *= 1.4
 
 
 def timed(path, v_max: float = 0.5, a_max: float = 1.0) -> list:
@@ -131,20 +155,26 @@ def timed(path, v_max: float = 0.5, a_max: float = 1.0) -> list:
 
 
 def way_home(trail: Trail, q_now, home=None, tube: float = 0.03, v_max: float = 0.5, a_max: float = 1.0,
-             longest: float = 2.5, end_tol: float = 0.08):
-    """([(seconds, q, qd)], note) for the way home along the trail backwards, or (None, why not)."""
+             longest: float = 2.5, end_tol: float = 0.08, skip_seconds: float = 1.0, most: int = 4):
+    """([(seconds, q, qd)], note) for the way home along the trail backwards, or (None, why not).
+
+    `skip_seconds` of the end of the recording are left out; at most `most` waypoints lie between where the arm is and
+    home."""
     home = trail.home if home is None else [float(v) for v in home]
     if trail.broken or len(trail.points) < 2:
         return None, "no recording of how the arm got here"
     if not trail.usable_from(q_now, end_tol):
         return None, "the arm is not where its recorded path ends"
-    back = [[float(v) for v in q_now]] + trail.points[::-1] + [home]
+    recorded = trail.before_the_end(skip_seconds)
+    back = [[float(v) for v in q_now]] + recorded[::-1] + [home]
     cut = shortcut(back, tube)
     direct = max(dist(q_now, home), 1e-6)
-    length = float(np.sum(np.max(np.abs(np.diff(np.asarray(cut), axis=0)), axis=1)))
+    length = path_length(cut)
     if length > longest * direct + 0.5:
         return None, f"the way it came is {length / direct:.1f} times a direct move"
-    return timed(smooth(cut), v_max, a_max), f"back the way it came ({len(trail.points)} recorded points, {length:.2f} rad of path)"
+    points, strayed = few(cut, most)
+    return timed(points, v_max, a_max), (f"back the way it came ({len(trail.points)} recorded points, the last {len(trail.points) - len(recorded)} "
+                                         f"left out; {len(points) - 2} waypoints, {path_length(points):.2f} rad of path)")
 
 
 def path_length(points) -> float:
