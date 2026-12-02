@@ -54,6 +54,9 @@ the moment the arm leaves `vla_home` (a point every 0.015 rad of travel, with it
   down and hunting about over it, is not gone through again; the first move is to where the arm was a second before;
 - with its dithering cut out (never more than 0.03 rad a joint from what the arm really did: a hesitation is skipped,
   a detour round something is not);
+- with only what brings the hand **nearer home** (`retrace_nearer_only`): a policy often reaches out past the place it
+  ends at, and the way back does not go out there again. Every waypoint has the hand nearer its home position than the
+  one before, starting from where the arm is;
 - boiled down to **a few waypoints** (`retrace_points`, four at most between the arm and home: the places the path
   bends at), which the trajectory controller joins with a smooth spline, at half a radian a second from rest to rest.
 

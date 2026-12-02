@@ -1,7 +1,10 @@
 """Home the way it came (rd_arm/retrace.py): the trail the arm leaves, and the way back along it."""
-import numpy as np
+import math
 
-from rd_arm.retrace import Trail, dist, few, path_length, shortcut, way_home
+import numpy as np
+import pytest
+
+from rd_arm.retrace import Trail, dist, few, hand_at, inward, path_length, shortcut, way_home
 
 HOME = [4.010228, -1.322734, -0.822906, -1.143980, 2.198752, -0.787094]
 
@@ -86,6 +89,31 @@ def test_the_last_second_of_the_job_is_not_gone_through_again():
     assert dist(without[1][1], out) < 0.1                                   # its first move is to where it was a second before
     assert trail.before_the_end(0.0) == trail.points and len(trail.before_the_end(1.0)) < len(trail.points)
     assert len(Trail(HOME).before_the_end(1.0)) == 0
+
+
+def test_the_way_home_never_takes_the_hand_further_out_than_it_is():
+    """A policy reaches out past the place it ends at: far out first, then back in and across to where the thing goes.
+    The way it came, backwards, would go far out again. The way home does not: every waypoint has the hand nearer its
+    home position than the one before, starting from where the arm stands."""
+    far = np.array(HOME) + [0.6, 1.0, 0.7, 0.0, 0.0, 0.0]                   # the arm stretched well out: the hand 1.2 m from home
+    end = np.array(HOME) + [0.3, 0.35, 0.2, 0.0, 0.0, 0.0]                  # where the job ends: 0.44 m from home
+    home_tip = hand_at(HOME)
+    away = lambda q: float(np.linalg.norm(hand_at(q) - home_tip))           # noqa: E731
+    assert away(far) > away(end) + 0.15 > 0.3                               # (the test's own premise)
+    trail = Trail(HOME)
+    _drive(trail, HOME, far, end)
+    q_now = list(end)
+    out_again, _ = way_home(trail, q_now, skip_seconds=0.0, nearer_only=False, most=40)
+    assert max(away(w[1]) for w in out_again) > away(q_now) + 0.1           # the plain way back goes out there again
+    way, note = way_home(trail, q_now, skip_seconds=0.0)
+    assert way is not None
+    d = [away(w[1]) for w in way]
+    assert all(b < a for a, b in zip(d, d[1:])), d                          # only ever nearer
+    assert d[0] == pytest.approx(away(q_now)) and d[-1] == pytest.approx(0.0, abs=1e-9)
+    # the helper by itself: the ends stay, what is further out goes
+    kept = inward([list(end), list(far), list(np.array(HOME) + [0.1, 0.05, 0, 0, 0, 0]), HOME], HOME)
+    assert len(kept) == 3 and dist(kept[0], end) < 1e-9 and dist(kept[-1], HOME) < 1e-9
+    assert np.linalg.norm(hand_at([0.0, -math.pi / 2, 0.0, -math.pi / 2, 0.0, 0.0], hand=0.0) - [0.0, -0.2329, 1.0794]) < 0.002   # the arm straight up
 
 
 def test_a_path_is_boiled_down_to_where_it_bends():

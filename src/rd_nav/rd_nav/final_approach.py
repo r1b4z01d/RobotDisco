@@ -1,6 +1,6 @@
 """The last few centimetres to a landmark.
 
-Nav2 calls a goal reached inside its tolerance (0.25 m, 0.25 rad here), and a differential drive that arrives beside
+Nav2 calls a goal reached inside its tolerance (0.25 m, 0.5 rad here), and a differential drive that arrives beside
 its goal cannot sidestep onto it. A manipulation policy recorded from one spot wants the robot within a few
 centimetres and a degree or two of that spot (the picks of 2026-11-14 missed with the robot 10 to 20 cm off). So once
 Nav2 has arrived, the landmark server finishes the job itself, slowly, in three plain moves:

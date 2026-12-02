@@ -85,7 +85,8 @@ controller_server:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.25
-      yaw_goal_tolerance: 0.25
+      yaw_goal_tolerance: 0.5      # rad (29 degrees). 0.25 until 2026-12-01: at Bryan's word, a goal is reached with the
+                                   # heading this far off, so the robot does not stand turning on the spot to get it closer
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 56
