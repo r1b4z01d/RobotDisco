@@ -337,6 +337,17 @@ function panelSide(name) {            // one side's mesh, made on first use
   mesh.visible = false;
   return (ledPanels.sides[name] = { canvas, tex, mesh, left });
 }
+// The stream carries each LED as the controller drives it: with the panels' brightness turned down for the room (34 of
+// 255, say) the brightest pixel arrives as 66, and drawn as that the panels look switched off. A lit LED does not look
+// dim to the eye, so the picture is drawn at full scale: the brightest value of the last few seconds becomes white-level
+// (it falls away slowly, so an effect that fades keeps its fade), every colour keeps its hue.
+ledPanels.peak = 0;
+function panelGain(b, off) {
+  let top = 0;
+  for (let i = off; i < b.length; i++) if (b[i] > top) top = b[i];
+  ledPanels.peak = Math.max(top, ledPanels.peak * 0.985);
+  return Math.min(10, 255 / Math.max(ledPanels.peak, 16));
+}
 function drawPanels(buf) {
   const b = new Uint8Array(buf), info = ledPanels.info;
   const host = robotModel && robotModel.links.chassis;
@@ -347,12 +358,12 @@ function drawPanels(buf) {
   const g = info.segments[0]; if (!g) return;
   const w = g.x1 - g.x0, h = g.y1 - g.y0, cv = ledPanels.canvas, fresh = cv.width !== w || cv.height !== h;
   if (fresh) { cv.width = w; cv.height = h; }
-  const ctx = cv.getContext("2d"), img = ctx.createImageData(w, h), d = img.data;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(w, h), d = img.data, gain = panelGain(b, off);
   for (let y = 0; y < h; y++) {
     const sy = Math.min(fh - 1, Math.floor((g.y0 + y) / ky));
     for (let x = 0; x < w; x++) {
       const sx = Math.min(fw - 1, Math.floor((g.x0 + x) / kx)), i = off + (sy * fw + sx) * 3, o = (y * w + x) * 4;
-      d[o] = b[i]; d[o + 1] = b[i + 1]; d[o + 2] = b[i + 2]; d[o + 3] = 255;
+      d[o] = Math.min(255, b[i] * gain); d[o + 1] = Math.min(255, b[i + 1] * gain); d[o + 2] = Math.min(255, b[i + 2] * gain); d[o + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0); ledPanels.tex.needsUpdate = true;
