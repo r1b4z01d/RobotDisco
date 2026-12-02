@@ -144,12 +144,12 @@ def test_music_player_falls_back_to_gstreamer_without_ffplay():
     assert default_player(lambda name: None)[0] == "ffplay"
 
 
-def test_plexamp_skill_plays_from_the_plex_server_and_falls_back():
+def test_plexamp_skill_plays_from_the_plex_server_when_asked_for_by_name():
     """rd_voice/plexamp.py against a fake server and player: search, the play queue, the companion call, the volume
     for ducking, and the local player when Plexamp does not answer."""
     import json
     import urllib.parse
-    from rd_voice.plexamp import MusicWithFallback, PlexampSkill
+    from rd_voice.plexamp import MusicSources, PlexampSkill
     calls, state = [], {"state": "stopped", "volume": 80, "up": True}
 
     def http(url, method="GET", headers=None, timeout=8.0):
@@ -190,8 +190,8 @@ def test_plexamp_skill_plays_from_the_plex_server_and_falls_back():
         def unduck(self): pass
     plex = PlexampSkill("http://server:32400", "http://player:32500", duck_level=0.25, token=lambda: "tok", http=http)
     local = Local()
-    m = MusicWithFallback(plex, local)
-    assert m.play("beatles") == "Playing The Beatles."
+    m = MusicSources(plex, local)
+    assert m.play_plex("beatles") == "Playing The Beatles."
     pq = [c for c in calls if c[2] == "/playQueues"][-1]
     assert pq[1] == "POST" and pq[3]["uri"] == "server://abc/com.plexapp.plugins.library/library/metadata/7" and pq[3]["shuffle"] == "1"
     pm = [c for c in calls if c[2].endswith("playMedia")][-1][3]
@@ -199,12 +199,13 @@ def test_plexamp_skill_plays_from_the_plex_server_and_falls_back():
     assert m.is_playing() and m.now() == "This is Taxman by The Beatles."
     m.duck(); assert state["volume"] == 20
     m.unduck(); assert state["volume"] == 80
-    assert m.play("nobody at all") == "I couldn't find nobody at all in the music library."
-    assert m.play("dead mouse") == "Playing deadmau5." and m.play("dead mile 5") == "Playing deadmau5."      # heard wrong, found by sound
-    assert m.play("") == "Playing music." and [c for c in calls if c[2] == "/playQueues"][-1][3]["uri"].endswith("/library/sections/3/all?type=10")
+    assert m.play_plex("nobody at all") == "I couldn't find nobody at all in the music library."
+    assert m.play_plex("dead mouse") == "Playing deadmau5." and m.play_plex("dead mile 5") == "Playing deadmau5."      # heard wrong, found by sound
+    assert m.play_plex("") == "Playing music." and [c for c in calls if c[2] == "/playQueues"][-1][3]["uri"].endswith("/library/sections/3/all?type=10")
     assert m.stop() == "Music stopped." and state["state"] == "stopped"
-    state["up"] = False                                   # Plexamp gone: the local folder plays
-    assert m.play("beatles") == "local" and local.played == ["beatles"]
+    assert m.play("beatles") == "local" and local.played == ["beatles"]      # nothing said about where from: the robot's own folder
+    state["up"] = False                                   # Plexamp gone, and asked for by name: said so, the folder is not played instead
+    assert m.play_plex("beatles") == "Plex is not answering." and local.played == ["beatles"]
 
 
 def test_panels_show_geq_while_music_plays_and_go_back(tmp_path):
@@ -235,33 +236,52 @@ def test_panels_show_geq_while_music_plays_and_go_back(tmp_path):
     p3.update(True); p3.update(False); assert [s["fx"] for s in segs] == [139, 139]    # GEQ by the user's own choice: left alone
 
 
-def test_play_from_your_local_music_plays_the_robots_own_folder(tmp_path):
-    """"play carl from your local music" is carl.mp3 in the robot's folder, even with Plex answering; "play carl" is Plex."""
-    from rd_voice.brain import split_local
-    from rd_voice.plexamp import MusicWithFallback
+def test_music_is_the_robots_own_folder_unless_plex_or_spotify_is_named(tmp_path):
+    """"play carl" is carl.mp3 in the robot's own folder, with Plex answering or not; "play carl on Plex" is Plex;
+    "on Spotify" is Spotify (not set up: said so, and nothing else is played in its place)."""
+    from rd_voice.brain import split_source
+    from rd_voice.plexamp import MusicSources
     for name in ("carl.mp3", "03 Watercolour (deadmau5 remix).flac"):
         (tmp_path / name).write_bytes(b"x")
     local = MusicSkill(music_dir=str(tmp_path), player_cmd=["true"])
 
     class Plex:
-        asked, stopped = [], 0
+        asked, stopped, up = [], 0, True
 
-        def available(self): return True
+        def available(self): return self.up
         def play(self, q=""): self.asked.append(q); return f"Playing {q or 'music'} from Plex."
         def stop(self, quiet=False): Plex.stopped += 1; return ""
         def is_playing(self, fresh=False): return False
 
     plex = Plex()
-    b = Brain(WeatherSkill(), NewsSkill(), HomeAssistantSkill(), MusicWithFallback(plex, local), ClockSkill(),
+    b = Brain(WeatherSkill(), NewsSkill(), HomeAssistantSkill(), MusicSources(plex, local), ClockSkill(),
               navigator=FakeNav(), llm_enabled=False, llm_backend="none")
-    assert b.handle("play carl") == "Playing carl from Plex." and plex.asked == ["carl"]
-    assert b.handle("play carl from your local music") == "Playing carl." and plex.asked == ["carl"]      # Plex was not asked again
-    assert plex.stopped == 1 and local.now_playing.endswith("carl.mp3")                                    # and stopped: it was playing
-    assert b.handle("play watercolour from the local folder") == "Playing Watercolour (deadmau5 remix)."
-    assert b.handle("play some local music").startswith("Playing ")
-    assert b.handle("play nothing like this locally") == "I couldn't find nothing like this in my music."
-    assert split_local("carl from your local music") == ("carl", True) and split_local("music from boards of canada")[1] is False
-    assert split_local("local music") == ("", True) and split_local("carl locally") == ("carl", True)
+    # the folder is where music comes from when nothing is said about it
+    assert b.handle("play carl") == "Playing carl." and plex.asked == [] and local.now_playing.endswith("carl.mp3")
+    assert b.handle("play music").startswith("Playing ") and b.handle("play some music").startswith("Playing ") and plex.asked == []
+    assert b.handle("play watercolour") == "Playing Watercolour (deadmau5 remix)."
+    assert b.handle("play nothing like this") == "I couldn't find nothing like this in my music." and plex.asked == []   # no quiet detour to Plex
+    # said out loud, the same
+    assert b.handle("play carl from your local music") == "Playing carl." and b.handle("play some local music").startswith("Playing ")
+    # Plex by name: the folder stops, Plex plays; and the folder again stops Plex
+    assert b.handle("play carl on plex") == "Playing carl from Plex." and plex.asked == ["carl"] and not local.is_playing()
+    assert b.handle("play music on Plex") == "Playing music from Plex." and plex.asked == ["carl", ""]
+    assert b.handle("play daft punk from the plex library") == "Playing daft punk from Plex."
+    assert b.handle("play carl") == "Playing carl." and plex.stopped == 1
+    # Plex does not answer: that is said, the folder is not played in its place
+    plex.up = False
+    local.stop(quiet=True)
+    assert b.handle("play carl on plex") == "Plex is not answering." and not local.is_playing()
+    # Spotify by name: there is none yet
+    assert b.handle("play daft punk on spotify") == "Spotify is not set up on me yet." and not local.is_playing()
+    assert split_source("carl from your local music") == ("carl", "local") and split_source("music from boards of canada") == ("music from boards of canada", "")
+    assert split_source("local music") == ("", "local") and split_source("carl locally") == ("carl", "local")
+    assert split_source("carl on plex") == ("carl", "plex") and split_source("Around the World on Spotify") == ("Around the World", "spotify")
+    assert split_source("plex") == ("", "plex") and split_source("something from my plexamp library") == ("something", "plex")
+    assert split_source("spotify") == ("", "spotify") and split_source("songs about plexiglass") == ("songs about plexiglass", "")
+    # a robot with no Plex at all: the folder, and Plex by name is said not to be there
+    plain = Brain(WeatherSkill(), NewsSkill(), HomeAssistantSkill(), local, ClockSkill(), navigator=FakeNav(), llm_enabled=False, llm_backend="none")
+    assert plain.handle("play carl") == "Playing carl." and plain.handle("play carl on plex") == "Plex is not set up on me."
     local.stop(quiet=True)
 
 

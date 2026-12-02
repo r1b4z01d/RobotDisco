@@ -176,12 +176,12 @@ class VoiceNode(Node):
                                 continuous=bool(p("music_continuous")), duck_level=float(p("music_duck")))
         if str(p("plex_server")).strip():
             from rd_bringup import units
-            from .plexamp import MusicWithFallback, PlexampSkill
+            from .plexamp import MusicSources, PlexampSkill
             unit = str(p("plexamp_unit")).strip()
             plex = PlexampSkill(str(p("plex_server")).strip(), str(p("plexamp_url")), duck_level=float(p("music_duck")),
                                 start_unit=(lambda: units.start(unit)) if unit else None)
-            self.music = MusicWithFallback(plex, self.music, log=lambda s: self.get_logger().info(s))
-            self.get_logger().info(f"music: Plexamp at {p('plexamp_url')} (unit '{unit}'), the local folder as the fallback")
+            self.music = MusicSources(plex, self.music, log=lambda s: self.get_logger().info(s))
+            self.get_logger().info(f"music: the local folder; Plexamp at {p('plexamp_url')} (unit '{unit}') when asked for by name")
         self.panels = None
         if str(p("panels_music_effect")).strip() and str(p("panels_host")).strip():
             from .wled import MusicPanels

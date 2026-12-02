@@ -43,9 +43,10 @@ TOOL_SPECS = [
     ("home_assistant", "Control or query a smart-home device through Home Assistant.",
      {"action": {"type": "string", "description": "turn_on, turn_off, toggle, open, close, lock, unlock or status"},
       "target": {"type": "string", "description": "the device as the person said it, e.g. kitchen light"}}, ["action", "target"]),
-    ("play_music", "Play music: from the music library, or from the robot's own local folder when the person asks for local music.",
+    ("play_music", "Play music: from the robot's own music folder, unless the person names Plex or Spotify.",
      {"query": {"type": "string", "description": "song, album or artist words; empty for random"},
-      "local": {"type": "boolean", "description": "true only when the person asks for the robot's local music / local folder"}}, []),
+      "source": {"type": "string", "enum": ["local", "plex", "spotify"],
+                 "description": "local unless the person says 'on Plex' or 'on Spotify'"}}, []),
     ("stop_music", "Stop the music.", {}, []),
     ("music_control", "Skip to the next song, go back to the previous one, or say what is playing.",
      {"action": {"type": "string", "description": "next, previous or now_playing"}}, ["action"]),
@@ -121,20 +122,35 @@ _R_PREV = re.compile(_PRE_ANY + r"(?:(?:go\s+)?back(?:\s+(?:one|a)\s+(?:song|tra
 _R_NOW = re.compile(_PRE_ANY + r"(?:what(?:'s| is)\s+(?:this|playing|this song|the song|that song|this track|that|on)(?:\s+(?:song|called|now))?|what\s+(?:song|track)\s+is\s+(?:this|that|playing)"
                     r"|who\s+(?:is\s+this|sings\s+this|is\s+singing|plays\s+this)|what\s+am\s+i\s+listening\s+to|now\s+playing|name\s+(?:this|that|the)\s+(?:song|track))" + _POST_ANY)
 _PLAYING_ONLY = re.compile(r"^(?:skip|next|back|go back|play something else|play anything else|another song|what is this|what's this|who is this|what's that|what is that|what's on|what is on|start over|replay)[.!?]*$")
-# "play carl from your local music": the robot's own folder (~/Music, which is also its network share), not Plex.
-# The words that say so are taken off the end of the request; "play local music" by itself shuffles the folder.
-_R_LOCAL_TAIL = re.compile(r"\s*,?\s*(?:(?:from|off|out of|in|on|using)\s+(?:(?:your|the|my|our)\s+)?(?:own\s+)?local"
-                           r"(?:\s+(?:music|songs?|tracks?|files?|folder|library|collection|drive|share|storage))*|locally)\s*$")
-_R_LOCAL_ONLY = re.compile(r"^(?:(?:your|the|my|our)\s+)?(?:own\s+)?local(?:\s+(?:music|songs?|tracks?|files?|folder|library|collection))?$")
+# Where the music comes from. The robot's own folder (~/Music, which is also its network share) unless the person names
+# another source; the words that name it are taken off the end of the request:
+#     "play carl"                        -> ("carl", "")          the robot's own folder
+#     "play carl on plex"                -> ("carl", "plex")
+#     "play daft punk on spotify"        -> ("daft punk", "spotify")
+#     "play carl from your local music"  -> ("carl", "local")     said out loud: the same as saying nothing
+# A source by itself ("play plex", "play local music") plays anything from it.
+_SRC_LEAD = r"\s*,?\s*(?:from|off|out of|in|on|using|through|via|with)\s+(?:(?:your|the|my|our)\s+)?(?:own\s+)?"
+_SRC_OWN = r"^(?:(?:your|the|my|our)\s+)?(?:own\s+)?"
+_SOURCES = (
+    ("local", re.compile("(?:" + _SRC_LEAD + r"local(?:\s+(?:music|songs?|tracks?|files?|folder|library|collection|drive|share|storage))*|\s*,?\s*locally)\s*$", re.I),
+     re.compile(_SRC_OWN + r"local(?:\s+(?:music|songs?|tracks?|files?|folder|library|collection))?$", re.I)),
+    ("plex", re.compile(_SRC_LEAD + r"plex(?:\s*amp)?(?:\s+(?:music|library|server|app|player))*\s*$", re.I),
+     re.compile(_SRC_OWN + r"plex(?:\s*amp)?(?:\s+(?:music|library))?$", re.I)),
+    ("spotify", re.compile(_SRC_LEAD + r"spotify(?:\s+(?:music|library|app|player|premium))*\s*$", re.I),
+     re.compile(_SRC_OWN + r"spotify(?:\s+(?:music|library))?$", re.I)),
+)
 
 
-def split_local(what: str) -> tuple:
-    """("carl from your local music") -> ("carl", True); ("local music") -> ("", True); anything else -> (what, False)."""
+def split_source(what: str) -> tuple:
+    """("carl on plex") -> ("carl", "plex"); ("local music") -> ("", "local"); ("carl") -> ("carl", ""): see above."""
     what = what.strip()
-    if _R_LOCAL_ONLY.match(what):
-        return "", True
-    cut = _R_LOCAL_TAIL.sub("", what)
-    return (cut.strip(), True) if cut != what else (what, False)
+    for name, tail, only in _SOURCES:
+        if only.match(what):
+            return "", name
+        cut = tail.sub("", what)
+        if cut != what:
+            return cut.strip(), name
+    return what, ""
 
 
 _R_PLAY = re.compile(r"^(?:please\s+)?(?:can you\s+)?play\s+(?:some\s+|me\s+some\s+)?(.*?)(?:\s+please)?[.!?]*$")
@@ -449,13 +465,15 @@ class Brain:
             return brain.home.turn(target, action)
 
         @beta_tool
-        def play_music(query: str = "") -> str:
-            """Play music from the robot's local library.
+        def play_music(query: str = "", source: str = "local") -> str:
+            """Play music: from the robot's own music folder, unless the person names Plex or Spotify.
 
             Args:
                 query: Song, album or artist words to match; empty plays something at random.
+                source: "local" unless the person says "on Plex" ("plex") or "on Spotify" ("spotify").
             """
-            return brain.music.play(query)
+            q, said = split_source(query)
+            return brain.play_from(q, said or source)
 
         @beta_tool
         def stop_music() -> str:
@@ -639,10 +657,10 @@ class Brain:
             return self.home.turn(m.group(1), "toggle")
         m = _R_PLAY.match(t)
         if m:
-            q, local = split_local(m.group(1))
+            q, source = split_source(m.group(1))
             q = re.sub(r"^(music|a song|something|songs|anything)$", "", q).strip()
             q = re.sub(r"^(music|songs?)\s+(by|from)\s+", "", q)
-            return self.play_local(q) if local else self.music.play(q)
+            return self.play_from(q, source)
         m = _R_TIME.match(t)
         if m:
             return self.clock.time()
@@ -691,6 +709,18 @@ class Brain:
         """From the robot's own music folder, whatever else there is to play from (a plain local player has no other)."""
         return getattr(self.music, "play_local", self.music.play)(query)
 
+    def play_from(self, query: str = "", source: str = "") -> str:
+        """Play from the source the person named: "plex", "spotify", or the robot's own folder for anything else. A
+        source that is not there is said so; nothing else is played in its place."""
+        source = str(source or "").strip().lower()
+        if source in ("plex", "plexamp"):
+            play = getattr(self.music, "play_plex", None)
+            return play(query) if play else "Plex is not set up on me."
+        if source == "spotify":
+            play = getattr(self.music, "play_spotify", None)
+            return play(query) if play else "Spotify is not set up on me yet."
+        return self.play_local(query)
+
     def music_action(self, action: str) -> str:
         a = (action or "").strip().lower().replace(" ", "_")
         if a in ("next", "skip", "next_song"):
@@ -722,8 +752,8 @@ class Brain:
                 action, target = str(a.get("action", "")), str(a.get("target", ""))
                 return self.home.state_of(target) if action.lower() == "status" else self.home.turn(target, action)
             if name == "play_music":
-                q, said_local = split_local(str(a.get("query", "")))
-                return self.play_local(q) if (a.get("local") in (True, "true", "True", 1) or said_local) else self.music.play(q)
+                q, said = split_source(str(a.get("query", "")))
+                return self.play_from(q, said or a.get("source") or "")
             if name == "stop_music":
                 return self.music.stop()
             if name == "music_control":

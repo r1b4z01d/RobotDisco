@@ -21,3 +21,18 @@ Tests: wake / matching / task runner / brain rules with fakes (ROS-free); a laun
 voice and stub nav + policy servers: "robot disco, could you pick up tigger please" answers, drives to the
 dining room, runs the tigger checkpoint with its task string. Hardware only: the microphone and Whisper venv,
 Claude / Ollama (keys and the GPU box), music and Home Assistant.
+
+### Where music comes from
+
+The robot's own folder (`~/Music`, which is also its network share `smb://<robot>/music`) unless another source is
+named:
+
+| Said | Plays from |
+|---|---|
+| "play music", "play carl" | the robot's own folder (a title it does not have is said so; nothing else is tried) |
+| "play carl on Plex", "play music on Plex" | Plex, through Plexamp (started if it is not running); "Plex is not answering" when it is not |
+| "play carl on Spotify" | Spotify: not set up yet, and the robot says so |
+| "play carl from your local music" | the folder, said out loud |
+
+Skip, back, pause, "what is this" and stop go to whichever source started the music. Until 2026-12-01 Plex was the
+default and the folder its fallback.

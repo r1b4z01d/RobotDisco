@@ -7,8 +7,8 @@ and takes the best artist, else album, else track. The server builds the play qu
 
 Ducking is Plexamp's own volume: it plays straight to the sound device, so it has no PulseAudio stream to turn down.
 
-The account token is Plexamp's own, read from its settings when needed and never logged. `MusicWithFallback` falls
-back to the local player when Plexamp or the server does not answer.
+The account token is Plexamp's own, read from its settings when needed and never logged. `MusicSources` plays the
+robot's own folder unless Plex is asked for by name ("play carl on Plex").
 """
 from __future__ import annotations
 
@@ -263,29 +263,20 @@ class PlexampSkill:
             pass
 
 
-class MusicWithFallback:
-    """Plexamp when it answers, the local player when it does not; whichever started the music is the one that is
-    skipped, asked and stopped."""
+class MusicSources:
+    """The robot's own music folder unless Plex is asked for by name ("play carl on Plex"); whichever started the music
+    is the one that is skipped, asked and stopped. (Until 2026-12-01 it was the other way round: Plex first, the folder
+    when Plex did not answer or was asked for.)"""
 
     def __init__(self, plex: PlexampSkill, local, log=lambda s: None):
         self.plex, self.local, self.log = plex, local, log
         self.active = None
 
     def play(self, query: str = "") -> str:
-        try:
-            if self.plex.available():
-                self.local.stop(quiet=True)
-                r = self.plex.play(query)
-                self.active = self.plex
-                return r
-            self.log("plexamp does not answer: playing from the local music folder")
-        except (OSError, KeyError, StopIteration, ValueError, ET.ParseError) as e:
-            self.log(f"plex: {type(e).__name__}: {e}; playing from the local music folder")
-        self.active = self.local
-        return self.local.play(query)
+        return self.play_local(query)
 
     def play_local(self, query: str = "") -> str:
-        """The local folder, asked for by name ("... from your local music"): Plex stops if it was the one playing."""
+        """The robot's own folder: Plex stops if it was the one playing."""
         if self.active is self.plex:
             try:
                 self.plex.stop(quiet=True)
@@ -293,6 +284,20 @@ class MusicWithFallback:
                 pass
         self.active = self.local
         return self.local.play(query)
+
+    def play_plex(self, query: str = "") -> str:
+        """Plex, asked for by name. When it does not answer that is said: the folder is not played in its place."""
+        try:
+            if not self.plex.available():
+                self.log("plexamp does not answer")
+                return "Plex is not answering."
+            self.local.stop(quiet=True)
+            r = self.plex.play(query)
+            self.active = self.plex
+            return r
+        except (OSError, KeyError, StopIteration, ValueError, ET.ParseError) as e:
+            self.log(f"plex: {type(e).__name__}: {e}")
+            return "Plex did not answer."
 
     def _on(self, name: str, *a, **k):
         target = self.active or self.local
