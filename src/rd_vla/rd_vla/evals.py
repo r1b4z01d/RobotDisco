@@ -16,7 +16,8 @@ from typing import Any
 
 META_KEYS = ("model", "checkpoint", "task", "episodes", "successes", "success_rate", "rating", "notes", "operator",
              "checkpoint_inferred", "landmark", "judged")      # judged: a person set pass / fail, over the run's own ending
-RUN_KEYS = ("steps", "duration_s", "exposure", "fps", "n_action_steps", "remote", "ended", "backend", "dataset")
+RUN_KEYS = ("steps", "duration_s", "exposure", "fps", "n_action_steps", "remote", "ended", "backend", "dataset",
+            "video_error")
 
 
 def evals_dir() -> Path:
@@ -161,15 +162,55 @@ class EvalRegistry:
 
 class RolloutVideo:
     """What the cameras saw during a run, side by side, as rollout.mp4 beside the run's eval.json: the Evals tab plays
-    it. H.264 (avc1), which a browser plays. A video that cannot be written is given up on quietly: it must never
-    cost the run."""
+    it. H.264, which a browser plays. A video that cannot be written is given up on: it must never cost the run. Why
+    it was given up on is kept in `error`, for the run's record.
+
+    The encoder is PyAV's own libx264 where there is a PyAV, and OpenCV's writer otherwise. It was OpenCV's alone
+    until 2026-12-03, and the OpenCV of the policy runner's Python on the robot (the pip wheel) has no H.264 encoder at
+    all: every run on the robot gave up on its video, with a line in the log and nothing on the page. The system
+    OpenCV of the workstation has one, which is why it worked there."""
 
     def __init__(self, path, fps: float, height: int = 360, log=lambda s: None):
         self.path, self.fps, self.height, self.log = str(path), float(fps), int(height), log
-        self._w = None
+        self._write = self._finish = None
         self._size = None
         self._dead = False
         self.frames = 0
+        self.error = ""
+        self.encoder = ""
+
+    def _open(self, size) -> None:
+        """An H.264 writer for RGB frames of this size (both even)."""
+        try:
+            import av
+        except ImportError:
+            av = None
+        if av is not None:
+            from fractions import Fraction
+            box = av.open(self.path, mode="w", options={"movflags": "faststart"})
+            st = box.add_stream("libx264", rate=Fraction(self.fps).limit_denominator(1000))
+            st.width, st.height, st.pix_fmt = size[0], size[1], "yuv420p"
+            st.options = {"preset": "veryfast", "crf": "26", "threads": "2"}      # light: it runs beside the policy
+
+            def write(rgb):
+                f = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+                f.pts = self.frames
+                for packet in st.encode(f):
+                    box.mux(packet)
+
+            def finish():
+                try:
+                    for packet in st.encode():
+                        box.mux(packet)
+                finally:
+                    box.close()
+            self._write, self._finish, self.encoder = write, finish, "PyAV libx264"
+            return
+        import cv2
+        w = cv2.VideoWriter(self.path, cv2.VideoWriter_fourcc(*"avc1"), self.fps, size)
+        if not w.isOpened():
+            raise RuntimeError("no H.264 encoder in this Python: no PyAV (pip install av), and its OpenCV has none")
+        self._write, self._finish, self.encoder = (lambda rgb: w.write(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))), w.release, "OpenCV avc1"
 
     def add(self, images: dict) -> None:
         if self._dead:
@@ -182,27 +223,28 @@ class RolloutVideo:
                 im = images[name]
                 h, w = im.shape[:2]
                 tiles.append(cv2.resize(im, (max(2, int(round(w * self.height / h)) // 2 * 2), self.height), interpolation=cv2.INTER_AREA))
-            frame = cv2.cvtColor(np.hstack(tiles), cv2.COLOR_RGB2BGR)
-            if self._w is None:
+            frame = np.ascontiguousarray(np.hstack(tiles))
+            if self._write is None:
                 self._size = (frame.shape[1], frame.shape[0])
-                self._w = cv2.VideoWriter(self.path, cv2.VideoWriter_fourcc(*"avc1"), self.fps, self._size)
-                if not self._w.isOpened():
-                    raise RuntimeError("no H.264 writer in this OpenCV")
+                self._open(self._size)
             if (frame.shape[1], frame.shape[0]) != self._size:
                 frame = cv2.resize(frame, self._size)
-            self._w.write(frame)
+            self._write(frame)
             self.frames += 1
         except Exception as e:  # noqa: BLE001
             self._dead = True
-            self.log(f"rollout video given up on: {e}")
+            self.error = f"{type(e).__name__}: {e}" if not isinstance(e, RuntimeError) else str(e)
+            self.log(f"rollout video given up on: {self.error}")
 
     def close(self) -> None:
-        if self._w is not None:
+        if self._finish is not None:
             try:
-                self._w.release()
-            except Exception:  # noqa: BLE001
-                pass
-            self._w = None
+                self._finish()
+            except Exception as e:  # noqa: BLE001
+                self._dead = True
+                self.error = self.error or f"{type(e).__name__}: {e}"
+                self.log(f"rollout video not finished: {self.error}")
+            self._write = self._finish = None
         if (self._dead or not self.frames) and os.path.exists(self.path):
             try:
                 os.remove(self.path)             # half a file would show as a video that does not play

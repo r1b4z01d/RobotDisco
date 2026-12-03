@@ -631,3 +631,52 @@ def test_the_model_a_task_named_is_what_a_cold_server_starts_with_for_two_minute
     assert checkpoints.wanted(tmp_path, max_age=120.0, now=noted + 121.0) == ""
     checkpoints.want(tmp_path, "v5_1st_place_smolvla_1")
     assert checkpoints.wanted(tmp_path) == "v5_1st_place_smolvla_1"
+
+
+def test_a_runs_video_is_h264_whatever_encoder_this_python_has(tmp_path):
+    """The Evals tab plays rollout.mp4 in a browser: it has to be H.264, from PyAV where there is one and from OpenCV
+    otherwise. Run this in the policy runner's own Python too (/opt/vla on the robot): its OpenCV has no H.264 encoder,
+    and until 2026-12-03 every run there gave up on its video while this passed on the workstation."""
+    import cv2
+    from rd_vla.evals import RolloutVideo
+    said = []
+    v = RolloutVideo(tmp_path / "rollout.mp4", fps=10, log=said.append)
+    for i in range(12):
+        v.add({"scene": np.full((480, 640, 3), (20 * i, 60, 200), np.uint8), "wrist": np.full((240, 424, 3), (200, 20 * i, 30), np.uint8)})
+    v.close()
+    assert not said and not v.error and v.frames == 12 and v.encoder
+    cap = cv2.VideoCapture(str(tmp_path / "rollout.mp4"))
+    four = int(cap.get(cv2.CAP_PROP_FOURCC))
+    codec = "".join(chr((four >> (8 * k)) & 0xFF) for k in range(4)).lower()
+    size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    n, first = 0, None
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        first = frame if first is None else first
+        n += 1
+    cap.release()
+    assert codec in ("avc1", "h264"), codec
+    assert size == (480 + 636, 360) and n == 12              # the two cameras side by side, 360 high, every frame
+    b, g, r = (int(c) for c in first[180, 100])               # the scene camera's colour, given in RGB, comes back as it was
+    assert b > 150 and r < 60, (r, g, b)
+
+
+def test_a_video_that_cannot_be_written_says_why_and_leaves_no_file(tmp_path):
+    from rd_vla.evals import RolloutVideo
+    said = []
+    v = RolloutVideo(tmp_path / "rollout.mp4", fps=10, log=said.append)
+
+    def no_encoder(size):
+        (tmp_path / "rollout.mp4").write_bytes(b"half a file")
+        raise RuntimeError("no H.264 encoder in this Python")
+    v._open = no_encoder
+    v.add({"scene": np.zeros((480, 640, 3), np.uint8)})
+    v.add({"scene": np.zeros((480, 640, 3), np.uint8)})      # given up on: the run goes on without it
+    v.close()
+    assert v.error == "no H.264 encoder in this Python" and said == ["rollout video given up on: no H.264 encoder in this Python"]
+    assert not (tmp_path / "rollout.mp4").exists()
+    reg = EvalRegistry(tmp_path / "evals")
+    reg.create("run_x", {"task": "t", "video_error": v.error})
+    assert reg.list()[0]["video_error"] == v.error            # the Evals tab says it on the run's play button
