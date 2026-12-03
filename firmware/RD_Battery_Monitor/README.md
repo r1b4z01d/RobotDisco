@@ -16,7 +16,6 @@ A Wemos D1 mini (ESP8266) with an INA228 module on the pack. Every 250 ms it sen
 | U3 | INA228 module, R002 shunt | address 0x40 (A0 and A1 pads to ground); 10 A continuous |
 | SW1 | latching switch (toggle, or push-on push-off) | open = on, closed = off; it carries microamps |
 | F1 | fuse, 0.5 A fast, in an inline holder | close to where the monitor taps the pack |
-| R1 | 22 Ω, 0.5 W | with C1 it keeps switching spikes on the bus away from the regulator |
 | C1 | 47 µF, 63 V, electrolytic | right at the regulator; Pololu asks for 33 µF or more above 28 V |
 
 ## Wiring
@@ -25,7 +24,7 @@ A Wemos D1 mini (ESP8266) with an INA228 module on the pack. Every 250 ms it sen
 |---|---|
 | pack + | INA228 IN+ |
 | INA228 IN− | the robot's + ; INA228 VBUS (unless the board already joins them); F1 |
-| F1, then R1 | C1 +, regulator VIN |
+| F1 | C1 +, regulator VIN |
 | regulator SHDN | SW1, its other end to ground |
 | regulator VOUT | D1 mini 5V |
 | D1 mini 3V3 | INA228 VCC (not 5 V: the I2C lines must stay at 3.3 V) |
