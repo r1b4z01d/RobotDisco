@@ -151,7 +151,11 @@ class TestNav(unittest.TestCase):
         # Nav2 itself is content with the heading 0.5 rad off (its goal checker, wide for the waypoints on the way); at a
         # landmark the robot then turns on the spot to the heading the landmark was saved with
         self.assertLess(abs(yaw - 0.0903), 0.05)
-        print(f'hallway reached in {time.monotonic() - t0:.0f} s')
+        # ... and, where Nav2 stopped short, goes straight ahead until the landmark is abeam (never backwards: past the
+        # line it stays)
+        ahead = (2.7181 - x) * math.cos(0.0903) + (1.9097 - y) * math.sin(0.0903)
+        self.assertLess(ahead, 0.05, f'left {ahead * 100:.0f} cm short of the landmark\'s line, at ({x:.2f}, {y:.2f})')
+        print(f'hallway reached in {time.monotonic() - t0:.0f} s, the landmark\'s line {ahead * 100:.0f} cm ahead')
 
     def test_4_tag_corrector_moves_the_pose(self):
         # the robot thinks it is at the hallway (2.72, 1.91). A detection of tag 7 (taught at map 5.0, 1.0)

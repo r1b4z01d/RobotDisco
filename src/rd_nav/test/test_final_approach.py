@@ -73,3 +73,77 @@ def test_squaring_up_turns_on_the_spot_and_goes_nowhere():
         yaw += w * 0.05
     assert st.phase == "done" and abs(yaw - 0.3) <= 0.025 and (x, y) == (2.2, 0.9)
 
+
+
+def finish(start, goal, held_after=None, noise=0.0, lag=0.15, dt=0.05, seconds=40.0, seed=3, p=None):
+    """The landmark server's finish as the robot runs it (square up, creep forward, square up) against a base that lags.
+    held_after: metres after which the base stops answering forward commands (the collision monitor holding it)."""
+    rng = random.Random(seed)
+    x, y, yaw = start
+    v = w = 0.0
+    st, p = State(phase="align", creep=True), p or Params()
+    t, forward, backward = 0.0, 0.0, 0.0
+    while t < seconds and st.phase != "done":
+        seen = (x + rng.gauss(0, noise), y + rng.gauss(0, noise), yaw + rng.gauss(0, noise * 0.5))
+        cv, cw = step(st, seen, goal, p)
+        assert cv >= 0.0, "the finish never drives backwards"
+        assert cv <= p.v_max + 1e-9 and abs(cw) <= p.w_max + 1e-9
+        if held_after is not None and forward >= held_after:
+            cv = 0.0
+        a = dt / max(lag, dt)
+        v, w = v + (cv - v) * a, w + (cw - w) * a
+        x, y, yaw = x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt, wrap(yaw + w * dt)
+        forward, backward = forward + max(v, 0.0) * dt, backward + max(-v, 0.0) * dt
+        t += dt
+    ahead = (goal[0] - x) * math.cos(goal[2]) + (goal[1] - y) * math.sin(goal[2])       # the landmark's line from the robot
+    left = -(goal[0] - x) * math.sin(goal[2]) + (goal[1] - y) * math.cos(goal[2])       # the landmark, to the robot's left
+    return st, ahead, left, abs(wrap(goal[2] - yaw)), forward, t
+
+
+def at(goal, behind, left, dyaw):
+    """A pose `behind` metres short of the landmark's line and with the landmark `left` metres to its left."""
+    c, s = math.cos(goal[2]), math.sin(goal[2])
+    return (goal[0] - behind * c + left * s, goal[1] - behind * s - left * c, goal[2] + dyaw)
+
+
+def test_stopped_short_it_creeps_forward_onto_the_landmarks_line():
+    """Nav2 calls the landmark reached within 25 cm, and coming from the Left Bookshelf the robot stopped short of Right
+    of Couch, "not far enough from the wall" (2026-12-02). Squared up, it goes straight ahead until the landmark is
+    abeam; what it was off to the side stays."""
+    goal = (2.0, 1.0, 1.51)
+    for behind in (0.05, 0.12, 0.2, 0.25):
+        for left in (-0.15, 0.0, 0.1):
+            for dyaw in (-0.45, 0.0, 0.3):
+                st, ahead, side, err, forward, t = finish(at(goal, behind, left, dyaw), goal)
+                assert st.phase == "done", (behind, left, dyaw, st)
+                assert abs(ahead) <= 0.025, (behind, left, dyaw, ahead)
+                assert abs(side - left) <= 0.015, (behind, left, dyaw, side)       # straight: not pulled towards the point
+                assert err <= 0.03 and abs(forward - behind) <= 0.03 and t < 20.0, (behind, left, dyaw, err, forward, t)
+                assert "onto the landmark's line" in st.note, st.note
+    for seed in range(4):                                     # with the pose it really has: a noisy one
+        st, ahead, _side, err, _f, _t = finish(at(goal, 0.2, 0.1, 0.2), goal, noise=0.005, seed=seed)
+        assert st.phase == "done" and abs(ahead) <= 0.04 and err <= 0.04, (seed, ahead, err)
+
+
+def test_past_the_line_it_stays_where_it_is():
+    """Forwards only (Bryan, 2026-12-02): the collision monitor does not watch behind the robot, so a robot that stopped
+    past the landmark's line squares up and is not backed onto it."""
+    goal = (2.0, 1.0, 1.51)
+    start = at(goal, -0.18, 0.05, 0.3)
+    st, ahead, side, err, forward, _t = finish(start, goal)
+    assert st.phase == "done" and forward == 0.0 and err <= 0.03
+    assert abs(ahead + 0.18) < 1e-6 and abs(side - 0.05) < 1e-6
+    assert "18 cm behind, not backed onto" in st.note, st.note
+    st, _ahead, _side, _err, forward, _t = finish(at(goal, 0.02, 0.2, 0.1), goal)       # on the line already: nothing to creep
+    assert st.phase == "done" and forward == 0.0 and "crept" not in st.note
+
+
+def test_a_creep_ends_when_the_robot_is_held_or_has_gone_far_enough():
+    goal = (2.0, 1.0, 1.51)
+    p = Params()
+    st, ahead, _side, _err, forward, t = finish(at(goal, 0.22, 0.0, 0.0), goal, held_after=0.08)     # something in front after 8 cm
+    assert st.phase == "done" and 0.07 <= forward <= 0.1 and ahead > 0.1, (st, forward, ahead)
+    assert "was held there" in st.note and t < 10.0, (st.note, t)
+    st, ahead, _side, _err, forward, _t = finish(at(goal, 0.55, 0.0, 0.0), goal)                      # further than a creep goes
+    assert st.phase == "done" and p.creep_max <= forward <= p.creep_max + 0.03 and ahead > 0.15, (forward, ahead)
+    assert "the most a creep goes" in st.note, st.note

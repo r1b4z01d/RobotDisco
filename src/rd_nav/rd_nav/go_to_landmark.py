@@ -59,6 +59,13 @@ class GoToLandmarkServer(Node):
         # it stood at the Left Bookshelf, "way too angled" (2026-12-02). So at a landmark the robot turns on the spot to
         # the heading the landmark was saved with, to final_yaw_tol. It does not move from where Nav2 left it.
         self.declare_parameter("final_align", True)
+        # ... and then the creep: Nav2 calls the landmark reached anywhere within 0.25 m of it, so where the robot stops
+        # depends on the side it came from (11, 17, 24, 31 cm off at Right of Couch on 2026-12-02; coming from the Left
+        # Bookshelf it stopped short, "not far enough from the wall"). Once squared up it drives straight ahead until
+        # the landmark is abeam. Forwards only, at Bryan's word (2026-12-02): past the line it stays where it is. It
+        # is the heading-only finish's second half, so it needs final_align.
+        self.declare_parameter("final_creep", True)
+        self.declare_parameter("final_creep_max", 0.35)      # m
         self.declare_parameter("final_pos_tol", 0.03)        # m
         self.declare_parameter("final_yaw_tol", 0.025)       # rad
         self.declare_parameter("final_max_start", 0.6)       # m: further off than this, Nav2 did not really arrive: left alone
@@ -172,11 +179,12 @@ class GoToLandmarkServer(Node):
         self.cmd_pub.publish(m)
 
     def final_approach(self, handle, lm: dict, feedback, heading_only: bool = False) -> str:
-        """Finish on the landmark itself (heading_only: turn to its heading where the robot stands, no driving). Returns
-        what happened, for the log; the goal has succeeded either way."""
+        """Finish on the landmark itself (heading_only: turn to its heading where the robot stands, then, with
+        final_creep, straight ahead onto the landmark's line). Returns what happened, for the log; the goal has
+        succeeded either way."""
         from .final_approach import Params, State, step
         p = Params(pos_tol=float(self.get_parameter("final_pos_tol").value), yaw_tol=float(self.get_parameter("final_yaw_tol").value),
-                   max_start=float(self.get_parameter("final_max_start").value))
+                   max_start=float(self.get_parameter("final_max_start").value), creep_max=float(self.get_parameter("final_creep_max").value))
         goal = (float(lm["x"]), float(lm["y"]), float(lm.get("yaw", 0.0)))
         pose = self._xy_yaw()
         if pose is None:
@@ -187,7 +195,8 @@ class GoToLandmarkServer(Node):
         start = f"{off * 100:.0f} cm, {abs(math.degrees(math.atan2(math.sin(goal[2] - pose[2]), math.cos(goal[2] - pose[2])))):.0f} deg off"
         feedback.nav_state = "squaring up" if heading_only else "final approach"
         handle.publish_feedback(feedback)
-        st, end, why = State(phase="align" if heading_only else "turn"), time.monotonic() + float(self.get_parameter("final_timeout_sec").value), ""
+        st = State(phase="align", creep=bool(self.get_parameter("final_creep").value)) if heading_only else State(phase="turn")
+        end, why = time.monotonic() + float(self.get_parameter("final_timeout_sec").value), ""
         try:
             while st.phase != "done":
                 if handle.is_cancel_requested:
@@ -201,6 +210,9 @@ class GoToLandmarkServer(Node):
                     why = "pose lost"
                     break
                 self._drive(*step(st, pose, goal, p))
+                if st.phase == "creep" and feedback.nav_state != "creeping forward":
+                    feedback.nav_state = "creeping forward"
+                    handle.publish_feedback(feedback)
                 time.sleep(0.05)
         finally:
             for _ in range(3):                    # stopped, and said more than once: the mux holds the last word briefly
