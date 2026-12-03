@@ -17,9 +17,11 @@ import yaml
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseWithCovarianceStamped
+from nav_msgs.msg import OccupancyGrid
 from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from rclpy.action import ActionClient
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
@@ -69,6 +71,9 @@ class TestNav(unittest.TestCase):
         cls.tags = cls.node.create_publisher(TagDetectionArray, '/tags/detections', 10)
         cls.client = ActionClient(cls.node, GoToLandmark, '/go_to_landmark')
         cls.is_active = cls.node.create_client(Trigger, '/lifecycle_manager_navigation/is_active')
+        cls.local_costmap = []
+        cls.node.create_subscription(OccupancyGrid, '/local_costmap/costmap', cls.local_costmap.append,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
 
     @classmethod
     def tearDownClass(cls):
@@ -124,6 +129,12 @@ class TestNav(unittest.TestCase):
             return fut.done() and fut.result().success
         self.wait_for(nav2_active, 120, 'Nav2 to be active')
         self.spin(1.0)
+
+        # the local costmap has no map layer: what it holds, the lidars put there. They reach it as point clouds
+        # (scan_to_cloud), and walls must be standing in it or the robot drives blind
+        def walls_seen():
+            return bool(self.local_costmap) and int((np.array(self.local_costmap[-1].data) >= 99).sum()) > 20
+        self.wait_for(walls_seen, 30, 'the lidars to mark walls in the local costmap')
 
     def test_2_unknown_landmark(self):
         status, result = self.go('the moon', timeout=20)

@@ -78,6 +78,10 @@ def generate_launch_description():
                               description='take narrow openings on a route straight on (rd_nav/door_pass.py)'),
         # the robot keeps its taught tags outside the source tree (RD_TAG_POSES_FILE, set in the units' common.env)
         DeclareLaunchArgument('tag_poses_file', default_value=os.environ.get('RD_TAG_POSES_FILE') or os.path.join(share, 'config', 'tag_poses.yaml')),
+        # the lidars' filtered scans once more as point clouds: what the costmaps read (rd_nav/scan_to_cloud.py says
+        # why they must not read two LaserScans)
+        Node(package='rd_nav', executable='scan_to_cloud', name='scan_to_cloud', output='screen',
+             respawn=True, respawn_delay=2.0, parameters=[sim_time]),
         # keepout servers first: the costmaps' keepout_filter waits for /costmap_filter_info + /filter_mask
         nav2('nav2_map_server', 'map_server', 'filter_mask_server',
              extra_params=[{'yaml_filename': LaunchConfiguration('keepout_mask')}]),

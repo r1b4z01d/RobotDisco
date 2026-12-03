@@ -28,5 +28,6 @@ setup(
         'tag_corrector = rd_nav.tag_corrector:main',
         'rd_keepout = rd_nav.keepout:main',
         'scan_relay = rd_nav.scan_relay:main',
+        'scan_to_cloud = rd_nav.scan_to_cloud:main',
     ]},
 )

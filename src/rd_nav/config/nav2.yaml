@@ -3,7 +3,8 @@
 #  - FollowPath is MPPI (the plan's choice); the v1 DWB tuning is kept as FollowPathDWB for A/B on the robot
 #  - the Humble-only keys are gone (bt_navigator plugin list -> Jazzy defaults, local_costmap_*_node blocks)
 #  - footprint, lidar sources, keepout filter, planner, behaviours, smoother and limits are v1's
-# Frames: map -> odom (AMCL) -> base_footprint (diff_cont). Scans: /rp_s1_lidar/scan_filtered, /rp_s2e_lidar/scan_filtered.
+# Frames: map -> odom (AMCL) -> base_footprint (diff_cont). Lidars: /rp_s1_lidar/points_filtered, /rp_s2e_lidar/points_filtered
+# (the filtered scans as point clouds; AMCL reads /scan_merged).
 amcl:
   ros__parameters:
     alpha1: 0.2
@@ -243,10 +244,15 @@ global_costmap:
         enabled: true
         # The planning map's live obstacles come from the two 2D lidars the map was built with. The Velodyne
         # stays out here (v1, 2026-10-28): it painted the UR arm and a full-height surface across the corridor.
+        # The lidars come in as point clouds (rd_nav scan_to_cloud, started by navigation.launch.py), NOT as LaserScans: this layer turns all
+        # its LaserScan sources into points with one unlocked projector, and two scans of different sizes in one
+        # layer (S2E 3240 beams, Hokuyo 683) corrupt its memory. That killed the planner and the controller about
+        # once a day from 2026-11-28 to 2026-12-02 ("malloc(): invalid size"); a bare Nav2 costmap fed two such scans
+        # dies within seconds. test_config.py keeps it to one LaserScan source per layer at most.
         observation_sources: scan_s2e scan_s1
         footprint_clearing_enabled: true
         scan_s2e:
-          topic: /rp_s2e_lidar/scan_filtered
+          topic: /rp_s2e_lidar/points_filtered
           obstacle_max_range: 3.0
           obstacle_min_range: 0.05
           raytrace_max_range: 20.0
@@ -255,10 +261,9 @@ global_costmap:
           min_obstacle_height: 0.0
           clearing: true
           marking: true
-          data_type: "LaserScan"
-          inf_is_valid: false
+          data_type: "PointCloud2"
         scan_s1:
-          topic: /rp_s1_lidar/scan_filtered
+          topic: /rp_s1_lidar/points_filtered
           obstacle_max_range: 3.0
           obstacle_min_range: 0.1
           raytrace_max_range: 10.0
@@ -267,8 +272,7 @@ global_costmap:
           min_obstacle_height: 0.0
           clearing: true
           marking: true
-          data_type: "LaserScan"
-          inf_is_valid: false
+          data_type: "PointCloud2"
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true
@@ -308,11 +312,12 @@ local_costmap:
         enabled: true
         max_obstacle_height: 2.0
         mark_threshold: 2
+        # The 2D lidars as point clouds, for the reason given at the global costmap's obstacle layer.
         # Every source needs its own key (v1 lost the S2E when both were named `scan`). The Velodyne guards
         # close range here (min range 1.0 m skips the UR arm); rd_perception adds the nvblox layer on the robot.
         observation_sources: scan_s2e scan_s1 pointcloud
         scan_s2e:
-          topic: /rp_s2e_lidar/scan_filtered
+          topic: /rp_s2e_lidar/points_filtered
           obstacle_max_range: 3.0
           obstacle_min_range: 0.05
           raytrace_max_range: 20.0
@@ -321,10 +326,9 @@ local_costmap:
           min_obstacle_height: 0.0
           clearing: true
           marking: true
-          data_type: "LaserScan"
-          inf_is_valid: false
+          data_type: "PointCloud2"
         scan_s1:
-          topic: /rp_s1_lidar/scan_filtered
+          topic: /rp_s1_lidar/points_filtered
           obstacle_max_range: 3.0
           obstacle_min_range: 0.1
           raytrace_max_range: 10.0
@@ -333,8 +337,7 @@ local_costmap:
           min_obstacle_height: 0.0
           clearing: true
           marking: true
-          data_type: "LaserScan"
-          inf_is_valid: false
+          data_type: "PointCloud2"
         pointcloud:
           topic: /velodyne_points
           max_obstacle_height: 2.0
