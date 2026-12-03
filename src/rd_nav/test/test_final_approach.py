@@ -54,3 +54,22 @@ def test_with_a_noisy_pose_and_already_there():
 def test_a_short_way_behind_is_backed_onto():
     st, d, e, _t, travelled = run((0.12, 0.0, 0.0))               # the goal is 12 cm behind the robot
     assert st.phase == "done" and d <= 0.035 and travelled <= 0.2 and st.reverse
+
+
+def test_squaring_up_turns_on_the_spot_and_goes_nowhere():
+    """The heading alone (the landmark server's final_align): from 29 degrees off, the robot turns to the landmark's
+    heading where it stands. It is never told to drive."""
+    import math
+
+    from rd_nav.final_approach import Params, State, step
+    goal = (2.0, 1.0, 0.3)
+    x, y, yaw = 2.2, 0.9, 0.3 + math.radians(29.0)             # 22 cm from the point and well round: where Nav2 may leave it
+    st, p = State(phase="align"), Params(yaw_tol=0.025)
+    for _ in range(400):
+        v, w = step(st, (x, y, yaw), goal, p)
+        assert v == 0.0
+        if st.phase == "done":
+            break
+        yaw += w * 0.05
+    assert st.phase == "done" and abs(yaw - 0.3) <= 0.025 and (x, y) == (2.2, 0.9)
+

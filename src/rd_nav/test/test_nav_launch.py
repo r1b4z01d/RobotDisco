@@ -137,7 +137,9 @@ class TestNav(unittest.TestCase):
         self.assertEqual(result.message, 'arrived')
         x, y, yaw = self.pose()
         self.assertLess(math.hypot(x - 2.7181, y - 1.9097), 0.4, f'ended at ({x:.2f}, {y:.2f})')
-        self.assertLess(abs(yaw - 0.0903), 0.55)      # the goal checker's heading tolerance (0.5 rad since 2026-12-01)
+        # Nav2 itself is content with the heading 0.5 rad off (its goal checker, wide for the waypoints on the way); at a
+        # landmark the robot then turns on the spot to the heading the landmark was saved with
+        self.assertLess(abs(yaw - 0.0903), 0.05)
         print(f'hallway reached in {time.monotonic() - t0:.0f} s')
 
     def test_4_tag_corrector_moves_the_pose(self):

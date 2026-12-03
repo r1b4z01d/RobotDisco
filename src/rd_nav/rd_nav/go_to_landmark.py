@@ -54,6 +54,11 @@ class GoToLandmarkServer(Node):
         # word: it was added (2026-11-15) while navigation was struggling, and a Go now ends where Nav2 says "arrived".
         # `final_approach: true` on this node brings it back.
         self.declare_parameter("final_approach", False)
+        # The heading alone: Nav2 calls a goal reached with the robot up to 0.5 rad (29 degrees) off the landmark's
+        # heading (its goal checker's tolerance, wide so that waypoints on the way are not fussed over), and that is how
+        # it stood at the Left Bookshelf, "way too angled" (2026-12-02). So at a landmark the robot turns on the spot to
+        # the heading the landmark was saved with, to final_yaw_tol. It does not move from where Nav2 left it.
+        self.declare_parameter("final_align", True)
         self.declare_parameter("final_pos_tol", 0.03)        # m
         self.declare_parameter("final_yaw_tol", 0.025)       # rad
         self.declare_parameter("final_max_start", 0.6)       # m: further off than this, Nav2 did not really arrive: left alone
@@ -166,8 +171,9 @@ class GoToLandmarkServer(Node):
         m.twist.linear.x, m.twist.angular.z = float(v), float(w)
         self.cmd_pub.publish(m)
 
-    def final_approach(self, handle, lm: dict, feedback) -> str:
-        """Finish on the landmark itself. Returns what happened, for the log; the goal has succeeded either way."""
+    def final_approach(self, handle, lm: dict, feedback, heading_only: bool = False) -> str:
+        """Finish on the landmark itself (heading_only: turn to its heading where the robot stands, no driving). Returns
+        what happened, for the log; the goal has succeeded either way."""
         from .final_approach import Params, State, step
         p = Params(pos_tol=float(self.get_parameter("final_pos_tol").value), yaw_tol=float(self.get_parameter("final_yaw_tol").value),
                    max_start=float(self.get_parameter("final_max_start").value))
@@ -179,9 +185,9 @@ class GoToLandmarkServer(Node):
         if off > p.max_start:
             return f"{off:.2f} m from the landmark: too far for a final approach"
         start = f"{off * 100:.0f} cm, {abs(math.degrees(math.atan2(math.sin(goal[2] - pose[2]), math.cos(goal[2] - pose[2])))):.0f} deg off"
-        feedback.nav_state = "final approach"
+        feedback.nav_state = "squaring up" if heading_only else "final approach"
         handle.publish_feedback(feedback)
-        st, end, why = State(), time.monotonic() + float(self.get_parameter("final_timeout_sec").value), ""
+        st, end, why = State(phase="align" if heading_only else "turn"), time.monotonic() + float(self.get_parameter("final_timeout_sec").value), ""
         try:
             while st.phase != "done":
                 if handle.is_cancel_requested:
@@ -200,7 +206,7 @@ class GoToLandmarkServer(Node):
             for _ in range(3):                    # stopped, and said more than once: the mux holds the last word briefly
                 self._drive(0.0, 0.0)
                 time.sleep(0.03)
-        return f"final approach from {start}: " + (why or st.note)
+        return ("squared up to the landmark's heading" if heading_only else "final approach") + f" from {start}: " + (why or st.note)
 
     # ---- execution
     def execute(self, handle):
@@ -315,6 +321,11 @@ class GoToLandmarkServer(Node):
         if status == GoalStatus.STATUS_SUCCEEDED:
             if self.get_parameter("final_approach").value:
                 note = self.final_approach(handle, lm, feedback)
+                self.get_logger().info(f"'{goal.landmark}': {note}")
+                if handle.is_cancel_requested:
+                    return self._finish(handle, result, False, "cancelled")
+            elif self.get_parameter("final_align").value:
+                note = self.final_approach(handle, lm, feedback, heading_only=True)
                 self.get_logger().info(f"'{goal.landmark}': {note}")
                 if handle.is_cancel_requested:
                     return self._finish(handle, result, False, "cancelled")
