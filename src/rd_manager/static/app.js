@@ -977,7 +977,7 @@ function renderEvalRuns() {
       ev.server ? "server " + ev.server : "", ev.fps != null ? ev.fps + " fps" : "", ev.n_action_steps != null ? "n-act " + ev.n_action_steps : "",
       ev.exposure && Object.keys(ev.exposure).length ? "exposure " + Object.values(ev.exposure).map(Math.round).join(" / ") : ""].filter(Boolean).join("\n");
     const hasVideo = !!(ev.videos && ev.videos.length);
-    const play = el("button", { class: "btn tiny primary", title: hasVideo ? "replay this run's video" : "this run has no video", onclick: () => playEval(ev.name, true) }, "▶");
+    const play = el("button", { class: "btn tiny primary", title: hasVideo ? "replay this run's video" : "this run has no video" + (ev.video_error ? ": " + ev.video_error : ""), onclick: () => playEval(ev.name, true) }, "▶");
     play.disabled = !hasVideo;
     body.append(el("tr", { class: ev.name === state.evalPlaying ? "playing" : "", "data-eval": ev.name },
       el("td", { class: "c-sel" }, sel),
@@ -1091,9 +1091,10 @@ async function newEval() {
 }
 $("#btn-evals-refresh").addEventListener("click", loadEvals);
 $("#btn-eval-new").addEventListener("click", newEval);
-// Live registry: the eval uploads each finished run; re-read while the tab is visible and nobody is typing.
+// The list follows the registry: a run appears when it has finished. Re-read every 15 s while the tab is visible and
+// nobody is typing. (A "live" checkbox switched this off until 2026-12-03; nobody had a use for it off.)
 setInterval(() => {
-  if (state.view !== "evals" || !$("#evals-auto").checked || document.visibilityState !== "visible") return;
+  if (state.view !== "evals" || document.visibilityState !== "visible") return;
   const a = document.activeElement;
   if (a && a.closest && a.closest("#view-evals") && ["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName)) return;
   loadEvals();

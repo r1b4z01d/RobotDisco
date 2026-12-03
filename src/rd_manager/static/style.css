@@ -77,7 +77,6 @@ nav.views-right { margin-right: 8px; }      /* the arm / data tabs sit right of 
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .panel-head h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
 .row-actions { display: flex; gap: 6px; align-items: center; }
-.auto-lbl { font-size: 12px; display: flex; align-items: center; gap: 4px; }
 .robot-view { padding: 0; }
 .hdr-robot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .hdr-robot[hidden], #monitor[hidden], #datasets-dir[hidden], #btn-refresh[hidden] { display: none; }
