@@ -15,6 +15,7 @@ from __future__ import annotations
 import collections
 import json
 import math
+from collections import deque
 import threading
 import time
 from typing import Optional
@@ -262,11 +263,26 @@ class RosBridge:
         try:
             from rd_interfaces.msg import TagDetectionArray
 
+            # `share`: in how many of the last seconds' frames the tag was found. A tag found in one frame now and then
+            # (a curled corner, 2026-12-02) is "in view" by its age alone, and is not one Teach or the corrector can use.
+            frames, hits = deque(), {}
+
             def on_tags(m):
                 now = time.time()
+                frames.append(now)
+                while now - frames[0] > 3.0:
+                    frames.popleft()
                 for d in m.detections:
                     p_ = d.pose.pose.position
+                    hits.setdefault(int(d.id), deque()).append(now)
                     self.tags_seen[int(d.id)] = {"t": now, "range_m": round(math.sqrt(p_.x ** 2 + p_.y ** 2 + p_.z ** 2), 2)}
+                for tid, h in list(hits.items()):
+                    while h and now - h[0] > 3.0:
+                        h.popleft()
+                    if not h:
+                        del hits[tid]
+                    elif tid in self.tags_seen:
+                        self.tags_seen[tid]["share"] = round(len(h) / len(frames), 2)
             n.create_subscription(TagDetectionArray, "/tags/detections", on_tags, 5, callback_group=self.cb)
         except ImportError:
             pass

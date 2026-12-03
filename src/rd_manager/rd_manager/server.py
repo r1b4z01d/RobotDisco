@@ -295,14 +295,15 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     @app.get("/api/apriltags")
     def api_apriltags():
         """The AprilTag anchors: each taught tag's place in the map, which way its face points, and whether a camera
-        sees it now. `seen` also lists tags in view that are not taught."""
+        sees it now. `in_view` also lists tags in view that are not taught, each with the `share` of the last seconds'
+        frames it was found in (a tag found only now and then is one Teach refuses)."""
         from rd_nav.tag_corrector import load_tag_poses, mat_to_quat, mat_to_xy_yaw
         try:
             path = tag_file()
         except Exception:  # noqa: BLE001
             return {"tags": {}, "taught": {}, "in_view": {}}
         now = time.time()
-        seen = {str(k): {"age_s": round(now - v["t"], 1), "range_m": v["range_m"]} for k, v in (getattr(B, "tags_seen", {}) if B else {}).items() if now - v["t"] < 3.0}
+        seen = {str(k): {"age_s": round(now - v["t"], 1), "range_m": v["range_m"], "share": v.get("share")} for k, v in (getattr(B, "tags_seen", {}) if B else {}).items() if now - v["t"] < 3.0}
         tags, taught = {}, {}
         for tid, M in load_tag_poses(str(path)).items():
             x, y, yaw = mat_to_xy_yaw(M)

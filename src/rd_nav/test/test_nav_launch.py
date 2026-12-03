@@ -245,6 +245,45 @@ class TestNav(unittest.TestCase):
         x, y, _yaw = self.pose()
         self.assertLess(math.hypot(x - by_hand[0], y - by_hand[1]), 0.15, f'the pose set by hand was moved to ({x:.2f}, {y:.2f})')
 
+    def test_6_teach_takes_a_tag_seen_steadily_and_refuses_a_stray_one(self):
+        # Teach is decided from the last seconds of sightings. Tag 3 is in every frame: taught. Tag 11 is found in one
+        # frame only (the tag with a curled corner of 2026-12-02): refused, with the reason. Until then Teach took the
+        # single latest frame: "no tags in view within max_range" on most presses, and a taught pose from one poor
+        # reading on the press that caught it.
+        teach = self.node.create_client(Trigger, '/tag_corrector/teach_landmarks')
+        self.assertTrue(teach.wait_for_service(timeout_sec=10.0))
+
+        def call():
+            fut = teach.call_async(Trigger.Request())
+            self.wait_for(fut.done, 10, 'the teach service to answer')
+            return fut.result()
+
+        def frame(*ids):
+            m = TagDetectionArray()
+            m.header.frame_id = 'camera_link_optical'
+            m.header.stamp = self.node.get_clock().now().to_msg()
+            for i in ids:
+                d = TagDetection(id=i, family='tag36h11', size=0.15)
+                d.pose.header = m.header
+                d.pose.pose.position.x, d.pose.pose.position.z = 0.1 * i, 1.5
+                d.pose.pose.orientation.w = 1.0
+                m.detections.append(d)
+            self.tags.publish(m)
+            self.spin(0.2)
+        for i in range(12):
+            frame(3, 11) if i == 8 else frame(3)
+        r = call()
+        self.assertTrue(r.success, r.message)
+        self.assertIn('taught tag 3 (in ', r.message)
+        self.assertIn('tag 11 was found in only 1 of the last', r.message)
+        taught = load_tag_poses(TAG_POSES)
+        self.assertEqual(sorted(taught), [3, 7], 'the steady tag is in the file beside the old one, the stray one is not')
+        for _ in range(12):                       # the tag has left the camera
+            frame()
+        r = call()
+        self.assertFalse(r.success)
+        self.assertIn('no tag found in the last 2 s', r.message)
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

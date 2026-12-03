@@ -5,7 +5,8 @@ where the robot must be on the map and, when that disagrees with AMCL by more th
 the corrected pose on /initialpose.
 
 Services (std_srvs/Trigger):
-  ~/teach_landmarks   record map->tag for every visible tag from the current AMCL pose, save to tag_poses_file
+  ~/teach_landmarks   record map->tag for every tag seen steadily over the last seconds, from the current AMCL pose,
+                      save to tag_poses_file; a tag seen too rarely or not twice the same is refused, with the reason
   ~/relocalize_now    publish /initialpose from the current detections, ignoring threshold and rate limit
 
 Math (T_a_b = pose of b in a, 4x4):  teach  T_map_tag = T_map_base . T_base_tag
@@ -26,7 +27,6 @@ import numpy as np
 import rclpy
 import yaml
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
-from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
@@ -136,6 +136,97 @@ class Consensus:
         return mx, my, myaw
 
 
+class Sightings:
+    """The last seconds of what the camera saw: when each frame came, and each tag found in it with where it was in the
+    robot's frame. ROS-free. Teach is decided from this and not from one frame: until 2026-12-02 it took the single
+    latest frame, so a tag the detector found in one frame in a hundred (a curled corner) was "not in view" on most
+    presses and, on the press that caught it, taught from that one poor reading."""
+
+    def __init__(self, window_sec=2.0):
+        self.window_sec = window_sec
+        self.frames: deque = deque()          # when each detections message came
+        self.seen: deque = deque()            # (when, tag id, T_base_tag, range m, within range)
+
+    def frame(self, now):
+        self.frames.append(now)
+        self.forget(now)
+
+    def add(self, now, tag_id, T_base_tag, range_m, in_range=True):
+        self.seen.append((now, int(tag_id), T_base_tag, float(range_m), bool(in_range)))
+
+    def forget(self, now):
+        while self.frames and now - self.frames[0] > self.window_sec:
+            self.frames.popleft()
+        while self.seen and now - self.seen[0][0] > self.window_sec:
+            self.seen.popleft()
+
+    def by_tag(self, now) -> dict:
+        """tag id -> [(T_base_tag, range m, within range), ...] of the window, oldest first."""
+        self.forget(now)
+        out: dict = {}
+        for _, tag_id, T, r, ok in self.seen:
+            out.setdefault(tag_id, []).append((T, r, ok))
+        return out
+
+
+def pose_apart(A, B) -> tuple:
+    """How far apart two poses are: (metres, radians)."""
+    c = (float(np.trace(A[:3, :3].T @ B[:3, :3])) - 1.0) / 2.0
+    return float(np.linalg.norm(A[:3, 3] - B[:3, 3])), math.acos(max(-1.0, min(1.0, c)))
+
+
+def steady(mats, spread_pos=0.10, spread_angle=0.20) -> tuple:
+    """Of several readings of one pose: the readings that agree with the middle one, as (their mean pose, how many
+    they are, the furthest any reading lies from the middle one in metres, and in radians). The middle one is the
+    reading nearest all the others, so a few wild readings do not move it (a tag's angle flips between two answers
+    when it is seen poorly: they must not be averaged into the taught pose, and a tag that does it much is refused)."""
+    mats = list(mats)
+    if not mats:
+        return None, 0, 0.0, 0.0
+    apart = [[pose_apart(a, b) for b in mats] for a in mats]
+    cost = [sum(d / spread_pos + a / spread_angle for d, a in row) for row in apart]
+    mid = int(np.argmin(cost))
+    agree = [m for m, (d, a) in zip(mats, apart[mid]) if d <= spread_pos and a <= spread_angle]
+    q0 = np.array(mat_to_quat(mats[mid][:3, :3]))
+    q = np.zeros(4)
+    for m in agree:
+        qi = np.array(mat_to_quat(m[:3, :3]))
+        q += qi if float(qi @ q0) >= 0.0 else -qi           # q and -q are one rotation
+    q /= np.linalg.norm(q)
+    M = np.eye(4)
+    M[:3, :3] = quat_to_mat(*q)
+    M[:3, 3] = np.mean([m[:3, 3] for m in agree], axis=0)
+    return M, len(agree), max(d for d, _ in apart[mid]), max(a for _, a in apart[mid])
+
+
+def teachable(by_tag: dict, frames: int, max_range=3.0, min_sightings=5, min_share=0.3, spread_pos=0.10,
+              spread_angle=0.20) -> tuple:
+    """Which of the tags seen in the window can be taught. -> ({tag id: (T_base_tag, sightings that agree, range m)},
+    [why each of the others cannot]). A tag is taught when it was found in enough of the frames (`min_sightings`, and
+    `min_share` of them) and those sightings say the same thing."""
+    good, why = {}, []
+    need = max(int(min_sightings), math.ceil(min_share * frames))
+    for tag_id in sorted(by_tag):
+        near = [T for T, _, ok in by_tag[tag_id] if ok]
+        if not near:
+            r = min(r for _, r, _ in by_tag[tag_id])
+            why.append(f"tag {tag_id} is {r:.1f} m from the camera, further than the {max_range:.1f} m a tag is used from: "
+                       "go closer")
+            continue
+        T, n, off_m, off_rad = steady(near, spread_pos, spread_angle)
+        if len(near) < need:
+            why.append(f"tag {tag_id} was found in only {len(near)} of the last {frames} camera frames: too poor a view of "
+                       "it to teach from (is it flat on its wall, lit, and whole in the picture? stand closer or squarer "
+                       "to it)")
+        elif n < need or n < 0.7 * len(near):
+            why.append(f"tag {tag_id}: its sightings do not agree (up to {off_m * 100:.0f} cm and {math.degrees(off_rad):.0f} "
+                       "deg apart): the robot has to stand still, and a tag seen poorly jumps between two angles "
+                       "(stand closer or squarer to it)")
+        else:
+            good[tag_id] = (T, n, float(np.median([r for _, r, ok in by_tag[tag_id] if ok])))
+    return good, why
+
+
 def load_tag_poses(path: str) -> dict:
     """tag id -> 4x4 T_map_tag from the YAML the teach service writes."""
     out = {}
@@ -191,6 +282,11 @@ class TagCorrector(Node):
         dp("initial_pose_std_xy", 0.10)
         dp("initial_pose_std_yaw", 0.10)
         dp("max_tilt", 0.25)
+        dp("teach_window", 2.0)
+        dp("teach_min_sightings", 5)
+        dp("teach_min_share", 0.3)
+        dp("teach_spread_xyz", 0.10)
+        dp("teach_spread_angle", 0.20)
         p = lambda k: self.get_parameter(k).value  # noqa: E731
         self.tag_poses_file = p("tag_poses_file")
         self.map_frame, self.base_frame = p("map_frame"), p("base_frame")
@@ -204,7 +300,9 @@ class TagCorrector(Node):
         self.tag_poses = load_tag_poses(self.tag_poses_file)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
-        self.last_detections = None
+        self.sightings = Sightings(float(p("teach_window")))
+        self.teach_min = (int(p("teach_min_sightings")), float(p("teach_min_share")))
+        self.teach_spread = (float(p("teach_spread_xyz")), float(p("teach_spread_angle")))
         self.last_correction = 0.0
         self.corrections = 0
         self.initialpose_pub = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
@@ -237,7 +335,8 @@ class TagCorrector(Node):
         self.get_logger().warn(f"TF {self.base_frame} <- {cam}: {err}", throttle_duration_sec=5.0)
         return None
 
-    def visible_tags(self, msg):
+    def tags_in(self, msg):
+        """(tag id, T_base_tag, range from the camera) of every tag in a detections message."""
         if not msg.detections:
             return
         T_base_cam = self.base_from_camera(msg)
@@ -245,9 +344,7 @@ class TagCorrector(Node):
             return
         for det in msg.detections:
             pos = det.pose.pose.position
-            if math.sqrt(pos.x ** 2 + pos.y ** 2 + pos.z ** 2) > self.max_range:
-                continue
-            yield det.id, T_base_cam @ pose_to_mat(det.pose.pose)
+            yield det.id, T_base_cam @ pose_to_mat(det.pose.pose), math.sqrt(pos.x ** 2 + pos.y ** 2 + pos.z ** 2)
 
     # ---- detections
     def reload_if_changed(self) -> None:
@@ -266,12 +363,15 @@ class TagCorrector(Node):
             self._poses_mtime = m
 
     def on_detections(self, msg):
-        self.last_detections = msg
         now = time.monotonic()
+        self.sightings.frame(now)
         if now - getattr(self, "_reload_checked", 0.0) > 1.0:
             self._reload_checked = now
             self.reload_if_changed()
-        for tag_id, T_base_tag in self.visible_tags(msg):
+        for tag_id, T_base_tag, range_m in self.tags_in(msg):
+            self.sightings.add(now, tag_id, T_base_tag, range_m, range_m <= self.max_range)
+            if range_m > self.max_range:
+                continue
             T_map_tag = self.tag_poses.get(tag_id)
             if T_map_tag is None:
                 self.get_logger().info(f"tag {tag_id} seen but not taught", throttle_duration_sec=10.0)
@@ -343,34 +443,40 @@ class TagCorrector(Node):
 
     # ---- services
     def on_teach(self, _req, res):
-        msg = self.last_detections
-        if msg is None or (self.get_clock().now() - Time.from_msg(msg.header.stamp)) > Duration(seconds=1.0):
-            res.message = "no recent detections"
+        """Teach every tag the camera has seen steadily over the last seconds (Sightings), from where the robot is."""
+        now = time.monotonic()
+        by_tag, frames = self.sightings.by_tag(now), self.sightings.frames
+        if not frames or now - frames[-1] > 1.0:
+            res.message = "no detections are arriving from the camera (is perception running?)"
             return res
         T_map_base = self.current_map_base()
         if T_map_base is None:
             res.message = f"no {self.map_frame}->{self.base_frame} TF; is AMCL running and localized?"
             return res
-        taught = []
-        for tag_id, T_base_tag in self.visible_tags(msg):
-            self.tag_poses[tag_id] = T_map_base @ T_base_tag
-            taught.append(tag_id)
-        if not taught:
-            res.message = "no tags in view within max_range"
+        good, why = teachable(by_tag, len(frames), self.max_range, *self.teach_min, *self.teach_spread)
+        for line in why:
+            self.get_logger().info(f"not taught: {line}")
+        if not good:
+            res.message = "; ".join(why) or (f"no tag found in the last {self.sightings.window_sec:.0f} s "
+                                             f"({len(frames)} camera frames)")
             return res
+        for tag_id, (T_base_tag, _, _) in good.items():
+            self.tag_poses[tag_id] = T_map_base @ T_base_tag
+        taught = ", ".join(f"{t} (in {n} of {len(frames)} frames, {r:.1f} m away)" for t, (_, n, r) in good.items())
+        rest = ("; not taught: " + "; ".join(why)) if why else ""
         if not self.tag_poses_file:
             res.success = True
-            res.message = f"taught {taught} in memory only; tag_poses_file is not set"
+            res.message = f"taught tag {taught} in memory only; tag_poses_file is not set{rest}"
             return res
         try:
             save_tag_poses(self.tag_poses_file, self.tag_poses)
             self._poses_mtime = os.path.getmtime(self.tag_poses_file)      # our own write is not a change to reload
         except OSError as e:
-            res.message = f"taught {taught} but could not write {self.tag_poses_file}: {e}"
+            res.message = f"taught tag {taught} but could not write {self.tag_poses_file}: {e}"
             return res
         res.success = True
-        res.message = f"taught tag(s) {taught} -> {self.tag_poses_file}"
-        self.get_logger().info(res.message)
+        res.message = f"taught tag {taught}{rest}"
+        self.get_logger().info(f"{res.message} -> {self.tag_poses_file}")
         return res
 
     def on_relocalize_now(self, _req, res):

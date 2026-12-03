@@ -724,12 +724,18 @@ async function tagRefresh() {
   try { d = await api("/api/apriltags"); } catch (e) { $("#tag-status").textContent = "○ " + e.message; return; }
   const taught = Object.entries(d.tags || {}).sort((a, b) => a[0] - b[0]), seen = d.in_view || {};
   const untaught = Object.keys(seen).filter((id) => !(id in (d.tags || {}))).sort((a, b) => a - b);
-  $("#tag-status").textContent = `${taught.length} taught` + (Object.keys(seen).length ? ` · in view: ${Object.keys(seen).sort((a, b) => a - b).join(", ")}` : " · none in view");
+  // a tag the camera finds in few of its frames is not one to teach or to correct the pose from: say so, not "in view"
+  const weak = (id) => seen[id] && seen[id].share != null && seen[id].share < 0.3;
+  const ids = Object.keys(seen).sort((a, b) => a - b), steady = ids.filter((id) => !weak(id)), now_and_then = ids.filter(weak);
+  $("#tag-status").textContent = `${taught.length} taught` + (steady.length ? ` · in view: ${steady.join(", ")}` : " · none in view")
+    + (now_and_then.length ? ` · seen only now and then: ${now_and_then.join(", ")}` : "");
   const card = (id, t) => el("div", { class: "card tag-card" },
     el("span", { class: "tag-id" + (t && t.seen ? " seen" : "") }, `tag ${id}`),
-    t ? el("span", { class: "mono muted" }, `${t.x.toFixed(2)}, ${t.y.toFixed(2)} · ${t.z.toFixed(2)} m up · on a ${t.on}`) : el("span", { class: "mono muted" }, "in view, not taught"),
+    t ? el("span", { class: "mono muted" }, `${t.x.toFixed(2)}, ${t.y.toFixed(2)} · ${t.z.toFixed(2)} m up · on a ${t.on}`) : el("span", { class: "mono muted" }, "not taught"),
     t && t.off_square_deg > 10 ? el("span", { class: "tag warn", title: "its taught face is this far from flat on a wall or ceiling: the reading it was taught from was probably poor. Teach it again from closer or more square on" }, `${t.off_square_deg.toFixed(0)}° off square`) : null,
-    seen[id] ? el("span", { class: "tag", title: "a camera sees it now" }, `in view · ${seen[id].range_m} m`) : null,
+    seen[id] ? (weak(id)
+      ? el("span", { class: "tag warn", title: "the camera finds it in only a few of its frames: Teach will refuse it and it cannot correct the pose. Is it flat on its wall, lit, and whole in the picture? Stand closer or squarer to it" }, `in ${Math.round(seen[id].share * 100)}% of frames · ${seen[id].range_m} m`)
+      : el("span", { class: "tag", title: "a camera sees it now" }, `in view · ${seen[id].range_m} m`)) : null,
     t ? el("button", { class: "btn tiny danger", title: "forget this tag (do this before moving it)", onclick: async () => {
       if (!confirm(`Forget tag ${id}? The robot will no longer use it to find itself until it is taught again.`)) return;
       try { await api(`/api/apriltags/${id}`, { method: "DELETE" }); ok(`tag ${id} forgotten`); } catch (e) { err(e); }
