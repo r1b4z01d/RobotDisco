@@ -30,6 +30,11 @@ from rd_interfaces.msg import TagDetection, TagDetectionArray
 from rd_nav.tag_corrector import load_tag_poses, mat_to_quat, transform_to_mat, xy_yaw_to_mat
 import numpy as np
 
+# the rig's landmarks, copied: a taught view is written beside them, and the test's must not land in the package
+LANDMARKS = tempfile.mkdtemp()
+with open(os.path.join(get_package_share_directory('rd_nav'), 'landmarks', 'landmarks.yaml')) as f:
+    open(os.path.join(LANDMARKS, 'landmarks.yaml'), 'w').write(f.read())
+os.environ['RD_LANDMARKS_DIR'] = LANDMARKS       # the launched nodes inherit the test's environment
 TAG_POSES = os.path.join(tempfile.mkdtemp(), 'tag_poses.yaml')
 # tag 7 taught at map (5.0, 1.0), facing -x (its z axis points at the robot standing at smaller x)
 with open(TAG_POSES, 'w') as f:
@@ -156,6 +161,41 @@ class TestNav(unittest.TestCase):
         ahead = (2.7181 - x) * math.cos(0.0903) + (1.9097 - y) * math.sin(0.0903)
         self.assertLess(ahead, 0.05, f'left {ahead * 100:.0f} cm short of the landmark\'s line, at ({x:.2f}, {y:.2f})')
         print(f'hallway reached in {time.monotonic() - t0:.0f} s, the landmark\'s line {ahead * 100:.0f} cm ahead')
+
+    def test_3b_the_hallway_is_finished_by_its_taught_view(self, proc_output):
+        """Standing at the hallway, its view is taught (what the back lidar sees from the right spot). The robot is
+        then put 20 cm past the landmark's line, a little to the side and turned, where Nav2 calls the landmark
+        reached: by the view it squares up and backs onto the line, the back lidar showing room behind."""
+        import json
+        from std_msgs.msg import String
+        answers = []
+        self.node.create_subscription(String, '/landmarks/view_taught', lambda m: answers.append(json.loads(m.data)), 5)
+        teach = self.node.create_publisher(String, '/landmarks/teach_view', 5)
+        self.wait_for(lambda: teach.get_subscription_count() > 0, 10, 'the landmark node to listen for a view to teach')
+        self.spin(1.0)
+        teach.publish(String(data='hallway'))
+        self.wait_for(lambda: answers, 15, 'the view to be taught')
+        self.assertTrue(answers[-1]['ok'], answers[-1])
+        self.assertTrue(os.path.isfile(os.path.join(LANDMARKS, 'views', 'hallway.npz')))
+        lx, ly, lyaw = 2.7181, 1.9097, 0.0903
+        c, s = math.cos(lyaw), math.sin(lyaw)
+        past = (lx + 0.20 * c - 0.06 * s, ly + 0.20 * s + 0.06 * c, lyaw + 0.35)      # 20 cm past the line, 6 cm left, 20 deg round
+
+        def placed():
+            self.initialpose.publish(_initialpose(self.node, *past))
+            self.spin(0.5)
+            return math.hypot(self.pose()[0] - past[0], self.pose()[1] - past[1]) < 0.02
+        self.wait_for(placed, 20, 'the simulator to take the pose past the landmark')
+        self.spin(1.0)
+        status, result = self.go('hallway')
+        self.assertEqual(status, GoalStatus.STATUS_SUCCEEDED, result.message)
+        x, y, yaw = self.pose()
+        ahead = (x - lx) * c + (y - ly) * s
+        self.assertLess(abs(ahead), 0.04, f'ended {ahead * 100:.0f} cm past the landmark\'s line, at ({x:.2f}, {y:.2f})')
+        self.assertLess(abs(yaw - lyaw), 0.05)
+        proc_output.assertWaitFor("by the back lidar's view", timeout=10, stream='stderr')
+        proc_output.assertWaitFor("back onto the landmark's line", timeout=5, stream='stderr')
+        print(f'by its view the hallway ends {ahead * 100:.0f} cm past the line')
 
     def test_4_tag_corrector_moves_the_pose(self):
         # the robot thinks it is at the hallway (2.72, 1.91). A detection of tag 7 (taught at map 5.0, 1.0)

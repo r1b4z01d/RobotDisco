@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from rd_nav.keepout import build_mask
+from rd_nav import taught_view
 from rd_nav.landmarks import LandmarkStore, slug, task_from_body
 from rd_nav.maps_store import MapsStore, valid_name as valid_map_name
 from rd_vla import checkpoints
@@ -993,6 +994,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
 
     # ------------------------------------------------------------------ landmarks
     def lm_payload(items):
+        # "view": the landmark has a taught view (the back lidar's scan from the right spot), which a Go finishes by
+        items = [dict(i, view=taught_view.view_file(landmarks.dir, i["id"]).is_file()) for i in items]
         return {"landmarks": items, "map": maps.active(), "pose": pose(), "ros": ros_status(), "ros_up": ros_up(), "sim": sim, "source": state["map_source"],
                 "voice": bool(B and B.voice_task_pub.get_subscription_count()) if B else False,
                 "cameras": {n: bool(B and B.cam_alive(n)) for n in LANDMARK_CAMS}}     # there to be photographed (a capture asks for frames itself)
@@ -1040,7 +1043,10 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         item = {"id": lid, "name": name, "map": maps.active(), "x": cap["x"], "y": cap["y"], "yaw": cap["yaw"],
                 "images": cap.get("images") or {}, "cameras": cap.get("cameras") or [], "photo": (cap.get("images") or {}).get("stitched"),
                 "created": time.strftime("%Y-%m-%d %H:%M"), "updated": time.strftime("%Y-%m-%d %H:%M"), "tasks": []}
-        return {"ok": True, "landmark": landmarks.upsert(item), "capture": cap}
+        saved = landmarks.upsert(item)
+        taught_view.forget(landmarks.dir, lid)                    # a view of an older landmark of this name is not this one's
+        view = B.teach_view(lid) if B and not ("x" in body and "y" in body) else None     # the robot stands there: teach its view
+        return {"ok": True, "landmark": saved, "capture": cap, "view": view}
 
     @app.post("/api/landmarks/{lid}")
     def api_landmark_edit(lid: str, body: dict = Body(...)):
@@ -1083,12 +1089,27 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             lm["cameras"] = cap.get("cameras") or []
             lm["photo"] = cap["images"].get("stitched")
         lm["updated"] = time.strftime("%Y-%m-%d %H:%M")
-        return {"ok": True, "landmark": landmarks.upsert(lm), "capture": cap}
+        saved = landmarks.upsert(lm)
+        return {"ok": True, "landmark": saved, "capture": cap, "view": B.teach_view(lid) if want_pose else None}
+
+    @app.post("/api/landmarks/{lid}/view")
+    def api_landmark_view_teach(lid: str):
+        """Teach the landmark's view from where the robot stands (it has to be standing at the landmark)."""
+        if landmarks.get(lid) is None:
+            raise HTTPException(404, "no such landmark")
+        if not B:
+            raise HTTPException(503, "no ROS bridge")
+        return B.teach_view(lid)
+
+    @app.delete("/api/landmarks/{lid}/view")
+    def api_landmark_view_forget(lid: str):
+        return {"ok": taught_view.forget(landmarks.dir, lid)}
 
     @app.delete("/api/landmarks/{lid}")
     def api_landmark_delete(lid: str):
         if not landmarks.delete(lid):
             raise HTTPException(404, "no such landmark")
+        taught_view.forget(landmarks.dir, lid)
         return {"ok": True}
 
     @app.post("/api/landmarks/{lid}/tasks")

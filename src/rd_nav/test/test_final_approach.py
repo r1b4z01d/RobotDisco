@@ -75,9 +75,10 @@ def test_squaring_up_turns_on_the_spot_and_goes_nowhere():
 
 
 
-def finish(start, goal, held_after=None, noise=0.0, lag=0.15, dt=0.05, seconds=40.0, seed=3, p=None):
-    """The landmark server's finish as the robot runs it (square up, creep forward, square up) against a base that lags.
-    held_after: metres after which the base stops answering forward commands (the collision monitor holding it)."""
+def finish(start, goal, held_after=None, noise=0.0, lag=0.15, dt=0.05, seconds=40.0, seed=3, p=None, room_behind=None):
+    """The landmark server's finish as the robot runs it (square up, creep, square up) against a base that lags.
+    held_after: metres after which the base stops answering forward commands (the collision monitor holding it).
+    room_behind: metres free behind the robot at the start, as the back lidar would have it (None: no back lidar)."""
     rng = random.Random(seed)
     x, y, yaw = start
     v = w = 0.0
@@ -85,9 +86,13 @@ def finish(start, goal, held_after=None, noise=0.0, lag=0.15, dt=0.05, seconds=4
     t, forward, backward = 0.0, 0.0, 0.0
     while t < seconds and st.phase != "done":
         seen = (x + rng.gauss(0, noise), y + rng.gauss(0, noise), yaw + rng.gauss(0, noise * 0.5))
-        cv, cw = step(st, seen, goal, p)
-        assert cv >= 0.0, "the finish never drives backwards"
-        assert cv <= p.v_max + 1e-9 and abs(cw) <= p.w_max + 1e-9
+        clear = 0.0 if room_behind is None else room_behind - backward
+        cv, cw = step(st, seen, goal, p, clear)
+        if p.back_max <= 0.0 or room_behind is None:
+            assert cv >= 0.0, "forwards only, and never backwards without the back lidar's word"
+        if cv < 0.0:
+            assert clear >= p.back_clear, f"backing up with {clear:.2f} m behind"
+        assert abs(cv) <= p.v_max + 1e-9 and abs(cw) <= p.w_max + 1e-9
         if held_after is not None and forward >= held_after:
             cv = 0.0
         a = dt / max(lag, dt)
@@ -97,6 +102,7 @@ def finish(start, goal, held_after=None, noise=0.0, lag=0.15, dt=0.05, seconds=4
         t += dt
     ahead = (goal[0] - x) * math.cos(goal[2]) + (goal[1] - y) * math.sin(goal[2])       # the landmark's line from the robot
     left = -(goal[0] - x) * math.sin(goal[2]) + (goal[1] - y) * math.cos(goal[2])       # the landmark, to the robot's left
+    st.backed = backward
     return st, ahead, left, abs(wrap(goal[2] - yaw)), forward, t
 
 
@@ -147,3 +153,32 @@ def test_a_creep_ends_when_the_robot_is_held_or_has_gone_far_enough():
     st, ahead, _side, _err, forward, _t = finish(at(goal, 0.55, 0.0, 0.0), goal)                      # further than a creep goes
     assert st.phase == "done" and p.creep_max <= forward <= p.creep_max + 0.03 and ahead > 0.15, (forward, ahead)
     assert "the most a creep goes" in st.note, st.note
+
+
+def test_past_the_line_it_backs_onto_it_when_the_back_lidar_shows_room():
+    """"The bookshelf runs are now too close" (2026-12-02): Nav2 stopped 16 and 21 cm past the landmark's line and the
+    forwards-only creep left the robot there. With the back lidar saying how much is free behind, it backs onto the line."""
+    goal, p = (2.0, 1.0, 1.51), Params(back_max=0.3)
+    for past in (0.06, 0.16, 0.21):
+        for left in (-0.1, 0.0, 0.12):
+            for dyaw in (-0.4, 0.0, 0.3):
+                st, ahead, side, err, forward, t = finish(at(goal, -past, left, dyaw), goal, p=p, room_behind=0.48)
+                assert st.phase == "done" and forward < 0.01, (past, left, dyaw, st)
+                assert abs(ahead) <= 0.025 and abs(st.backed - past) <= 0.03, (past, left, dyaw, ahead, st.backed)
+                assert abs(side - left) <= 0.015 and err <= 0.03 and t < 20.0, (past, left, dyaw, side, err, t)
+                assert "back onto the landmark's line" in st.note, st.note
+    st, ahead, _side, _err, forward, _t = finish(at(goal, 0.2, 0.05, 0.2), goal, p=p, room_behind=0.48)      # short of it: forwards as before
+    assert st.phase == "done" and abs(ahead) <= 0.025 and st.backed == 0.0 and "forward onto the landmark's line" in st.note
+
+
+def test_it_backs_up_only_as_far_as_there_is_room():
+    goal, p = (2.0, 1.0, 1.51), Params(back_max=0.3)
+    st, ahead, _side, _err, _f, _t = finish(at(goal, -0.2, 0.0, 0.0), goal, p=p, room_behind=0.1)       # a wall 10 cm behind
+    assert st.phase == "done" and st.backed == 0.0 and "not backed onto (10 cm free behind)" in st.note, st.note
+    st, ahead, _side, _err, _f, _t = finish(at(goal, -0.2, 0.0, 0.0), goal, p=p, room_behind=0.25)      # room for 10 cm of the 20
+    assert st.phase == "done" and 0.08 <= st.backed <= 0.115 and ahead < -0.08, (st.backed, ahead)
+    assert "free behind" in st.note and "back and stopped" in st.note, st.note
+    st, ahead, _side, _err, _f, _t = finish(at(goal, -0.2, 0.0, 0.0), goal, p=p, room_behind=None)      # the back lidar silent: stays
+    assert st.phase == "done" and st.backed == 0.0 and "not backed onto" in st.note
+    st, ahead, _side, _err, _f, _t = finish(at(goal, -0.5, 0.0, 0.0), goal, p=p, room_behind=2.0)       # further than a creep backs
+    assert st.phase == "done" and p.back_max <= st.backed <= p.back_max + 0.03 and "the most a creep goes" in st.note, (st.backed, st.note)

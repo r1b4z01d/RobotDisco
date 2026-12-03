@@ -16,15 +16,16 @@ The three moves are off on the robot (2026-11-30). What runs at a landmark is th
 State.creep):
 
     align   on the spot to the landmark's heading
-    creep   straight ahead, holding that heading, until the landmark is abeam: onto the landmark's line, the line
-            through it across its heading. Forwards only. A robot that stopped short of the landmark comes up to where
-            it was taught; one that stopped past the line stays where it is, because backing up is not watched by the
-            collision monitor (its stop polygon ends inside the body at the rear). The sideways offset stays as Nav2
-            left it.
+    creep   straight, holding that heading, until the landmark is abeam: onto the landmark's line, the line through
+            it across its heading. A robot that stopped short of the landmark comes up to where it was taught. One
+            that stopped past the line backs onto it when the caller allows that (Params.back_max) and says how much
+            room there is behind (step's clear_behind, from the back lidar: the collision monitor does not watch behind
+            the robot, its stop polygon ends inside the body at the rear); otherwise it stays where it is. The sideways
+            offset stays as Nav2 left it.
     align   once more, the creep may have turned it a little
 
-The creep ends early after creep_max, or when the robot stops getting nearer (the collision monitor is holding it:
-something is in front).
+The creep ends early after creep_max / back_max, when the robot stops getting nearer (forwards: the collision monitor
+is holding it, something is in front), or, backwards, when less than back_clear is free behind it.
 """
 from __future__ import annotations
 
@@ -54,6 +55,8 @@ class Params:
     creep_v_min: float = 0.05      # m/s: the collision monitor's slow polygon takes 0.6 of it, and 0.03 is the least that moves
     stall_step: float = 0.004      # m nearer ...
     stall_ticks: int = 60          # ... within this many ticks (3 s at 20 Hz), or the creep is being held back
+    back_max: float = 0.0          # m: the most a creep backs up; 0 = forwards only
+    back_clear: float = 0.15       # m: backing up stops with less than this free behind the robot
 
 
 @dataclass
@@ -68,6 +71,7 @@ class State:
     origin: tuple = (0.0, 0.0)     # where the creep began
     best: float = 0.0              # the nearest the line has been
     still: int = 0                 # ticks since it last came nearer
+    back: bool = False             # this creep goes backwards
 
 
 def _spin(err: float, p: Params) -> float:
@@ -75,8 +79,9 @@ def _spin(err: float, p: Params) -> float:
     return math.copysign(w, err)
 
 
-def step(state: State, pose: tuple, goal: tuple, p: Params = Params()) -> tuple:
-    """One tick: (v, w) for the robot at pose (x, y, yaw) heading for goal (x, y, yaw). Advances `state`."""
+def step(state: State, pose: tuple, goal: tuple, p: Params = Params(), clear_behind: float = 0.0) -> tuple:
+    """One tick: (v, w) for the robot at pose (x, y, yaw) heading for goal (x, y, yaw). Advances `state`.
+    clear_behind: metres free behind the robot's rear edge as the back lidar has it now (0 = not known: no backing)."""
     x, y, yaw = pose
     dx, dy = goal[0] - x, goal[1] - y
     dist = math.hypot(dx, dy)
@@ -108,19 +113,25 @@ def step(state: State, pose: tuple, goal: tuple, p: Params = Params()) -> tuple:
     ahead = dx * math.cos(goal[2]) + dy * math.sin(goal[2])      # the landmark's line: this far ahead (+) or behind (-)
     if state.phase == "creep":
         gone = math.hypot(x - state.origin[0], y - state.origin[1])
-        if ahead < state.best - p.stall_step:
-            state.best, state.still = ahead, 0
+        left = -ahead if state.back else ahead                    # still to go, the way this creep goes
+        way, where = ("back", "behind") if state.back else ("forward", "ahead")
+        if left < state.best - p.stall_step:
+            state.best, state.still = left, 0
         else:
             state.still += 1
-        if ahead <= p.pos_tol * 0.5:
-            state.crept = f"crept {gone * 100:.0f} cm forward onto the landmark's line"
-        elif gone >= p.creep_max:
-            state.crept = f"crept {gone * 100:.0f} cm forward, the most a creep goes, the line still {ahead * 100:.0f} cm ahead"
+        if left <= p.pos_tol * 0.5:
+            state.crept = f"crept {gone * 100:.0f} cm {way} onto the landmark's line"
+        elif gone >= (p.back_max if state.back else p.creep_max):
+            state.crept = f"crept {gone * 100:.0f} cm {way}, the most a creep goes, the line still {left * 100:.0f} cm {where}"
+        elif state.back and clear_behind < p.back_clear:
+            state.crept = (f"crept {gone * 100:.0f} cm back and stopped with {max(clear_behind, 0.0) * 100:.0f} cm free behind, "
+                           f"the line still {left * 100:.0f} cm behind")
         elif state.still >= p.stall_ticks:
-            state.crept = f"crept {gone * 100:.0f} cm forward and was held there (something in front), the line still {ahead * 100:.0f} cm ahead"
+            state.crept = (f"crept {gone * 100:.0f} cm {way} and was held there" + ("" if state.back else " (something in front)")
+                           + f", the line still {left * 100:.0f} cm {where}")
         else:
-            v = max(p.creep_v_min, min(p.v_max, ahead * p.k_v))                 # never negative: forwards only
-            return v, max(-0.3, min(0.3, wrap(goal[2] - yaw) * p.k_w))        # holding the landmark's heading
+            v = max(p.creep_v_min, min(p.v_max, left * p.k_v))
+            return (-v if state.back else v), max(-0.3, min(0.3, wrap(goal[2] - yaw) * p.k_w))   # holding the landmark's heading
         state.phase = "align"
         return 0.0, 0.0
     if state.phase == "align":
@@ -130,10 +141,14 @@ def step(state: State, pose: tuple, goal: tuple, p: Params = Params()) -> tuple:
         if state.creep:
             state.creep = False                                    # one creep
             if ahead > p.pos_tol:
-                state.phase, state.origin, state.best, state.still = "creep", (x, y), ahead, 0
+                state.phase, state.back, state.origin, state.best, state.still = "creep", False, (x, y), ahead, 0
                 return 0.0, 0.0
             if ahead < -p.pos_tol:
-                state.crept = f"the landmark's line is {-ahead * 100:.0f} cm behind, not backed onto"
+                if p.back_max > 0.0 and clear_behind >= p.back_clear:
+                    state.phase, state.back, state.origin, state.best, state.still = "creep", True, (x, y), -ahead, 0
+                    return 0.0, 0.0
+                state.crept = f"the landmark's line is {-ahead * 100:.0f} cm behind, not backed onto" + (
+                    f" ({max(clear_behind, 0.0) * 100:.0f} cm free behind)" if p.back_max > 0.0 else "")
         state.phase = "done"
         state.note = (state.crept + "; " if state.crept else "") + f"{dist * 100:.0f} cm, {abs(math.degrees(err)):.1f} deg off"
     return 0.0, 0.0

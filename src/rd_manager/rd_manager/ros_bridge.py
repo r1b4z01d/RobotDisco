@@ -277,6 +277,10 @@ class RosBridge:
                               QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL), callback_group=self.cb)
         self.voice_task_pub = n.create_publisher(String, "/voice/run_task", 10)
         self.prepare_pub = n.create_publisher(String, "/vla/prepare", 5)
+        # a landmark's taught view (rd_nav/taught_view.py): asked of the landmark node, which answers on view_taught
+        self.teach_pub = n.create_publisher(String, "/landmarks/teach_view", 5)
+        self._taught: dict = {}                  # landmark id -> (when, the node's answer)
+        n.create_subscription(String, "/landmarks/view_taught", self._on_view_taught, 5, callback_group=self.cb)
         self.hand_curls_pub = n.create_publisher(Float32MultiArray, "/hand/curls", 10)
         self.hand_offsets_pub = n.create_publisher(Float32MultiArray, "/hand/offsets", 10)
         self.hand_raw_pub = n.create_publisher(String, "/hand/raw", 10)
@@ -827,6 +831,28 @@ class RosBridge:
         if res is not None and getattr(res, "missed_waypoints", None):
             return False, f"missed waypoints {list(res.missed_waypoints)}"
         return ok, msg
+
+    def _on_view_taught(self, m):
+        try:
+            d = json.loads(m.data)
+            self._taught[str(d.get("id", ""))] = (time.monotonic(), d)
+        except ValueError:
+            pass
+
+    def teach_view(self, landmark_id: str, wait: float = 8.0) -> dict:
+        """Have the landmark node save what the back lidar sees now as this landmark's view (the robot is standing at
+        it: it was just captured there). {ok, message}; navigation not running = not taught, and said so."""
+        from std_msgs.msg import String
+        if self.teach_pub.get_subscription_count() == 0:
+            return {"ok": False, "message": "navigation is not running: no view taught"}
+        t0 = time.monotonic()
+        self.teach_pub.publish(String(data=landmark_id))
+        while time.monotonic() - t0 < wait:
+            got = self._taught.get(landmark_id)
+            if got and got[0] >= t0:
+                return {"ok": bool(got[1].get("ok")), "message": str(got[1].get("message", ""))}
+            time.sleep(0.05)
+        return {"ok": False, "message": "the landmark node did not answer"}
 
     def prepare_policy(self, checkpoint: str = "") -> None:
         """An arm job is setting off for the place it runs at: the policy runner starts its server and loads this model

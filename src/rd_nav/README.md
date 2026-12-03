@@ -48,6 +48,22 @@ A landmark Go and a goal clicked on the console's map both go through it: the la
 The final approach (`final_approach.py`: turn, drive, align onto the landmark to 3 cm after Nav2 arrives) is off
 since 2026-11-30; `final_approach: true` on the landmark server brings it back.
 
+What runs at a landmark instead (Nav2 calls it reached within 25 cm and 0.5 rad): the robot squares up to the
+landmark's heading (`final_align`), then creeps straight onto the landmark's line (`final_creep`): forwards when it
+stopped short, backwards when it stopped past it (`final_reverse`) and only while the back lidar shows more than
+15 cm free behind the rear edge.
+
+A landmark with a **taught view** is finished by the view, not by the map pose (`taught_view.py`, `final_view`).
+The view is the back lidar's scan from the right spot, saved to `<landmarks dir>/views/<id>.npz` when the landmark is
+captured or recaptured from the robot's pose (or `POST /api/landmarks/<id>/view` with the robot standing at it;
+`DELETE` forgets it). On arrival the scan is laid over the view (a trimmed point-to-line ICP) and that says how far
+ahead of, behind and beside the taught spot the robot stands, to about a centimetre and without the map in between;
+the moves run on odometry from there and a second look confirms. A scan that does not fit the view (under half of it)
+falls back to the map pose, and the log says so. The landmark server's log line tells what was done:
+`by the back lidar's view, from 20 cm ahead, 6 cm left, 19.9 deg of the landmark: crept 19 cm back onto the
+landmark's line; ends 0 cm behind, 6 cm left, 0.2 deg of it (fit 0.96)`. The sideways offset is reported, not
+corrected. A view is the home's geometry: it stays on the robot.
+
 Topics in: `/rp_s1_lidar/scan_filtered`, `/rp_s2e_lidar/scan_filtered`, `/velodyne_points` (local costmap only),
 `/diff_cont/odom`, `/tags/detections`. Out: `/cmd_vel_nav` (TwistStamped) into rd_base's twist_mux, `/initialpose`.
 
