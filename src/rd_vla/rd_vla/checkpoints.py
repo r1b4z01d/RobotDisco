@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 
@@ -107,6 +108,31 @@ def set_served(outputs_dir: Path | str, checkpoint: Path | str) -> Path:
     tmp.symlink_to(Path(checkpoint).resolve())
     os.replace(tmp, link)
     return link
+
+
+def want_file(outputs_dir: Path | str) -> Path:
+    return Path(outputs_dir) / "serve_next"
+
+
+def want(outputs_dir: Path | str, spec: str) -> None:
+    """Note the checkpoint a task that is setting off will run. The server's unit, when it has to be started for the
+    task, starts with this one and not with the served one: started with the served one it loaded that, and then the
+    task's own once the run asked for it (two loads back to back, a quarter of a minute more on the Orin)."""
+    f = want_file(outputs_dir)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(str(spec).strip() + "\n")
+    os.replace(tmp, f)
+
+
+def wanted(outputs_dir: Path | str, max_age: float = 120.0, now: float | None = None) -> str:
+    """What want() noted, if that was within the last max_age seconds; else "" (an old note is a task long over)."""
+    f = want_file(outputs_dir)
+    try:
+        if (time.time() if now is None else now) - f.stat().st_mtime > max_age:
+            return ""
+        return f.read_text().strip()
+    except OSError:
+        return ""
 
 
 def capture(path: Path | str) -> dict:

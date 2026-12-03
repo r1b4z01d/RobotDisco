@@ -210,6 +210,33 @@ class TestVla(unittest.TestCase):
         self.wait_for(lambda: not states[-1].get('freedrive') and not free[-1], 20, 'freedrive off')
 
 
+    def test_5_a_task_setting_off_has_its_model_loaded_before_the_run(self):
+        """The server comes up with whichever model it served last; pickup and place use two, and each was loaded only
+        when its run began, with the robot already at the landmark (2026-12-02). Named on /vla/prepare as the task
+        sets off, it is loaded then."""
+        from std_msgs.msg import String
+        from rd_vla import wire
+        pub = self.node.create_publisher(String, '/vla/prepare', 5)
+        self.wait_for(lambda: pub.get_subscription_count() > 0, 10, 'the policy runner on /vla/prepare')
+
+        def serving():
+            c = wire.PolicyClient('127.0.0.1', 8777, timeout=3.0).connect()
+            try:
+                return c.info().get('checkpoint')
+            finally:
+                c.close()
+        self.assertNotEqual(serving(), 'the_place_model')
+        pub.publish(String(data='the_place_model'))
+        self.wait_for(lambda: serving() == 'the_place_model', 15, 'the named model to be loaded without a run')
+        # and the run that follows finds it there
+        self.assertTrue(self.client.wait_for_server(timeout_sec=10))
+        fut = self.client.send_goal_async(RunPolicy.Goal(task='place', checkpoint='the_place_model', max_seconds=20.0, home_first=False))
+        self.wait_for(fut.done, 10, 'goal response')
+        res = fut.result().get_result_async()
+        self.wait_for(res.done, 60, 'the run')
+        self.assertEqual(serving(), 'the_place_model')
+
+
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):
     def test_exit_codes(self, proc_info):

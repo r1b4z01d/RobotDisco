@@ -129,7 +129,17 @@ def main(argv=None) -> int:
         kw = {"n_action_steps": args.n_action_steps or None, "prefetch": args.prefetch, "prefetch_at": args.prefetch_at}
     if args.backend == "fake":
         kw = {"close_after": args.fake_close_after, "drift": args.fake_drift}
-    server = Server(args.backend, args.ckpt, args.device, args.models_dir, **kw)
+    ckpt = args.ckpt
+    if args.backend != "fake":
+        # started for a task that named its model (the policy runner noted it a moment ago): start with that one
+        note = checkpoints.wanted(Path(args.models_dir).parent if args.models_dir else checkpoints.models_dir().parent)
+        try:
+            if note and checkpoints.resolve(note, args.models_dir):
+                ckpt = note
+                print(f"[infer_server] starting with {note}, the model the task that set off will run", flush=True)
+        except FileNotFoundError as e:
+            print(f"[infer_server] the model noted for this start is not here ({e}); starting with {args.ckpt}", flush=True)
+    server = Server(args.backend, ckpt, args.device, args.models_dir, **kw)
     print(f"[infer_server] {args.backend} serving {server.checkpoint} on {args.host}:{args.port}", flush=True)
     wire.serve(args.host, args.port, server.infer, reset_fn=server.reset, info_fn=server.info, cmd_fn=server.command,
                ready_fn=lambda p: print(f"[infer_server] ready on port {p}", flush=True))

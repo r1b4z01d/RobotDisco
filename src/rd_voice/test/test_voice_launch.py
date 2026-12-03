@@ -38,6 +38,8 @@ class TestVoice(unittest.TestCase):
         cls.node.create_subscription(String, '/voice/state', lambda m: cls.states.append(m.data), 10)
         cls.node.create_subscription(Bool, '/speaking', lambda m: cls.speaking.append(m.data), 10)
         cls.text = cls.node.create_publisher(String, '/voice/text_in', 10)
+        cls.prepared = []
+        cls.node.create_subscription(String, '/vla/prepare', lambda m: cls.prepared.append(m.data), 10)
 
         def nav_cb(handle):
             cls.nav_goals.append(handle.request.landmark)
@@ -80,6 +82,11 @@ class TestVoice(unittest.TestCase):
         self.assertEqual(self.replies[-1], 'Heading to the Dining Room to pick up tigger.')
         self.wait_for(lambda: self.nav_goals, 15, 'the navigation goal')
         self.assertEqual(self.nav_goals[-1], 'dining-room')
+        # as the task sets off the policy runner is told which model it will want, so that it is loaded during the
+        # drive and not with the robot standing at the landmark
+        self.wait_for(lambda: self.prepared, 5, 'the model named to the policy runner as the task sets off')
+        self.assertEqual(self.prepared[-1], 'tigger_1_merged_smolvla_1')
+        self.assertFalse(self.policy_goals, 'the model is named before the run is asked for')
         self.wait_for(lambda: self.policy_goals, 15, 'the policy goal')
         g = self.policy_goals[-1]
         self.assertEqual(g.task, 'Grab and hold tigger')

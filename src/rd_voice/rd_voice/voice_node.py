@@ -28,7 +28,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
-from std_srvs.srv import SetBool, Trigger
+from std_srvs.srv import SetBool
 
 from rd_bringup import config
 from rd_interfaces.action import GoToLandmark, RunPolicy, Say
@@ -205,7 +205,7 @@ class VoiceNode(Node):
         self.volume = VolumeSkill(str(p("volume_sink")) or "@DEFAULT_SINK@", int(p("volume_step")), int(p("volume_max")), defer=self.after_speech)
         self.landmarks = LandmarkStore(p("landmarks_dir") or None)
         self.nav = Navigator(self, self.landmarks, float(p("task_nav_timeout")))
-        self._prepare = self.create_client(Trigger, "/vla/prepare_server")
+        self._prepare = self.create_publisher(String, "/vla/prepare", 5)
         self._policy_call: Optional[ActionCall] = None
         self.tasks = TaskRunner(self.landmarks, navigate=self.nav.go_to_landmark, run_policy=self.run_policy, say=self.say,
                                 cancel=self.cancel_task, log=lambda m: self.get_logger().info(m), prepare=self.prepare_policy)
@@ -408,12 +408,12 @@ class VoiceNode(Node):
             self._policy_call = None
 
     def prepare_policy(self, lm: dict, task: dict) -> None:
-        """A landmark task is setting off: ask the policy runner to start its server now, so the model is loaded by
-        the time the robot arrives (the server does not run at boot). Fire and forget."""
-        if self._prepare.service_is_ready():
-            self._prepare.call_async(Trigger.Request())
-        else:
-            self.get_logger().info("no /vla/prepare_server (rd_vla not running): the policy server starts when the run does")
+        """A landmark task is setting off: tell the policy runner which model it will want, so its server is started
+        and that model loaded by the time the robot arrives (the server does not run at boot, and it comes up with
+        whichever model it served last). Fire and forget."""
+        if self._prepare.get_subscription_count() == 0:
+            self.get_logger().info("nobody on /vla/prepare (rd_vla not running): the policy server starts when the run does")
+        self._prepare.publish(String(data=str(task.get("model", "") or "")))
 
     def cancel_task(self):
         self.nav.stop(quiet=True)

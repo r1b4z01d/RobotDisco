@@ -23,7 +23,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Bool, Float32MultiArray
+from std_msgs.msg import Bool, Float32MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 
 from rd_bringup import config, units
@@ -60,8 +60,8 @@ class PolicyRunner(Node):
         dp("record_root", "")
         dp("evals_dir", "")
         dp("operator", "")
-        # the supervisor unit that serves the policy: started for a run (or by ~/prepare_server, when a landmark task
-        # sets off) and stopped once nothing has used it for a while. "" or "none" = whatever is serving stays as it is
+        # the supervisor unit that serves the policy: started for a run (or by /vla/prepare, when a landmark task sets
+        # off) and stopped once nothing has used it for a while. "" or "none" = whatever is serving stays as it is
         dp("auto_expose", True)                      # meter and lock the cameras before each run (v1 eval_hw's launch-time exposure)
         dp("server_unit", "")
         dp("server_start_timeout_s", 180.0)          # unit start + model load (14 s on the Orin once the weights are cached)
@@ -87,7 +87,13 @@ class PolicyRunner(Node):
         unit = str(self.get_parameter("server_unit").value)
         self.server_unit = "" if unit.lower() in ("", "none") else unit
         self._server_stop_at = None              # monotonic time to stop the unit at; None = no stop pending
-        self.create_service(Trigger, "/vla/prepare_server", self.on_prepare, callback_group=self.cb)
+        # /vla/prepare (a String, the task's checkpoint): a landmark task is setting off. The unit is started and that
+        # checkpoint loaded while the robot drives. Asked only to start, the unit came up serving the served checkpoint
+        # and the task's own was loaded when the run began, with the robot already standing at the landmark
+        # (2026-12-02: pickup and place use two models, so every one of them waited there)
+        self._warm_lock = threading.Lock()       # held while a prepare loads a checkpoint; a run waits for it
+        self._warm_wanted = ""                   # the newest checkpoint a prepare named
+        self.create_subscription(String, "/vla/prepare", self.on_prepare_model, 5, callback_group=self.cb)
         self.create_timer(5.0, self._server_tick, callback_group=self.cb)
         self.get_logger().info(f"inference server {self.get_parameter('infer_host').value}:{self.get_parameter('infer_port').value}"
                                + (f", unit '{self.server_unit}' started on demand" if self.server_unit else ""))
@@ -97,19 +103,53 @@ class PolicyRunner(Node):
             return GoalResponse.REJECT if self._active is not None else GoalResponse.ACCEPT
 
     # ---- the server's unit, on demand
-    def on_prepare(self, req, res):
-        """Start the server's unit now and come back at once: the model loads while the robot drives to the task."""
-        if not self.server_unit:
-            res.success, res.message = True, "the server is not a unit here"
-            return res
-        res.success, res.message = units.start(self.server_unit)
-        with self._lock:
-            if self._active is None:             # nobody may ever come for it: stop it again later
-                self._server_stop_at = time.monotonic() + 3.0 * float(self.get_parameter("server_idle_stop_s").value)
-        self.get_logger().info(f"prepare: unit '{self.server_unit}' {res.message}")
-        return res
+    def on_prepare_model(self, m: String):
+        """A landmark task is setting off and names its checkpoint: the unit starts and loads it while the robot drives."""
+        self._warm_wanted = m.data.strip()
+        threading.Thread(target=self._warm, args=(self._warm_wanted,), daemon=True).start()
 
-    def _ensure_server(self, cancelled) -> tuple[bool, str]:
+    def _warm(self, model: str):
+        p = lambda k: self.get_parameter(k).value  # noqa: E731
+        t0 = time.monotonic()
+        gave_up = lambda: self._active is not None or self._warm_wanted != model  # noqa: E731  a run owns the server; a newer task
+        with self._warm_lock:
+            with self._lock:
+                if gave_up():
+                    return
+                if self.server_unit:             # nobody may ever come for it: stop it again later
+                    self._server_stop_at = time.monotonic() + 3.0 * float(p("server_idle_stop_s"))
+            if self.server_unit:
+                self._note_wanted(model)
+                ok, why = units.start(self.server_unit)
+                self.get_logger().info(f"prepare: unit '{self.server_unit}' {why}" + (f", for {model}" if model else ""))
+                if not ok:
+                    return
+            if not units.wait_port(p("infer_host"), int(p("infer_port")), float(p("server_start_timeout_s")), gave_up) or gave_up() or not model:
+                return
+            try:
+                client = wire.PolicyClient(p("infer_host"), int(p("infer_port"))).connect()
+                try:
+                    reply = client.select(model)
+                finally:
+                    client.close()
+            except OSError as e:
+                self.get_logger().warn(f"prepare: {model}: {e}")
+                return
+            if reply.get("ok"):
+                self.get_logger().info(f"prepare: {model} loaded, {time.monotonic() - t0:.0f} s after the task set off")
+            else:
+                self.get_logger().warn(f"prepare: {model}: {reply.get('error', 'select failed')}")
+
+    def _note_wanted(self, model: str) -> None:
+        """Have the unit, if it is about to be started, start with this model (checkpoints.want)."""
+        if not model:
+            return
+        try:
+            checkpoints.want(checkpoints.models_dir().parent, model)
+        except OSError as e:
+            self.get_logger().warn(f"could not note {model} for the server's start: {e}")
+
+    def _ensure_server(self, cancelled, model: str = "") -> tuple[bool, str]:
         """The unit up and its port accepting before a run connects. True at once where no unit is managed."""
         if not self.server_unit:
             return True, ""
@@ -117,6 +157,7 @@ class PolicyRunner(Node):
         p = lambda k: self.get_parameter(k).value  # noqa: E731
         if units.wait_port(p("infer_host"), int(p("infer_port")), 0.5):
             return True, "already serving"
+        self._note_wanted(model)
         ok, why = units.start(self.server_unit)
         if not ok:
             return False, f"could not start the unit '{self.server_unit}': {why}"
@@ -235,7 +276,13 @@ class PolicyRunner(Node):
         p = lambda k: self.get_parameter(k).value  # noqa: E731
         # 1. the server and the checkpoint
         self._feedback(handle, 0, t0, "serving", 0)
-        ok, why = self._ensure_server(cancelled)
+        # a prepare may be loading this run's checkpoint at this moment (it began when the task set off): it is let
+        # finish, the server takes one client at a time
+        while not self._warm_lock.acquire(timeout=0.5):
+            if cancelled():
+                return False, "cancelled"
+        self._warm_lock.release()
+        ok, why = self._ensure_server(cancelled, goal.checkpoint)
         if not ok:
             return False, f"inference server: {why}"
         try:

@@ -168,10 +168,13 @@ def route_map(path: Path) -> str:
 
 class RouteRunner:
     """Drives a route. `follow(poses) -> (ok, why)` and `run_action(action) -> (ok, why)` are the node's
-    blocking callables; `cancel()` stops whichever is running. One route at a time."""
+    blocking callables; `cancel()` stops whichever is running. One route at a time. `prepare(action)` is called as the
+    robot sets off for a waypoint, with the first arm job it will do there: its model loads during the drive."""
 
-    def __init__(self, follow: Callable, run_action: Callable, cancel: Callable, set_initial_pose: Callable, log=None):
+    def __init__(self, follow: Callable, run_action: Callable, cancel: Callable, set_initial_pose: Callable, log=None,
+                 prepare: Optional[Callable] = None):
         self.follow, self.run_action, self.cancel_fn, self.set_initial_pose = follow, run_action, cancel, set_initial_pose
+        self.prepare = prepare
         self._log = log or (lambda m: None)
         self.state = {"running": False, "route": "", "segment": 0, "segments": 0, "waypoint": "", "phase": "", "log": [], "t": 0.0}
         self._stop = False
@@ -223,6 +226,12 @@ class RouteRunner:
                     return
                 self.state.update(segment=n + 1, phase="driving", waypoint=wps[b].name)
                 self._note(f"segment {n + 1}: {wps[a].name} .. {wps[b].name}")
+                job = next((act for act in wps[b].blocking if act.kind == "vla"), None)
+                if self.prepare is not None and job is not None:
+                    try:
+                        self.prepare(job)
+                    except Exception as e:  # noqa: BLE001  unprepared only costs time at the waypoint
+                        self._note(f"prepare failed: {e}")
                 ok, why = self.follow([(w.x, w.y, w.yaw) for w in wps[a:b + 1]])
                 if not ok:
                     self._note(f"drive failed: {why}")

@@ -616,3 +616,18 @@ def test_puck_calibration_picks_the_axis_that_moved():
     samples = [{"x": 0.02, "y": -0.7, "z": 0.1, "roll": 0.0, "pitch": 0.05, "yaw": 0.0}] * 20
     assert dominant(samples) == ("y", -0.7)
     assert dominant([]) == ("x", 0.0)
+
+
+def test_the_model_a_task_named_is_what_a_cold_server_starts_with_for_two_minutes(tmp_path):
+    """A server started for a pickup loaded the served (place) model, then the pickup model when the run asked: the robot
+    stood at the landmark through the second load (2026-12-02). The task's model is noted as it sets off and the
+    server's start reads the note; an old note is a task long over."""
+    from rd_vla import checkpoints
+    assert checkpoints.wanted(tmp_path) == ""
+    checkpoints.want(tmp_path, " v5_1st_picks_smolvla_1 ")
+    assert checkpoints.wanted(tmp_path) == "v5_1st_picks_smolvla_1"
+    noted = checkpoints.want_file(tmp_path).stat().st_mtime
+    assert checkpoints.wanted(tmp_path, max_age=120.0, now=noted + 119.0) == "v5_1st_picks_smolvla_1"
+    assert checkpoints.wanted(tmp_path, max_age=120.0, now=noted + 121.0) == ""
+    checkpoints.want(tmp_path, "v5_1st_place_smolvla_1")
+    assert checkpoints.wanted(tmp_path) == "v5_1st_place_smolvla_1"

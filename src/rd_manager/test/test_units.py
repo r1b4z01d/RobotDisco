@@ -62,6 +62,25 @@ def test_route_runner_runs_segments_and_actions():
     assert log == [("init", 0.5), ("follow", 1), ("action", "say"), ("follow", 1)]
 
 
+def test_a_route_names_the_arm_job_as_it_sets_off_for_the_waypoint():
+    """The policy server loads the job's model during the drive, not with the robot standing at the waypoint."""
+    log = []
+    r = RouteRunner(follow=lambda poses: (log.append("drive"), (True, "arrived"))[1],
+                    run_action=lambda a: (log.append("run " + a.kind), (True, "ok"))[1], cancel=lambda: None,
+                    set_initial_pose=lambda *a: None, prepare=lambda a: log.append("prepare " + str(a.spec.get("vla"))))
+    import tempfile
+    p = Path(tempfile.mkdtemp()) / "r.yaml"
+    save_route(p, [{"name": "a", "position": {"x": 1, "y": 2, "z": 0}, "orientation": {"w": 1}, "post_actions": [{"say": "hi"}]},
+                   {"name": "b", "position": {"x": 3, "y": 4, "z": 0}, "orientation": {"w": 1},
+                    "post_actions": [{"say": "here goes"}, {"vla": "the_place_model", "task": "place tigger"}]}])
+    r.start(p)
+    for _ in range(50):
+        if not r.busy:
+            break
+        time.sleep(0.05)
+    assert log == ["drive", "run say", "prepare the_place_model", "drive", "run say", "run vla"]
+
+
 def test_route_runner_stop():
     gate = threading.Event()
     r = RouteRunner(follow=lambda poses: (gate.wait(5), (False, "cancelled"))[1], run_action=lambda a: (True, ""), cancel=gate.set,

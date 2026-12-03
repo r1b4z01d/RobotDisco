@@ -276,6 +276,7 @@ class RosBridge:
         n.create_subscription(_Bool, "/voice/muted", lambda m: setattr(self, "mic_muted", bool(m.data)),
                               QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL), callback_group=self.cb)
         self.voice_task_pub = n.create_publisher(String, "/voice/run_task", 10)
+        self.prepare_pub = n.create_publisher(String, "/vla/prepare", 5)
         self.hand_curls_pub = n.create_publisher(Float32MultiArray, "/hand/curls", 10)
         self.hand_offsets_pub = n.create_publisher(Float32MultiArray, "/hand/offsets", 10)
         self.hand_raw_pub = n.create_publisher(String, "/hand/raw", 10)
@@ -826,6 +827,12 @@ class RosBridge:
         if res is not None and getattr(res, "missed_waypoints", None):
             return False, f"missed waypoints {list(res.missed_waypoints)}"
         return ok, msg
+
+    def prepare_policy(self, checkpoint: str = "") -> None:
+        """An arm job is setting off for the place it runs at: the policy runner starts its server and loads this model
+        while the robot drives (rd_vla's /vla/prepare). Nobody listening = the run starts the server itself, later."""
+        from std_msgs.msg import String
+        self.prepare_pub.publish(String(data=str(checkpoint or "")))
 
     def run_policy(self, task: str, checkpoint: str = "", backend: str = "", max_seconds: float = 120.0, record: bool = False,
                    landmark: str = "", done_when: str = "", still_seconds: float = 0.0, home_first: bool = True, max_steps: int = 0) -> dict:

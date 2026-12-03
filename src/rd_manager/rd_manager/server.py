@@ -95,6 +95,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     B = bridge
     runner = RouteRunner(follow=lambda poses: B.follow_waypoints(poses) if B else (False, "no ROS"),
                          run_action=lambda act: _route_action(B, act), cancel=lambda: B and B.halt(),
+                         prepare=lambda act: B and B.prepare_policy(str(act.spec.get("vla", ""))),
                          set_initial_pose=lambda x, y, yaw: B and B.publish_initialpose(x, y, yaw), log=print)
     app.state.bridge, app.state.maps, app.state.landmarks, app.state.runner, app.state.state = B, maps, landmarks, runner, state
 
@@ -1112,6 +1113,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(404, "no such task")
 
         def run():
+            B.prepare_policy(str(task.get("model", "")))      # the model loads during the drive
             r = B.go_to_landmark(lid)
             if r["ok"]:
                 B.run_policy(task=str(task.get("task") or task["name"]), checkpoint=str(task.get("model", "")), max_seconds=float(task.get("seconds") or 120),
