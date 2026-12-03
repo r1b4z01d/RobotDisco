@@ -96,7 +96,7 @@ gpu:                              # training box: RTX 4090, Ubuntu 24.04, ssh ho
     manager: 8081                 # rd_manager instance for datasets / training / evals
     ollama: 11434                 # the voice assistant's first-choice local model
 
-battery:                          # the monitor board on the pack: ESP32 + INA228 (firmware/RD_Battery_Monitor), which sends
+battery:                          # the monitor board on the pack: D1 mini + INA228 (firmware/RD_Battery_Monitor), which sends
                                   # {"Voltage","Current","Temperature"} to this PC four times a second
   ports:
     udp: 8889

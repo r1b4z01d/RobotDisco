@@ -1,4 +1,4 @@
-"""The battery, from the monitor board (firmware/RD_Battery_Monitor: an ESP32 with an INA228 on the pack).
+"""The battery, from the monitor board (firmware/RD_Battery_Monitor: a D1 mini with an INA228 on the pack).
 
 The board sends one JSON datagram four times a second, {"Voltage": V, "Current": mA, "Temperature": degC}, to this
 PC's UDP port (robot.yaml battery.ports.udp). This node averages them and publishes sensor_msgs/BatteryState on
