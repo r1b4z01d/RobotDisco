@@ -35,6 +35,7 @@ from rd_interfaces.action import GoToLandmark, RunPolicy, Say
 from rd_nav.landmarks import LandmarkStore
 
 from .brain import Brain
+from .ears_mute import EarsMute
 from .skills import ClockSkill, HomeAssistantSkill, MusicSkill, NewsSkill, VolumeSkill, WeatherSkill, default_player
 from .tasks import TaskRunner
 from .wake import WakeMatcher
@@ -131,6 +132,9 @@ class VoiceNode(Node):
         dp("asr_model", "base.en"); dp("asr_device", "cpu"); dp("asr_compute_type", "int8"); dp("asr_threads", 4)
         dp("audio_source", str(config.get("audio.mic", ""))); dp("vad_min_rms", 0.012); dp("vad_end_ms", 900)
         dp("wake_phrases", ["robot disco"]); dp("wake_threshold", 0.74); dp("follow_up_seconds", 6.0)
+        # what was heard without the wake word goes to the log cut short (so "it did not answer" can be told from "it
+        # heard nothing"); the ears never stay shut for a sentence that is not being spoken
+        dp("log_heard", True); dp("log_heard_chars", 60); dp("ears_shut_start_within", 25.0); dp("ears_shut_longest", 180.0)
         dp("llm_enabled", True); dp("llm_model", "claude-opus-5-5"); dp("llm_backend", "auto")
         dp("ollama_url", f"http://{config.get('gpu.ip')}:{config.get('gpu.ports.ollama', 11434)},http://127.0.0.1:{config.get('robot.ports.ollama', 11434)}")
         dp("ollama_model", "qwen2.5:7b"); dp("persona", "Robot Disco"); dp("location_name", str(config.get("site.name", "")))
@@ -222,6 +226,9 @@ class VoiceNode(Node):
         self._queue_lock = threading.Lock()
         self._worker: Optional[threading.Thread] = None
         self._ears: Optional[subprocess.Popen] = None
+        self._mute = EarsMute(float(p("ears_shut_start_within")), float(p("ears_shut_longest")))
+        self.log_heard, self.log_heard_chars = bool(p("log_heard")), int(p("log_heard_chars"))
+        self.create_timer(2.0, self._mute_tick, callback_group=self.cb)
         if bool(p("ears_enabled")):
             threading.Thread(target=self.ears_loop, daemon=True).start()
         self.set_state("idle")
@@ -278,6 +285,8 @@ class VoiceNode(Node):
             self.get_logger().info(f"ears: dropped {ev.get('text')!r} ({ev.get('reason')})")
         elif kind == "error":
             self.get_logger().warn(f"ears: {ev.get('error')}")
+        elif kind == "info":
+            self.get_logger().info(f"ears: {ev.get('info')}")
 
     # ---- inputs
     def on_mute(self, req, res):
@@ -348,6 +357,9 @@ class VoiceNode(Node):
             command = text
             self._follow_up_until = 0.0
         else:
+            if self.log_heard:
+                n = self.log_heard_chars
+                self.get_logger().info(f"heard, no wake word: {text[:n] + ('...' if len(text) > n else '')!r}")
             return
         if not command.strip():
             self._follow_up_until = now + self.follow_up_seconds
@@ -421,12 +433,51 @@ class VoiceNode(Node):
         if not text:
             return
         self.get_logger().info(f"say: {text!r}")
-        self.ears_cmd({"cmd": "mute"})
+        self.shut_ears()
         if self.say_client.wait_for_server(timeout_sec=1.0):
-            self.say_client.send_goal_async(Say.Goal(text=text))
+            self.say_client.send_goal_async(Say.Goal(text=text)).add_done_callback(self._on_say_sent)
         else:
             self.get_logger().warn("no Say server")
-            self.ears_cmd({"cmd": "unmute"})
+            self.open_ears()
+
+    # ---- the ears shut while the robot talks, and open again whatever became of the sentence
+    def shut_ears(self):
+        self._mute.shut(time.monotonic())
+        self.ears_cmd({"cmd": "mute"})
+
+    def open_ears(self):
+        self._mute.opened()
+        self.ears_cmd({"cmd": "unmute"})
+
+    def _on_say_sent(self, future):
+        """The Say server's answer to a sentence: one it will not speak has no "stopped talking" to wait for."""
+        try:
+            handle = future.result()
+        except Exception as e:  # noqa: BLE001
+            handle = None
+            self.get_logger().warn(f"say: {type(e).__name__}: {e}")
+        if handle is None or not handle.accepted:
+            self.get_logger().info("say: not spoken (the Say server is busy with another sentence)")
+            if not self._speaking:
+                self.open_ears()
+            return
+        handle.get_result_async().add_done_callback(self._on_say_done)
+
+    def _on_say_done(self, future):
+        try:
+            res = future.result().result
+            if not res.success:
+                self.get_logger().info(f"say: not spoken to the end ({res.message})")
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warn(f"say: {type(e).__name__}: {e}")
+        if not self._speaking:
+            self.open_ears()
+
+    def _mute_tick(self):
+        held = self._mute.overdue(time.monotonic(), self._speaking)
+        if held is not None:
+            self.get_logger().warn(f"the ears were shut for {held:.0f} s with {'the speaker still reported busy' if self._speaking else 'nothing being said'}: opened again")
+            self.open_ears()
 
     def battery_sentence(self) -> str:
         b = self._battery
@@ -449,9 +500,9 @@ class VoiceNode(Node):
     def on_speaking(self, m: Bool):
         self._speaking = bool(m.data)
         if m.data:
-            self.ears_cmd({"cmd": "mute"})
+            self.shut_ears()
         else:
-            self.ears_cmd({"cmd": "unmute"})
+            self.open_ears()
             with self._after_lock:
                 fns, self._after = self._after, []
             for fn in fns:

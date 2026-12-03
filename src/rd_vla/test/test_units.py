@@ -132,6 +132,18 @@ def test_eval_registry(tmp_path):
         reg.create("../x", {})
 
 
+def test_a_run_judged_before_it_ends_keeps_the_verdict_and_gets_its_record(tmp_path):
+    """The deck's fail key during a run wrote the run's eval.json first, and the run then ended in FileExistsError."""
+    reg = EvalRegistry(tmp_path / "evals")
+    reg.path("20261202_run").mkdir(parents=True)                       # the runner's folder: artifacts, no record yet
+    reg.annotate("20261202_run", {"episodes": 1, "successes": 0, "judged": True})
+    made = reg.create("20261202_run", {"task": "pick", "model": "m1", "steps": 660, "ended": "done", "episodes": 1, "successes": 1})
+    assert made["steps"] == 660 and made["ended"] == "done" and made["task"] == "pick"
+    assert made["judged"] is True and made["successes"] == 0 and made["success_rate"] == 0.0     # the person's verdict stands
+    with pytest.raises(FileExistsError):                               # a finished run's record is still not overwritten
+        reg.create("20261202_run", {"task": "pick", "steps": 1})
+
+
 def test_recorder_npz(tmp_path):
     w = EpisodeWriter(tmp_path, "demo", fps=10, width=64, height=32, cameras=("scene", "wrist"), backend="npz")
     img = np.full((48, 96, 3), 7, np.uint8)

@@ -392,3 +392,18 @@ def test_whisper_echoing_its_prompt_is_not_a_command():
         assert not prompt_echo(speech, INITIAL_PROMPT), speech
     old = "Robot Disco, turn on the kitchen light. Robot Disco, what's the weather?"
     assert prompt_echo("Robot Disco, turn on the kitchen light.", old)   # what kept happening, had the check been there
+
+
+def test_the_ears_do_not_stay_shut_for_a_sentence_that_is_never_spoken():
+    """2026-12-02: nothing heard for 35 minutes after a sentence, and nothing in the log to say why."""
+    from rd_voice.ears_mute import EarsMute
+    m = EarsMute(start_within=25.0, longest=180.0)
+    assert m.overdue(100.0, speaking=False) is None                 # open: nothing to be overdue
+    m.shut(100.0)
+    m.shut(110.0)                                                   # shut again while shut: still counted from the first
+    assert m.overdue(120.0, speaking=False) is None                 # the speaker may still be about to start
+    assert m.overdue(126.0, speaking=False) == 26.0                 # it never did: overdue
+    assert m.overdue(200.0, speaking=True) is None                  # a long sentence being spoken is not overdue
+    assert m.overdue(281.0, speaking=True) == 181.0                 # no sentence is that long: the report was lost
+    m.opened()
+    assert m.overdue(1000.0, speaking=False) is None

@@ -424,10 +424,13 @@ class PolicyRunner(Node):
             else:
                 writer.discard_episode()
             writer.close()
-        reg.create(run_name, {"task": goal.task, "dataset": out.get("dataset", ""), "model": goal.checkpoint or info.get("checkpoint") or "", "checkpoint": str(info.get("resolved") or ""),
-                              "backend": info.get("backend", ""), "steps": step, "duration_s": round(time.monotonic() - t0, 1),
-                              "fps": fps, "ended": ended, "landmark": goal.landmark, "operator": p("operator"), "episodes": 1,
-                              "successes": 1 if ended == "done" else 0, "exposure": out.get("exposure", {}), "remote": f"{p('infer_host')}:{p('infer_port')}"})
+        try:
+            reg.create(run_name, {"task": goal.task, "dataset": out.get("dataset", ""), "model": goal.checkpoint or info.get("checkpoint") or "", "checkpoint": str(info.get("resolved") or ""),
+                                  "backend": info.get("backend", ""), "steps": step, "duration_s": round(time.monotonic() - t0, 1),
+                                  "fps": fps, "ended": ended, "landmark": goal.landmark, "operator": p("operator"), "episodes": 1,
+                                  "successes": 1 if ended == "done" else 0, "exposure": out.get("exposure", {}), "remote": f"{p('infer_host')}:{p('infer_port')}"})
+        except Exception as e:  # noqa: BLE001 - the run is over and the arm is home: its record failing is not the run failing
+            self.get_logger().warn(f"eval record {run_name} not written: {type(e).__name__}: {e}")
         ok = ended in ("done", "timeout", "max_steps") and step > 0      # a run that never took a step did not run
         return ok, ended if step > 0 or ended not in ("timeout", "max_steps") else f"{ended} before the first step"
 

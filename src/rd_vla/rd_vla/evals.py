@@ -79,10 +79,15 @@ class EvalRegistry:
 
     def create(self, name: str, fields: dict) -> dict:
         run = self.path(name)
-        if (run / "eval.json").exists():
+        early = _read(run) if (run / "eval.json").exists() else {}
+        if "created" in early or any(k in early for k in RUN_KEYS):
             raise FileExistsError(name)          # a folder with artifacts but no eval.json yet is fine (the runner's)
         data = {"created": time.time(), "episodes": 0, "successes": 0}
         data.update({k: v for k, v in fields.items() if k in META_KEYS + RUN_KEYS})
+        # A run still going can already have been judged (the deck's pass / fail key, a note from the page): that wrote
+        # an eval.json with only the person's fields in it, and the run's own record is laid under it, not refused
+        # (2026-12-02: a "fail" pressed during a pickup turned the run's ending into "error: FileExistsError").
+        data.update({k: v for k, v in early.items() if k in META_KEYS})
         if data.get("episodes"):
             data["success_rate"] = round(float(data.get("successes", 0)) / float(data["episodes"]), 3)
         _write(run, data)
