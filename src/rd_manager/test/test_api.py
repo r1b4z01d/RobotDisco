@@ -252,3 +252,73 @@ def test_dataset_import_passes_the_pages_fields(client, tmp_path):
     r = client.post("/api/datasets/add", json={"remote": None, "source": str(src), "as_name": "ds_copy"})
     assert r.status_code == 200 and r.json()["name"] == "ds_copy"       # was a TypeError: the server passed name=
     assert client.post("/api/datasets/add", json={"remote": None, "source": None, "as_name": None}).status_code == 400
+
+
+def test_home_assistant_card(client, tmp_path, monkeypatch):
+    """The Backdoor page's Home Assistant card: its settings go to the robot's own voice.env, the token goes in and
+    never comes back out, and a bad address or name is refused with the reason."""
+    env = tmp_path / "voice.env"
+    env.write_text("ANTHROPIC_API_KEY=keep\n")
+    monkeypatch.setenv("RD_VOICE_ENV", str(env))
+    assert "Home Assistant" in client.get("/backdoor/").text
+    assert client.get("/api/homeassistant").json() == {"url": "", "token_set": False, "aliases": ""}
+    assert client.get("/api/homeassistant?check=1").json()["check"] == {"ok": False, "message": "no address set"}
+
+    r = client.post("/api/homeassistant", json={"url": "http://127.0.0.1:9/", "token": "sekrit-token", "aliases": "Reading Lamp = light.den_lamp\n\nthe tree=switch.outlet_3"})
+    d = r.json()
+    assert r.status_code == 200 and d["url"] == "http://127.0.0.1:9" and d["token_set"] is True
+    assert d["aliases"] == "reading lamp = light.den_lamp\nthe tree = switch.outlet_3"
+    assert d["check"]["ok"] is False and "no answer from http://127.0.0.1:9" in d["check"]["message"] and "takes it when it starts" in d["voice"]
+    assert "sekrit-token" not in r.text and "sekrit-token" not in client.get("/api/homeassistant?check=1").text
+    text = env.read_text()
+    assert "ANTHROPIC_API_KEY=keep\n" in text and "HASS_TOKEN=sekrit-token\n" in text and (env.stat().st_mode & 0o777) == 0o600
+
+    # an empty token keeps the saved one; forget_token removes it
+    assert client.post("/api/homeassistant", json={"url": "http://127.0.0.1:9", "token": ""}).json()["token_set"] is True
+    assert "HASS_TOKEN=sekrit-token\n" in env.read_text() and "HASS_ALIASES='reading lamp=light.den_lamp; the tree=switch.outlet_3'" in env.read_text()
+    assert client.post("/api/homeassistant", json={"forget_token": True}).json()["token_set"] is False
+
+    # refused, and nothing written
+    before = env.read_text()
+    bad = client.post("/api/homeassistant", json={"url": "ha.local:8123"})
+    assert bad.status_code == 400 and "http://" in bad.json()["detail"]
+    bad = client.post("/api/homeassistant", json={"url": "http://ha.local:8123", "aliases": "lamp = light.x\njust words"})
+    assert bad.status_code == 400 and "line 2" in bad.json()["detail"] and env.read_text() == before
+    t = client.post("/api/homeassistant/test", json={"url": "http://127.0.0.1:9", "token": "x"})
+    assert t.status_code == 200 and t.json()["ok"] is False and env.read_text() == before
+
+
+def test_home_assistant_token_stays_with_its_address(client, tmp_path, monkeypatch):
+    """The saved token is only ever sent to the address it was saved with: trying or saving another address without
+    typing a token is refused, so nobody on the network can have the robot hand the token to a machine of theirs."""
+    import http.server
+
+    got = []
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            got.append(self.headers.get("Authorization"))
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b'{"version": "1", "location_name": "x"}' if self.path == "/api/config" else b"[]")
+
+        def log_message(self, *a):
+            pass
+
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        there = f"http://127.0.0.1:{other.server_port}"
+        env = tmp_path / "voice.env"
+        monkeypatch.setenv("RD_VOICE_ENV", str(env))
+        assert client.post("/api/homeassistant", json={"url": "http://127.0.0.1:9", "token": "sekrit-token"}).status_code == 200
+        before = env.read_text()
+        for path in ("/api/homeassistant/test", "/api/homeassistant"):
+            r = client.post(path, json={"url": there, "token": ""})
+            assert r.status_code == 400 and "typed again" in r.json()["detail"], path
+        assert got == [] and env.read_text() == before
+        # the saved address with the saved token, and another address with a typed one, both go through
+        assert client.post("/api/homeassistant/test", json={"url": "http://127.0.0.1:9/"}).status_code == 200
+        r = client.post("/api/homeassistant", json={"url": there, "token": "new-token"})
+        assert r.status_code == 200 and r.json()["check"]["ok"] is True and set(got) == {"Bearer new-token"}
+    finally:
+        other.shutdown()

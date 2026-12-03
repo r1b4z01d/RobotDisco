@@ -22,6 +22,14 @@ voice and stub nav + policy servers: "robot disco, could you pick up tigger plea
 dining room, runs the tigger checkpoint with its task string. Hardware only: the microphone and Whisper venv,
 Claude / Ollama (keys and the GPU box), music and Home Assistant.
 
+### Home Assistant
+
+The address, a long-lived access token and any spoken names (`reading lamp = light.den_lamp`) are set on the
+console's Backdoor page, in the Home Assistant card: Test tries them, Save writes them to the robot's own
+`~/.robot_face/voice.env` (`HASS_URL`, `HASS_TOKEN`, `HASS_ALIASES`; `home_config.py`) and calls
+`/voice/reload_home`, so the assistant has them at once with no restart. The token goes in and is never shown
+again. Nothing of it is in this repository.
+
 ### Where music comes from
 
 The robot's own folder (`~/Music`, which is also its network share `smb://<robot>/music`) unless another source is

@@ -18,6 +18,7 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -190,6 +191,34 @@ class HomeAssistantSkill:
 
     def available(self) -> bool:
         return bool(self.url and self.token)
+
+    def configure(self, url: str, token: str, aliases: Optional[Dict[str, str]] = None) -> None:
+        """New settings for a skill already in use (the Backdoor page's Save): what was known of the old house goes."""
+        self.url, self.token = (url or "").rstrip("/"), token or ""
+        self.aliases = {k.lower(): v for k, v in (aliases or {}).items()}
+        self._states = (0.0, [])
+
+    def check(self) -> dict:
+        """Whether Home Assistant answers with these settings: {ok, message} and, when it does, {name, version,
+        things} (how many lights, switches and the like it offers). The message is for a person to read."""
+        if not self.url:
+            return {"ok": False, "message": "no address set"}
+        if not self.token:
+            return {"ok": False, "message": "no token set"}
+        try:
+            cfg = _get_json(f"{self.url}/api/config", headers=self._headers(), timeout=5.0)
+            self._states = (0.0, [])
+            things = sum(1 for s in self.states() if s["entity_id"].split(".")[0] in _HA_DOMAINS)
+        except urllib.error.HTTPError as e:
+            why = "it does not accept the token" if e.code in (401, 403) else f"it answered {e.code}"
+            return {"ok": False, "message": f"{self.url} is there, but {why}"}
+        except Exception as e:  # noqa: BLE001 - unreachable, not Home Assistant, not JSON: all "no" with the reason
+            return {"ok": False, "message": f"no answer from {self.url}: {getattr(e, 'reason', None) or e}"}
+        if not isinstance(cfg, dict) or "version" not in cfg:
+            return {"ok": False, "message": f"{self.url} answers, but not as Home Assistant"}
+        name, version = str(cfg.get("location_name") or "Home Assistant"), str(cfg.get("version"))
+        return {"ok": True, "name": name, "version": version, "things": things,
+                "message": f"connected to {name} (Home Assistant {version}): {things} things to control"}
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}

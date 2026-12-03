@@ -28,12 +28,13 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
-from std_srvs.srv import SetBool
+from std_srvs.srv import SetBool, Trigger
 
 from rd_bringup import config
 from rd_interfaces.action import GoToLandmark, RunPolicy, Say
 from rd_nav.landmarks import LandmarkStore
 
+from . import home_config
 from .brain import Brain
 from .ears_mute import EarsMute
 from .skills import ClockSkill, HomeAssistantSkill, MusicSkill, NewsSkill, VolumeSkill, WeatherSkill, default_player
@@ -141,6 +142,9 @@ class VoiceNode(Node):
         dp("weather_latitude", float(config.get("site.weather.latitude", 0.0))); dp("weather_longitude", float(config.get("site.weather.longitude", 0.0)))
         dp("weather_place", str(config.get("site.weather.place", ""))); dp("units", "fahrenheit")
         dp("news_feeds", ["NPR=https://feeds.npr.org/1001/rss.xml", "BBC=https://feeds.bbci.co.uk/news/world/rss.xml"])
+        # Home Assistant: its address, token and spoken names are the robot's own (HASS_URL, HASS_TOKEN, HASS_ALIASES in
+        # ~/.robot_face/voice.env, set on the console's Backdoor page), not this repository's. These three stay empty
+        # unless a launch file has a reason to override them.
         dp("hass_url", ""); dp("hass_token", ""); dp("hass_aliases", [""])
         dp("music_dir", "~/Music"); dp("player_cmd", default_player())      # ffplay, or gst-play-1.0 where there is none
         dp("music_continuous", True); dp("music_duck", 0.6)
@@ -167,6 +171,7 @@ class VoiceNode(Node):
         self.pub_muted = self.create_publisher(Bool, "/voice/muted", QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL))
         self.pub_muted.publish(Bool(data=False))
         self.create_service(SetBool, "/voice/mute", self.on_mute, callback_group=self.cb)
+        self.create_service(Trigger, "/voice/reload_home", self.on_reload_home, callback_group=self.cb)
         self.create_subscription(Bool, "/speaking", self.on_speaking, 10, callback_group=self.cb)
         from sensor_msgs.msg import BatteryState
         self._battery = None                                   # (message, monotonic) from rd_base's battery_monitor
@@ -175,7 +180,8 @@ class VoiceNode(Node):
         self.say_client = ActionClient(self, Say, "say", callback_group=self.cb)
         self.policy_client = ActionClient(self, RunPolicy, "run_policy", callback_group=self.cb)
         feeds = dict(item.split("=", 1) for item in (p("news_feeds") or []) if "=" in item)
-        aliases = dict(item.split("=", 1) for item in (p("hass_aliases") or []) if "=" in item)
+        aliases = (dict(item.split("=", 1) for item in (p("hass_aliases") or []) if "=" in item)
+                   or home_config.parse_aliases(os.environ.get("HASS_ALIASES", "")))
         self.weather = WeatherSkill(float(p("weather_latitude")), float(p("weather_longitude")), str(p("weather_place")), str(p("units")))
         self.news = NewsSkill({k.strip(): v.strip() for k, v in feeds.items()} or None)
         self.home = HomeAssistantSkill(str(p("hass_url")), str(p("hass_token")), {k.strip(): v.strip() for k, v in aliases.items()})
@@ -294,6 +300,16 @@ class VoiceNode(Node):
         self.pub_muted.publish(Bool(data=self.mic_muted))
         self.get_logger().info("microphone muted" if self.mic_muted else "microphone on")
         res.success, res.message = True, "muted" if self.mic_muted else "listening"
+        return res
+
+    def on_reload_home(self, _req, res):
+        """The Home Assistant settings were saved (the Backdoor page): take them from the file, no restart needed."""
+        cfg = home_config.load()
+        self.home.configure(cfg["url"], cfg["token"], cfg["aliases"])
+        res.success = self.home.available()
+        res.message = (f"Home Assistant at {cfg['url']}, {len(cfg['aliases'])} spoken names" if res.success
+                       else "Home Assistant is not set up (no address or no token)")
+        self.get_logger().info(res.message)
         return res
 
     def on_text_in(self, m: String):

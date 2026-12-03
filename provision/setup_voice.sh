@@ -46,8 +46,10 @@ if [ ! -f "$ENVF" ]; then
   cat > "$ENVF" <<EOF
 # Secrets for the rd_voice supervisor unit (sourced by every unit through services/common.env). chmod 600.
 ANTHROPIC_API_KEY=
+# Home Assistant: set on the console's Backdoor page (address, long-lived access token, spoken names)
 HASS_URL=
 HASS_TOKEN=
+HASS_ALIASES=
 EOF
   chmod 600 "$ENVF"
   echo "Wrote $ENVF — add your ANTHROPIC_API_KEY (and Home Assistant URL/token) there."

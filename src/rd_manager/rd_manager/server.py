@@ -1191,6 +1191,80 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(404, "name|forget|reset_greeting|wink")
         return {"ok": True}
 
+    # ---- Home Assistant: what the voice assistant switches lights with (the Backdoor page's card). The address, the
+    #      token and the spoken names live in the robot's own ~/.robot_face/voice.env (rd_voice/home_config.py); the
+    #      token goes in and is never given back out: not to the page, and not to another address either (the saved
+    #      token is only ever sent to the address it was saved with, so a new address needs the token typed again).
+    def _home_token_for(url: str, typed: str) -> str:
+        from rd_voice import home_config
+        cfg = home_config.load()
+        if typed or not cfg["token"]:
+            return typed
+        if url != cfg["url"]:
+            raise ValueError("a new address needs the token typed again: the saved one only goes to the address it was saved with")
+        return cfg["token"]
+
+    def _home_check(url: str, token: str) -> dict:
+        from rd_voice.skills import HomeAssistantSkill
+        skill = HomeAssistantSkill()
+        skill.configure(url, token)                        # not its defaults: those are this unit's environment at its start
+        return skill.check()
+
+    def _home_view(check: bool = False) -> dict:
+        from rd_voice import home_config
+        cfg = home_config.load()
+        out = {"url": cfg["url"], "token_set": bool(cfg["token"]), "aliases": "\n".join(f"{k} = {v}" for k, v in cfg["aliases"].items())}
+        if check:
+            out["check"] = _home_check(cfg["url"], cfg["token"])
+        return out
+
+    def _home_aliases(text: str) -> dict:
+        """The page's box, one 'spoken name = entity_id' a line, or ValueError naming the line that is not one."""
+        out = {}
+        for i, line in enumerate(str(text or "").replace(";", "\n").splitlines(), 1):
+            if not line.strip():
+                continue
+            name, eq, entity = (x.strip() for x in line.partition("="))
+            if not eq or not name or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", entity):
+                raise ValueError(f"spoken names, line {i}: write it as  reading lamp = light.den_lamp")
+            out[name.lower()] = entity
+        return out
+
+    @app.get("/api/homeassistant")
+    def api_homeassistant(check: bool = False):
+        """{url, token_set, aliases (one 'name = entity_id' a line)}; with ?check=1 also check: {ok, message, ...},
+        whether Home Assistant answers from this machine with what is saved."""
+        return _home_view(check)
+
+    @app.post("/api/homeassistant/test")
+    def api_homeassistant_test(body: dict = Body(...)):
+        """Try {url, token} without saving them (no token = the saved one): {ok, message, name, version, things}."""
+        from rd_voice import home_config
+        url = _run(home_config.check_url, body.get("url", ""))
+        return _home_check(url, _run(_home_token_for, url, str(body.get("token") or "").strip()))
+
+    @app.post("/api/homeassistant")
+    def api_homeassistant_save(body: dict = Body(...)):
+        """Save {url, token, aliases} (a missing or empty token keeps the saved one; forget_token: true removes it) and
+        have the voice assistant take them at once. Returns the view with its check, and voice: what the assistant said."""
+        from rd_voice import home_config
+        token = "" if body.get("forget_token") else (str(body.get("token") or "").strip() or None)
+        aliases = _run(_home_aliases, body["aliases"]) if "aliases" in body else None
+        url = _run(home_config.check_url, body["url"]) if "url" in body else None
+        if url is not None and token is None:
+            _run(_home_token_for, url, "")
+        _run(home_config.save, url, token, aliases)
+        voice = "saved; the voice assistant takes it when it starts"
+        if B:
+            from std_srvs.srv import Trigger
+            cl = B.node.create_client(Trigger, "/voice/reload_home", callback_group=B.cb)
+            try:
+                if cl.wait_for_service(timeout_sec=2.0):
+                    voice = "the voice assistant has it: " + cl.call(Trigger.Request()).message
+            finally:
+                B.node.destroy_client(cl)
+        return {**_home_view(check=True), "voice": voice}
+
     @app.get("/api/battery")
     def api_battery():
         """The pack as rd_base's battery_monitor last reported it; `age` in seconds, null fields where it has no value."""

@@ -407,3 +407,67 @@ def test_the_ears_do_not_stay_shut_for_a_sentence_that_is_never_spoken():
     assert m.overdue(281.0, speaking=True) == 181.0                 # no sentence is that long: the report was lost
     m.opened()
     assert m.overdue(1000.0, speaking=False) is None
+
+
+def test_home_assistant_settings_file_and_check(tmp_path, monkeypatch):
+    """The robot's own Home Assistant settings: three lines of its voice.env, written so bash reads them back, the
+    other lines untouched; and the skill's check against a stand-in Home Assistant."""
+    import http.server
+    import json
+    import subprocess
+    import threading
+
+    from rd_voice import home_config
+
+    env = tmp_path / "voice.env"
+    env.write_text("# secrets\nANTHROPIC_API_KEY=sk-keep-me\nHASS_URL=\nexport RD_PLEX_SERVER=\"http://plex:32400\"\n")
+    monkeypatch.setenv("RD_VOICE_ENV", str(env))
+    assert home_config.load() == {"url": "", "token": "", "aliases": {}}
+    got = home_config.save("http://ha.local:8123/", "tok en'with$odd \"chars", {"reading lamp": "light.den_lamp", "the tree": "switch.outlet_3"})
+    assert got == {"url": "http://ha.local:8123", "token": "tok en'with$odd \"chars", "aliases": {"reading lamp": "light.den_lamp", "the tree": "switch.outlet_3"}}
+    text = env.read_text()
+    assert text.startswith("# secrets\nANTHROPIC_API_KEY=sk-keep-me\nHASS_URL=http://ha.local:8123\nexport RD_PLEX_SERVER=") and (env.stat().st_mode & 0o777) == 0o600
+    # bash, which is what the units read it with, sees the same values
+    out = subprocess.run(["bash", "-c", f'set -a; . {env}; printf "%s|%s|%s|%s" "$HASS_URL" "$HASS_TOKEN" "$HASS_ALIASES" "$RD_PLEX_SERVER"'],
+                         capture_output=True, text=True, check=True).stdout
+    assert out == "http://ha.local:8123|tok en'with$odd \"chars|reading lamp=light.den_lamp; the tree=switch.outlet_3|http://plex:32400"
+    assert home_config.save(token="")["token"] == "" and home_config.load()["url"] == "http://ha.local:8123"     # None leaves, "" clears
+    for bad in ("ha.local:8123", "ftp://ha.local", "http://"):
+        try:
+            home_config.check_url(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert home_config.parse_aliases("A = light.a\nb=switch.b; nonsense") == {"a": "light.a", "b": "switch.b"}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.headers.get("Authorization") != "Bearer good":
+                self.send_response(401); self.end_headers(); return
+            body = {"/api/config": {"location_name": "Test House", "version": "2026.11.1"},
+                    "/api/states": [{"entity_id": "light.den_lamp", "state": "off", "attributes": {"friendly_name": "Den Lamp"}},
+                                    {"entity_id": "sensor.temp", "state": "20", "attributes": {}},
+                                    {"entity_id": "switch.outlet_3", "state": "on", "attributes": {}}]}.get(self.path)
+            self.send_response(200 if body is not None else 404); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_port}"
+        h = HomeAssistantSkill("", "")
+        assert h.check()["ok"] is False
+        h.configure(url, "good", {"Reading Lamp": "light.den_lamp"})
+        c = h.check()
+        assert c["ok"] and c["name"] == "Test House" and c["things"] == 2 and "2026.11.1" in c["message"]
+        assert h.resolve("reading lamp") == "light.den_lamp" and h.state_of("den lamp") == "Den Lamp is off."
+        h.configure(url, "bad")
+        c = h.check()
+        assert not c["ok"] and "does not accept the token" in c["message"] and "bad" not in c["message"]
+        h.configure("http://127.0.0.1:9", "good")
+        assert not h.check()["ok"] and "no answer" in h.check()["message"]
+    finally:
+        srv.shutdown()

@@ -10,7 +10,7 @@
   button { background: #2b3340; color: #eee; border: 1px solid #3a4454; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
   button.primary { background: #2f6fed; border-color: #2f6fed; } button.danger { background: #a3302e; border-color: #a3302e; }
   button:disabled { opacity: .5; cursor: default; }
-  input, select { background: #0f1115; color: #eee; border: 1px solid #3a4454; border-radius: 6px; padding: 6px 8px; }
+  input, select, textarea { background: #0f1115; color: #eee; border: 1px solid #3a4454; border-radius: 6px; padding: 6px 8px; }
   input[type=range] { width: 160px; }
   .mono { font-family: ui-monospace, monospace; font-size: 12px; } .muted { color: #8a94a6; } .ok { color: #7bd88f; } .warn { color: #f0b35c; }
   pre { background: #0f1115; padding: 8px; border-radius: 6px; max-height: 160px; overflow: auto; }
@@ -108,6 +108,20 @@
     Straight: mark the floor at a point on the robot, run, tape from the mark to that point, type it in, Use. Spin: the lidars measure it against the walls.
     Do both, then Apply once. The stop zone, the arm guard, HALT and the gamepad all still work.</div>
 </div>
+<div class="card">
+  <div class="row"><b>Home Assistant</b> <span id="ha-state" class="mono muted">…</span></div>
+  <div class="row">
+    <input id="ha-url" placeholder="http://192.168.1.10:8123" size="28" autocomplete="off" spellcheck="false" title="where Home Assistant answers, as this robot reaches it">
+    <input id="ha-token" type="password" placeholder="long-lived access token" size="34" autocomplete="new-password" spellcheck="false" title="Home Assistant: your profile, Security, Long-lived access tokens. Leave empty to keep the saved one.">
+    <button onclick="haTest()" title="try the address and token as typed, without saving">Test</button>
+    <button class="primary" onclick="haSave()">Save</button>
+    <button onclick="if (confirm('Remove the saved token? The robot can then no longer switch anything.')) haSave(true)">Forget token</button>
+  </div>
+  <details style="margin:6px 0"><summary class="muted" style="cursor:pointer">Spoken names: what to call a thing when its name in Home Assistant is not what you say</summary>
+    <div class="row"><textarea id="ha-aliases" class="mono" rows="4" cols="60" spellcheck="false" placeholder="reading lamp = light.den_lamp&#10;the tree = switch.outlet_3"></textarea></div>
+  </details>
+  <div class="muted">What the voice assistant switches lights and reads states with (“Robot Disco, turn on the kitchen light”). Kept on the robot only, in <span class="mono">~/.robot_face/voice.env</span>; the token is never shown again. Save takes effect at once, with no restart.</div>
+</div>
 <div class="card"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
   <span id="ask-echo" class="mono muted"></span></div>
 <div class="row"><b>Say</b> <input id="say" placeholder="something to say" size="40"><button onclick="post('/api/say', {text: $('say').value})">Say</button>
@@ -134,6 +148,32 @@ async function askRobot(ev) {
     if (v.reply && (v.reply_t || 0) > (v0.reply_t || 0)) { $("ask-echo").textContent = `“${text}” → ${v.reply}`; clearInterval(askTimer); }
     else if (Date.now() > until) clearInterval(askTimer);
   }, 1000);
+}
+// Home Assistant: the address and names are filled in once (not over what is being typed); the token only ever goes in
+let haFilled = false;
+function haState(c, more) {
+  $("ha-state").textContent = [c && c.message, more].filter(Boolean).join(" · ");
+  $("ha-state").className = "mono " + (c && c.ok ? "ok" : "warn");
+}
+function haShow(d) {
+  if (!haFilled) { $("ha-url").value = d.url || ""; $("ha-aliases").value = d.aliases || ""; haFilled = true; }
+  $("ha-token").placeholder = d.token_set ? "token saved (type a new one to replace it)" : "long-lived access token";
+  haState(d.check);
+}
+async function haRefresh() {
+  const d = await fetch("/api/homeassistant?check=1").then((r) => r.json()).catch(() => null);
+  if (d) haShow(d); else haState({ ok: false, message: "manager unreachable" });
+}
+async function haTest() {
+  $("ha-state").textContent = "trying…"; $("ha-state").className = "mono muted";
+  const c = await post("/api/homeassistant/test", { url: $("ha-url").value, token: $("ha-token").value });
+  haState(c.message ? c : { ok: false, message: c.detail || "no answer" }, c.ok ? "not saved yet" : "");
+}
+async function haSave(forget) {
+  $("ha-state").textContent = "saving…"; $("ha-state").className = "mono muted";
+  const d = await post("/api/homeassistant", { url: $("ha-url").value, token: forget ? "" : $("ha-token").value, forget_token: !!forget, aliases: $("ha-aliases").value });
+  if (d.url === undefined) return haState({ ok: false, message: d.detail || "not saved" });
+  $("ha-token").value = ""; haFilled = false; haShow(d); haState(d.check, d.voice);
 }
 async function doorRefresh() {
   const d = await fetch("/api/nav/door_pass").then((r) => r.json()).catch(() => ({ running: false }));
@@ -179,5 +219,6 @@ fetch("/api/models").then((r) => r.json()).then((m) => { for (const r of m.runs 
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);
 doorRefresh(); setInterval(doorRefresh, 5000);
+haRefresh();
 </script>
 <script src="/static/hand.js?v=1"></script></main></body></html>
