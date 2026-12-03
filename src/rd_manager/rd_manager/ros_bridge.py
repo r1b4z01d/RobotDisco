@@ -303,6 +303,10 @@ class RosBridge:
         # the arm over the footprint (rd_base/arm_guard.py): its state, the move to the travel pose, "drive anyway"
         from std_srvs.srv import SetBool as _SetBool
         self.travel_client = n.create_client(Trigger, "/arm/go_travel", callback_group=self.cb)
+        from std_msgs.msg import Bool as _FreeBool
+        self.freedrive = False                   # rd_arm's own word on it (/arm/freedrive_state)
+        n.create_subscription(_FreeBool, "/arm/freedrive_state", lambda m: setattr(self, "freedrive", bool(m.data)), 5, callback_group=self.cb)
+        self.freedrive_client = n.create_client(_SetBool, "/arm/freedrive", callback_group=self.cb)
         self.override_client = n.create_client(_SetBool, "/arm/drive_override", callback_group=self.cb)
         self.arm_guard = (None, 0.0)
         n.create_subscription(String, "/arm/footprint_state", lambda m: setattr(self, "arm_guard", (m.data, time.time())), 5, callback_group=self.cb)
@@ -723,6 +727,20 @@ class RosBridge:
         from std_msgs.msg import String
         self.odom_check_pub.publish(String(data=json.dumps(body)))
         return {"ok": True}
+
+    def end_freedrive(self) -> str:
+        """Out of freedrive when the arm is in it: Home and Stow pressed on the page are a word to move the arm, and the
+        arm refuses a move while it can be moved by hand. "" when there was nothing to end."""
+        from std_srvs.srv import SetBool
+        if not self.freedrive:
+            return ""
+        if not self.freedrive_client.wait_for_service(timeout_sec=2.0):
+            return "freedrive is on and rd_arm's /arm/freedrive is not there"
+        r = self.freedrive_client.call(SetBool.Request(data=False))
+        end = time.time() + 2.0
+        while r.success and self.freedrive and time.time() < end:
+            time.sleep(0.05)
+        return "freedrive was on: switched off" if r.success else f"freedrive is on and would not go off: {r.message}"
 
     def stow_arm(self) -> dict:
         """The arm to its travel pose (a planned move), then what the guard says."""

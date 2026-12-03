@@ -82,6 +82,8 @@ class PolicyRunner(Node):
                                  lambda m: setattr(self, "_program_running", bool(m.data)),
                                  QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE),
                                  callback_group=self.cb)
+        self._freedrive = False            # rd_arm's /arm/freedrive_state: the arm is being moved by hand, it follows nothing
+        self.create_subscription(Bool, "/arm/freedrive_state", lambda m: setattr(self, "_freedrive", bool(m.data)), 5, callback_group=self.cb)
         self.server = ActionServer(self, RunPolicy, "run_policy", execute_callback=self.execute, goal_callback=self.on_goal,
                                    cancel_callback=lambda h: CancelResponse.ACCEPT, callback_group=self.cb)
         unit = str(self.get_parameter("server_unit").value)
@@ -390,6 +392,11 @@ class PolicyRunner(Node):
                             was_running = True
                         elif was_running:
                             ended = "arm stopped (protective stop?)"
+                            break
+                        # Freedrive switched in under a run takes the arm away from it: the run of 2026-12-02 went on for
+                        # its whole 75 s sending targets to an arm that followed nothing, and "timed out".
+                        if self._freedrive:
+                            ended = "the arm was put in freedrive"
                             break
                         if goal.max_seconds and time.monotonic() - t_run > goal.max_seconds:
                             ended = "timeout"

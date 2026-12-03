@@ -208,6 +208,18 @@ class TestVla(unittest.TestCase):
         self.assertEqual(capture['squares'], {'scene': 0.4, 'wrist': None, 'side': 0.3})
         send('freedrive')
         self.wait_for(lambda: not states[-1].get('freedrive') and not free[-1], 20, 'freedrive off')
+        # Freedrive is what the arm says it is, and the off key ends it. The arm put in freedrive behind the teleop's
+        # back (as after the teleop restarts with the arm in it: the deck showed nothing, 2026-12-02) shows as freedrive,
+        # and "quit", the deck's off key, takes the arm out of it (it used to leave it limp).
+        from std_srvs.srv import SetBool
+        direct = node.create_client(SetBool, '/arm/freedrive')
+        self.assertTrue(direct.wait_for_service(timeout_sec=10))
+        fut = direct.call_async(SetBool.Request(data=True))
+        self.wait_for(fut.done, 15, 'freedrive switched on at the arm itself')
+        self.assertTrue(fut.result().success, fut.result().message)
+        self.wait_for(lambda: states[-1].get('freedrive') and free[-1], 10, 'the teleop to show the freedrive it did not start')
+        send('quit')
+        self.wait_for(lambda: not states[-1].get('freedrive') and not free[-1], 20, 'the off key to end freedrive')
 
 
     def test_5_a_task_setting_off_has_its_model_loaded_before_the_run(self):
@@ -235,6 +247,33 @@ class TestVla(unittest.TestCase):
         res = fut.result().get_result_async()
         self.wait_for(res.done, 60, 'the run')
         self.assertEqual(serving(), 'the_place_model')
+
+    def test_6_a_run_ends_when_the_arm_is_put_in_freedrive(self):
+        """Freedrive takes the arm from whatever is sending it targets. A run it was switched in under went on for its
+        whole 75 s to an arm that followed nothing, and was reported as a timeout (2026-12-02)."""
+        from std_srvs.srv import SetBool
+        freedrive = self.node.create_client(SetBool, '/arm/freedrive')
+        self.assertTrue(freedrive.wait_for_service(timeout_sec=10))
+        self.assertTrue(self.client.wait_for_server(timeout_sec=10))
+        fut = self.client.send_goal_async(RunPolicy.Goal(task='hold', checkpoint='', backend='fake', max_seconds=40.0, home_first=False, record=False))
+        self.wait_for(fut.done, 10, 'goal response')
+        res = fut.result().get_result_async()
+        end = time.monotonic() + 4.0
+        while time.monotonic() < end:                      # the run under way
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+        self.assertFalse(res.done(), 'the run ended by itself before freedrive was switched on')
+        t0 = time.monotonic()
+        on = freedrive.call_async(SetBool.Request(data=True))
+        self.wait_for(on.done, 15, 'freedrive on')
+        self.assertTrue(on.result().success, on.result().message)
+        self.wait_for(res.done, 15, 'the run to end')
+        r = res.result().result
+        self.assertLess(time.monotonic() - t0, 10.0)
+        self.assertFalse(r.success)
+        self.assertIn('freedrive', r.message)
+        off = freedrive.call_async(SetBool.Request(data=False))
+        self.wait_for(off.done, 15, 'freedrive off')
+        self.assertTrue(off.result().success, off.result().message)
 
 
 @launch_testing.post_shutdown_test()

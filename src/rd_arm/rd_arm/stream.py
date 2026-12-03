@@ -133,7 +133,8 @@ class Stream(Node):
                 self.destroy_subscription(self.joint_sub)
                 self.joint_sub = None
         res.success = bool(r.ok)
-        res.message = ("streaming on" if self.on else "streaming off") if r.ok else "controller switch failed"
+        res.message = ("streaming on" if self.on else "streaming off") if r.ok else (
+            "the arm is in freedrive: switch freedrive off first" if loaded.get("freedrive_mode_controller") == "active" else "controller switch failed")
         self.get_logger().info(res.message)
         return res
 

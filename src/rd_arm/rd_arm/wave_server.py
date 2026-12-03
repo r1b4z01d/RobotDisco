@@ -28,6 +28,7 @@ from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
+from std_msgs.msg import Bool
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -75,6 +76,10 @@ class WaveServer(Node):
         self.trail = Trail(self.poses["vla_home"]) if "vla_home" in self.poses else None
         self._scene_done = False
         self.create_timer(2.0, self.publish_keepout, callback_group=self.cb)
+        # Freedrive (rd_arm/freedrive.py) takes the trajectory controller out: a move asked for meanwhile was "rejected by
+        # the controller" three times over and nobody could tell why the arm would not stow (2026-12-02, 35 minutes).
+        self._freedrive = False
+        self.create_subscription(Bool, "/arm/freedrive_state", lambda m: setattr(self, "_freedrive", bool(m.data)), 5, callback_group=self.cb)
         self.create_service(Trigger, "/arm/go_home", self.on_go_home, callback_group=self.cb)
         self.create_service(Trigger, "/arm/go_travel", self.on_go_travel, callback_group=self.cb)
         # a gesture swings the arm out past the footprint: never while the base is under way
@@ -243,6 +248,8 @@ class WaveServer(Node):
         return GoalResponse.ACCEPT
 
     def arm_ready(self) -> tuple[bool, str]:
+        if self._freedrive:
+            return False, "the arm is in freedrive (it can be moved by hand): switch freedrive off first"
         if not self.get_parameter("require_running").value:
             return True, ""
         if not self.power.wait_for_service(timeout_sec=2.0):

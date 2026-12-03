@@ -241,6 +241,32 @@ class TestArm(unittest.TestCase):
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), travel)), 0.05, 'did not reach the travel pose')
         self.assertLess(min(max(abs(a - b) for a, b in zip(q, vla_home)) for q in seen), 0.05, 'it did not pass through home on the way to the travel pose')
 
+    def test_6_a_move_asked_of_an_arm_in_freedrive_says_so(self):
+        """In freedrive the trajectory controller is out, and a move was "rejected by the controller" with nothing to
+        say why: the arm would not stow for 35 minutes (2026-12-02). It is refused in words, and goes once freedrive
+        is off."""
+        from std_msgs.msg import Bool
+        free = []
+        self.node.create_subscription(Bool, '/arm/freedrive_state', lambda m: free.append(m.data), 10)
+        freedrive = self.node.create_client(SetBool, '/arm/freedrive')
+        go_home = self.node.create_client(Trigger, '/arm/go_home')
+        r = self.call(freedrive, SetBool.Request(data=True))
+        self.assertTrue(r.success, r.message)
+        self.wait_for(lambda: free and free[-1], 5, 'freedrive on')
+        self.assertIn('freedrive_mode_controller', self.active_controllers())
+        q0 = self.joints()
+        t0 = time.monotonic()
+        r = self.call(go_home, Trigger.Request(), timeout=60)
+        self.assertFalse(r.success, r.message)
+        self.assertIn('freedrive', r.message)
+        self.assertLess(time.monotonic() - t0, 5.0, 'the refusal took as long as three tries at the controller')
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.01)
+        r = self.call(freedrive, SetBool.Request(data=False))
+        self.assertTrue(r.success, r.message)
+        self.wait_for(lambda: not free[-1], 5, 'freedrive off')
+        r = self.call(go_home, Trigger.Request(), timeout=90)          # asked at once: the state is out before the service answers
+        self.assertTrue(r.success, r.message)
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

@@ -489,7 +489,11 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
 
     @app.post("/api/arm/home")
     def api_arm_home():
-        return B.call_trigger(B.home_client, timeout=3.0) if B else {"success": False, "message": "no ROS"}
+        if not B:
+            return {"success": False, "message": "no ROS"}
+        note = B.end_freedrive()           # the button is a word to move the arm
+        r = B.call_trigger(B.home_client, timeout=3.0)
+        return {**r, "message": f"{note}; {r.get('message', '')}" if note else r.get("message", "")}
 
     @app.get("/api/arm/guard")
     def api_arm_guard():
@@ -501,7 +505,9 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """The arm to its travel pose, over the footprint: what a drive needs."""
         if not B:
             raise HTTPException(503, "no ROS")
-        return _run(B.stow_arm)
+        note = B.end_freedrive()           # the button is a word to move the arm
+        r = _run(B.stow_arm)
+        return {**r, "message": f"{note}; {r.get('message', '')}" if note else r.get("message", "")}
 
     @app.post("/api/arm/drive_override")
     def api_arm_drive_override(body: dict = Body(default={})):

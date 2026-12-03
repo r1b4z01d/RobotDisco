@@ -56,7 +56,10 @@ class Freedrive(Node):
         self.create_service(Trigger, "/hand/power_cycle", self.on_power_cycle, callback_group=self.cb)
         self.on = False
         self.create_timer(0.2, self.keep_alive, callback_group=self.cb)
-        self.create_timer(1.0, lambda: self.state_pub.publish(Bool(data=self.on)), callback_group=self.cb)
+        # What is published is whether the freedrive controller is in (and the trajectory controller so out), which is
+        # what a move is refused for: after an "off" whose switch failed the arm is no longer limp but still takes no move.
+        self.switched_in = False
+        self.create_timer(1.0, lambda: self.state_pub.publish(Bool(data=self.switched_in)), callback_group=self.cb)
 
     def keep_alive(self):
         if self.on:
@@ -88,6 +91,8 @@ class Freedrive(Node):
                                                           strictness=SwitchController.Request.STRICT, activate_asap=True))
             ok = bool(r.ok)
         self.on = bool(req.data) and ok
+        self.switched_in = bool(req.data) if ok else loaded[ctl] == "active"
+        self.state_pub.publish(Bool(data=self.switched_in))     # at once: a move asked for right after "off" must not be refused on old news
         res.success = ok
         res.message = ("freedrive on: the arm can be moved by hand" if self.on else "freedrive off") if ok else "controller switch failed"
         self.get_logger().info(res.message)

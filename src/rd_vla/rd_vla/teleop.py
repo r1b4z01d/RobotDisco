@@ -38,7 +38,7 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from std_msgs.msg import Float32MultiArray, String
+from std_msgs.msg import Bool, Float32MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 
 from rd_bringup import config
@@ -234,6 +234,10 @@ class Teleop(Node):
         self._pending_rating = None
         self.homing = False                # a go-home is under way: the puck has let go and takes over after it
         self.freedrive = False                # hand-guiding: the arm is moved by hand, nothing is streamed
+        # ... as rd_arm has it. This node's own idea of it was lost in a restart while the arm stayed in freedrive, the
+        # deck showed nothing and every stow was refused (2026-12-02).
+        self._freedrive_switching, self._freedrive_switched = False, 0.0
+        self.create_subscription(Bool, "/arm/freedrive_state", self._on_freedrive_state, 5, callback_group=self.cb)
         self.target = None
         self.curls = [0.0] * 4                # each finger's grasp 0..1 (index, middle, pinky, thumb), before max_curls
         self.lock = threading.Lock()          # the writer: the tick adds frames, the services open / save / discard
@@ -383,6 +387,11 @@ class Teleop(Node):
                 if not r.success:
                     self.log(r.message)
             elif name == "quit":
+                # everything off: the deck's off key is lit for freedrive too, and it left the arm in it (2026-12-02:
+                # pressed eight times, the arm stayed limp and would not stow)
+                # (freedrive first, and waited for: the streamer's own switch run against it makes both fail)
+                if self.freedrive:
+                    self.log(self.set_freedrive(False))
                 self.on_enable(SetBool.Request(data=False), SetBool.Response())
             elif name == "calibrate":
                 if self.calib:
@@ -439,6 +448,16 @@ class Teleop(Node):
         except Exception as e:  # noqa: BLE001  a bad command must never stop the node
             self.log(f"command {name} failed: {type(e).__name__}: {e}")
 
+    def _on_freedrive_state(self, m: Bool):
+        """rd_arm's word on freedrive, once a second and at every change: taken over when it is not this node's own."""
+        if self._freedrive_switching or time.monotonic() - self._freedrive_switched < 0.5 or bool(m.data) == self.freedrive:
+            return                                      # (a word sent before this node's own switch can arrive after it)
+        self.freedrive, self.target = bool(m.data), None
+        self.log("the arm is in freedrive" if self.freedrive else "the arm is out of freedrive")
+        if not self.freedrive and self.enabled:
+            # ended elsewhere (the page's Home or Stow): the puck does not take the arm back on its own
+            self.on_enable(SetBool.Request(data=False), SetBool.Response())
+
     def set_freedrive(self, on: bool) -> str:
         if on and self.recording and not self.freedrive:
             return "freedrive: not in the middle of a recording"
@@ -448,7 +467,11 @@ class Teleop(Node):
             if self.enabled and self.stream.service_is_ready():
                 self.stream.call(SetBool.Request(data=False))      # the streamer lets go before the arm goes limp
             self.observer.cameras_on()
-        r = self.freedrive_client.call(SetBool.Request(data=bool(on)))
+        self._freedrive_switching = True
+        try:
+            r = self.freedrive_client.call(SetBool.Request(data=bool(on)))
+        finally:
+            self._freedrive_switching, self._freedrive_switched = False, time.monotonic()
         if not r.success:
             return f"freedrive: {r.message}"
         self.freedrive, self.target = bool(on), None
