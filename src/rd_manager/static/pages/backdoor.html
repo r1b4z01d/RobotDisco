@@ -4,6 +4,21 @@
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #14161a; color: #e6e6e6; }
   main { padding: 16px; max-width: 1100px; }
+  /* the menu down the left: one section of the page at a time */
+  .shell { display: flex; gap: 14px; align-items: flex-start; }
+  #menu { flex: 0 0 150px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
+  #menu a { color: #c9d1dc; text-decoration: none; padding: 7px 10px; border-radius: 6px; border-left: 3px solid transparent; }
+  #menu a:hover { background: #1d2026; }
+  #menu a.on { background: #1d2026; border-left-color: #2f6fed; color: #fff; }
+  #menu button { margin-top: 10px; }
+  #sections { flex: 1 1 0; min-width: 0; }
+  #sections > .card { margin-top: 0; }
+  @media (max-width: 700px) {
+    .shell { flex-direction: column; }
+    #menu { flex: none; flex-direction: row; flex-wrap: wrap; position: static; }
+    #menu a { border-left: 0; border-bottom: 3px solid transparent; } #menu a.on { border-bottom-color: #2f6fed; }
+    #menu button { margin-top: 0; }
+  }
   h2 { margin: 0 0 8px; font-size: 16px; color: #9ad; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
   .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 8px; padding: 12px; margin: 10px 0; }
@@ -15,11 +30,23 @@
   .mono { font-family: ui-monospace, monospace; font-size: 12px; } .muted { color: #8a94a6; } .ok { color: #7bd88f; } .warn { color: #f0b35c; }
   pre { background: #0f1115; padding: 8px; border-radius: 6px; max-height: 160px; overflow: auto; }
   table { border-collapse: collapse; } td { padding: 2px 10px 2px 0; }
+  #joints td { text-align: center; padding: 2px 8px; }
 </style>
 <link rel="stylesheet" href="/static/hand.css?v=1"></head>
 <body><main>
 <h2>Backdoor <span style="font-size:13px;font-weight:400;color:#8a94a6">— dev tools for driving the arm, hand and policies directly. No guard rails.</span></h2>
-<div class="card">
+<div class="shell">
+<nav id="menu">
+  <a href="#arm">UR5e</a>
+  <a href="#hand">Hand</a>
+  <a href="#policy">Policy</a>
+  <a href="#odometry">Odometry</a>
+  <a href="#home">Home Assistant</a>
+  <a href="#voice">Ask and Say</a>
+  <button class="danger" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Policy): here whatever section is open">HALT</button>
+</nav>
+<div id="sections">
+<div class="card" id="sec-arm">
   <div class="row"><b>UR5e</b> <span id="arm-status" class="mono muted">…</span></div>
   <div class="row">
     <button onclick="power(1)" class="primary">Power on</button><button onclick="power(3)">Unlock protective stop</button>
@@ -30,7 +57,7 @@
   </div>
   <table id="joints" class="mono muted"></table>
 </div>
-<div class="card">
+<div class="card" id="sec-hand">
   <div class="row"><b>Hand</b> <span id="hand-state" class="mono muted"></span>
     <span id="hand-status" class="mono muted">—</span>
     <input id="hand-host" class="mono hand-host" placeholder="192.168.11.117" title="the hand's IP (Enter to apply; blank = the manager's default)">
@@ -66,7 +93,7 @@
     <div class="muted hand-hint">Every command is one UDP datagram to port 8766, sent by the manager; on the hand's lossy WiFi a line can be lost, so repeat it if nothing moved. A running teleop panel or eval streams its own setpoints to the hand and overrides anything sent here.</div>
   </div>
 </div>
-<div class="card">
+<div class="card" id="sec-policy">
   <div class="row"><b>Policy</b></div>
   <div class="row">
     <input id="task" placeholder="task, e.g. Grab and hold tigger" size="34">
@@ -79,13 +106,8 @@
   </div>
   <pre id="policy" class="mono"></pre>
 </div>
-<div class="card">
-  <div class="row"><b>Doors</b>
-    <label title="a narrow opening on a route is taken straight on: the robot lines up on the door's axis a metre before it and drives through at walking pace, steering on the two jambs as the lidars see them. Off: Nav2 takes doors as it finds them."><input type="checkbox" id="door-pass" onchange="post('/api/nav/door_pass', {on: this.checked}).then(doorRefresh)"> door pass: take doorways straight on</label>
-    <span id="door-state" class="mono muted"></span></div>
-</div>
-<div class="card">
-  <div class="row"><b>Odometry check</b> <span id="odo-mult" class="mono muted">…</span></div>
+<div class="card" id="sec-odometry">
+  <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
   <div class="row">
     <input id="odo-dist" type="number" value="2" step="0.5" min="-6" max="6" style="width:64px" title="metres; negative = backwards"> m at
     <input id="odo-speed" type="number" value="0.2" step="0.05" min="0.1" max="0.4" style="width:64px"> m/s
@@ -105,7 +127,7 @@
   </div>
   <pre id="odo-lines" class="mono" style="max-height:220px;white-space:pre-wrap"></pre>
 </div>
-<div class="card">
+<div class="card" id="sec-home">
   <div class="row"><b>Home Assistant</b> <span id="ha-state" class="mono muted">…</span></div>
   <div class="row">
     <input id="ha-url" placeholder="http://192.168.1.10:8123" size="28" autocomplete="off" spellcheck="false" title="where Home Assistant answers, as this robot reaches it">
@@ -118,14 +140,20 @@
     <div class="row"><textarea id="ha-aliases" class="mono" rows="4" cols="60" spellcheck="false" placeholder="reading lamp = light.den_lamp&#10;the tree = switch.outlet_3"></textarea></div>
   </details>
 </div>
-<div class="card"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
+<div class="card" id="sec-voice"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
   <span id="ask-echo" class="mono muted"></span></div>
 <div class="row"><b>Say</b> <input id="say" placeholder="something to say" size="40"><button onclick="post('/api/say', {text: $('say').value})">Say</button>
   <button onclick="post('/api/people/any/wink', {})" title="the face winks once">😉</button>
   <button onclick="post('/api/panels/heart', {})" title="the heart on the side panels for a few seconds">❤️</button>
   <button id="fx-sound" class="mono" onclick="post('/api/panels/sound', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="the side panels' sound-reactive effect on / off (off = back to what they were showing)">.ılılı.</button>
   <button onclick="post('/api/panels/tree', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="a Christmas tree on the side panels, on / off (off = back to their own effect)">🎄</button>
-  <span id="speaking" class="mono muted"></span></div></div>
+  <span id="speaking" class="mono muted"></span></div>
+<div class="row"><b>Doors</b>
+    <label title="a narrow opening on a route is taken straight on: the robot lines up on the door's axis a metre before it and drives through at walking pace, steering on the two jambs as the lidars see them. Off: Nav2 takes doors as it finds them."><input type="checkbox" id="door-pass" onchange="post('/api/nav/door_pass', {on: this.checked}).then(doorRefresh)"> door pass: take doorways straight on</label>
+    <span id="door-state" class="mono muted"></span></div>
+</div>
+</div><!-- /sections -->
+</div><!-- /shell -->
 <script>
 const $ = (id) => document.getElementById(id);
 async function post(path, body) { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const d = await r.json().catch(() => ({})); if (!r.ok) alert(d.detail || r.status); return d; }
@@ -212,6 +240,21 @@ async function refresh() {
   } catch (e) { $("arm-status").textContent = "manager unreachable"; }
 }
 fetch("/api/models").then((r) => r.json()).then((m) => { for (const r of m.runs || []) { const o = document.createElement("option"); o.value = r.run; o.textContent = `${r.run} (${r.last || "?"})`; $("ckpt").append(o); } }).catch(() => {});
+// The menu: one section at a time. /backdoor/#hand opens the hand; with no name in the address, the one last opened.
+const SECTIONS = [...document.querySelectorAll('#menu a')].map((a) => a.getAttribute('href').slice(1));
+function showSection(name) {
+  if (!SECTIONS.includes(name)) name = SECTIONS[0];
+  for (const s of SECTIONS) $('sec-' + s).hidden = s !== name;
+  for (const a of document.querySelectorAll('#menu a')) a.classList.toggle('on', a.getAttribute('href') === '#' + name);
+  try { localStorage.setItem('backdoor.section', name); } catch (e) { /* storage blocked */ }
+}
+function sectionWanted() {
+  let last = '';
+  try { last = localStorage.getItem('backdoor.section') || ''; } catch (e) { /* storage blocked */ }
+  return location.hash.slice(1) || last;
+}
+window.addEventListener('hashchange', () => showSection(location.hash.slice(1)));
+showSection(sectionWanted());
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);
 doorRefresh(); setInterval(doorRefresh, 5000);

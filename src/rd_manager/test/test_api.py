@@ -105,11 +105,16 @@ def test_odometry_check_without_ros(client):
     assert client.get("/api/odom_check").json()["running"] is False
     assert client.post("/api/odom_check", json={"cmd": "straight", "distance": 2.0}).status_code == 503
     page = client.get("/static/pages/backdoor.html").text
-    assert "Odometry check" in page and "/api/odom_check" in page
+    assert "<b>Odometry</b>" in page and "/api/odom_check" in page
     # the door pass switch: off and not running without ROS, and it cannot be set
     assert client.get("/api/nav/door_pass").json() == {"running": False, "on": False}
     assert client.post("/api/nav/door_pass", json={"on": True}).status_code == 503
     assert "door pass" in page and "/api/nav/door_pass" in page
+    # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
+    import re
+    entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
+    assert entries == re.findall(r'<div class="card" id="sec-([a-z]+)">', page) and len(entries) == 6
+    assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
 
 
 def test_map_and_pose_without_ros(client):
