@@ -39,8 +39,11 @@ through), so it has to pass square to the door and centred in it. Three things m
   radian) and, lined up to 3 cm and 2 degrees with its nose 12 cm short of the door, drives through at 0.12 m/s
   holding the middle. Not lined up in time, it backs straight out and tries again, three times. A door that is not
   seen, is blocked, is too narrow or will not line up is handed back to Nav2.
-- **One switch**: `robot.yaml base.door_pass` (what a restart comes up with), the Backdoor page's *door pass*
-  checkbox (for the session), or `ros2 param set /go_to_landmark door_pass true`.
+- **Settings** (`door_config.py`): the switch, the widest opening taken, the run-up, the speed through and the time
+  limit. The Backdoor page's *Doors* section saves them in a file on the data disk (`robot.yaml base.door_file`),
+  which `navigation.launch.py` hands to the landmark server, and sets them on the running node, so a save is in use
+  at the next door. With no file: `robot.yaml base.door_pass` for the switch and the node's own values for the rest.
+  *Restart Service* there restarts `rd_nav` and gives AMCL the robot's pose back (`rd_manager/nav_restart.py`).
 
 A landmark Go and a goal clicked on the console's map both go through it: the landmark server also serves
 `navigate_with_doors` (`nav2_msgs/NavigateToPose`), which the console uses when it is there.
