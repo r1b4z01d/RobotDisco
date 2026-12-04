@@ -1708,12 +1708,13 @@ async function battRefresh() {
     return;
   }
   const pct = b.percentage == null ? null : Math.round(b.percentage * 100);
-  const amps = b.current == null ? "" : ` ${b.current >= 0 ? "+" : "−"}${Math.abs(b.current).toFixed(1)} A`;
   s.hidden = false;
-  s.textContent = `🔋 ${pct == null ? "" : pct + "% "}${b.voltage.toFixed(1)} V${amps}`;
+  s.textContent = `🔋 ${b.voltage.toFixed(1)} V`;      // the voltage only; the rest is in the hover text
   s.className = "mono hdr-batt " + (pct == null ? "muted" : pct <= 10 ? "bad" : pct <= 25 ? "warn" : "muted");
-  s.title = `battery: ${b.voltage.toFixed(2)} V${b.current == null ? "" : `, ${b.current.toFixed(2)} A (negative = discharging)`}` +
-            `${b.temperature == null ? "" : `, board ${b.temperature.toFixed(0)} °C`}${pct == null ? " — set the pack's voltages in robot.yaml battery for a percentage and warnings" : ""}`;
+  s.title = [`battery: ${b.voltage.toFixed(2)} V`,
+             pct == null ? "no percentage: set the pack's voltages in robot.yaml battery (also for the warnings)" : `${pct} %`,
+             b.current == null ? "" : `${b.current >= 0 ? "+" : "−"}${Math.abs(b.current).toFixed(2)} A (negative = discharging)`,
+             b.temperature == null ? "" : `board ${b.temperature.toFixed(0)} °C`].filter(Boolean).join("\n");
 }
 battRefresh(); setInterval(battRefresh, 5000);
 
