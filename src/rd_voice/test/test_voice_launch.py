@@ -153,7 +153,7 @@ class TestVoice(unittest.TestCase):
             self.replies.clear()
             self.text.publish(String(data='robot disco turn on the reading lamp'))
             self.wait_for(lambda: self.replies, 10, 'the answer with Home Assistant set')
-            self.assertEqual(self.replies[-1], 'Okay, den lamp on.')
+            self.assertEqual(self.replies[-1], 'Okay, Den Lamp on.')
             self.assertEqual(calls, [('/api/services/light/turn_on', 'Bearer tok-123', {'entity_id': 'light.den_lamp'})])
         finally:
             house.shutdown()

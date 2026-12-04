@@ -5,7 +5,7 @@ from pathlib import Path
 
 from rd_nav.landmarks import LandmarkStore
 from rd_voice.brain import Brain
-from rd_voice.skills import ClockSkill, HomeAssistantSkill, MusicSkill, NewsSkill, WeatherSkill
+from rd_voice.skills import ClockSkill, HomeAssistantSkill, MusicSkill, NewsSkill, WeatherSkill, spoken_name
 from rd_voice.tasks import NoTaskRunner, TaskRunner, match_task, normalise
 from rd_voice.wake import WakeMatcher
 
@@ -447,13 +447,27 @@ def test_home_assistant_settings_file_and_check(tmp_path, monkeypatch):
             body = {"/api/config": {"location_name": "Test House", "version": "2026.11.1"},
                     "/api/states": [{"entity_id": "light.den_lamp", "state": "off", "attributes": {"friendly_name": "Den Lamp"}},
                                     {"entity_id": "sensor.temp", "state": "20", "attributes": {}},
+                                    {"entity_id": "switch.kitchen_light_switch_kitchen_light_switch", "state": "on",
+                                     "attributes": {"friendly_name": "Kitchen Light Switch Kitchen Light Switch"}},
                                     {"entity_id": "switch.outlet_3", "state": "on", "attributes": {}}]}.get(self.path)
             self.send_response(200 if body is not None else 404); self.send_header("Content-Type", "application/json"); self.end_headers()
             self.wfile.write(json.dumps(body).encode())
 
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            posted.append(self.path)
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b"[]")
+
         def log_message(self, *a):
             pass
 
+    posted = []
+    # a name is said once: Home Assistant doubles it where a device and its control are called the same
+    assert spoken_name("Kitchen Light Switch Kitchen Light Switch") == "Kitchen Light Switch"
+    assert spoken_name("kitchen_light_switch_kitchen_light_switch") == "kitchen light switch"
+    assert spoken_name("Office Dimmer Office Dimmer Light") == "Office Dimmer Light"
+    assert spoken_name("Den Lamp") == "Den Lamp" and spoken_name("Tom Tom") == "Tom" and spoken_name("Hall Light Hall") == "Hall Light Hall"
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -462,8 +476,15 @@ def test_home_assistant_settings_file_and_check(tmp_path, monkeypatch):
         assert h.check()["ok"] is False
         h.configure(url, "good", {"Reading Lamp": "light.den_lamp"})
         c = h.check()
-        assert c["ok"] and c["name"] == "Test House" and c["things"] == 2 and "2026.11.1" in c["message"]
+        assert c["ok"] and c["name"] == "Test House" and c["things"] == 3 and "2026.11.1" in c["message"]
         assert h.resolve("reading lamp") == "light.den_lamp" and h.state_of("den lamp") == "Den Lamp is off."
+        # the confirmation says the thing's name, once: not its entity id, which is the device's name and the control's
+        assert h.turn("kitchen light switch", "off") == "Okay, Kitchen Light Switch off."
+        assert h.turn("the kitchen light", "on") == "Okay, Kitchen Light Switch on."
+        assert posted == ["/api/services/switch/turn_off", "/api/services/switch/turn_on"]
+        assert h.state_of("kitchen light switch") == "Kitchen Light Switch is on."
+        assert "Kitchen Light Switch" in h.names() and "Kitchen Light Switch Kitchen Light Switch" not in h.names()
+        assert h.turn("outlet 3", "toggle") == "Okay, outlet 3 toggled."          # no name in Home Assistant: the id's words
         h.configure(url, "bad")
         c = h.check()
         assert not c["ok"] and "does not accept the token" in c["message"] and "bad" not in c["message"]

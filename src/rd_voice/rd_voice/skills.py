@@ -182,6 +182,17 @@ _HA_DOMAINS = ("light", "switch", "fan", "cover", "media_player", "scene", "scri
                "input_boolean", "vacuum", "humidifier")
 
 
+def spoken_name(name: str) -> str:
+    """A Home Assistant name as it is said. Home Assistant names a thing "<device> <control>", and its entity id the
+    same way, so a switch whose control is called like its device comes out as "Kitchen Light Switch Kitchen Light
+    Switch": a phrase said twice at the start is said once."""
+    words = str(name).replace("_", " ").split()
+    for n in range(len(words) // 2, 0, -1):
+        if [w.lower() for w in words[:n]] == [w.lower() for w in words[n:2 * n]]:
+            return " ".join(words[n:])
+    return " ".join(words)
+
+
 class HomeAssistantSkill:
     def __init__(self, url: str = "", token: str = "", aliases: Optional[Dict[str, str]] = None):
         self.url = (url or os.environ.get("HASS_URL", "")).rstrip("/")
@@ -237,7 +248,7 @@ class HomeAssistantSkill:
             out = []
             for s in self.states():
                 if s["entity_id"].split(".")[0] in _HA_DOMAINS:
-                    out.append(s.get("attributes", {}).get("friendly_name") or s["entity_id"])
+                    out.append(spoken_name(s.get("attributes", {}).get("friendly_name") or s["entity_id"]))
             return sorted(set(out))[:limit]
         except Exception:
             return []
@@ -259,6 +270,7 @@ class HomeAssistantSkill:
                 continue
             fname = s.get("attributes", {}).get("friendly_name") or eid
             cands[fname] = eid
+            cands.setdefault(spoken_name(fname), eid)          # also by the name as it is said (a doubled name once)
         pick = _fuzzy_pick(t, list(cands.keys()))
         if pick is None:
             # try without a trailing device word ("kitchen light" → "kitchen")
@@ -268,6 +280,17 @@ class HomeAssistantSkill:
                     if pick:
                         break
         return cands.get(pick) if pick else None
+
+    def name_of(self, entity_id: str) -> str:
+        """What to call an entity out loud: its name in Home Assistant (not its entity id, which carries the device's
+        name and the control's), with a doubled name said once. From the entity id where Home Assistant gives none."""
+        try:
+            for s in self.states():
+                if s["entity_id"] == entity_id:
+                    return spoken_name(s.get("attributes", {}).get("friendly_name") or entity_id.split(".", 1)[-1])
+        except Exception:  # noqa: BLE001 - no answer: the id's own words will do
+            pass
+        return spoken_name(entity_id.split(".", 1)[-1])
 
     def call(self, domain: str, service: str, entity_id: str, data: Optional[dict] = None) -> None:
         body = json.dumps({"entity_id": entity_id, **(data or {})}).encode()
@@ -292,14 +315,14 @@ class HomeAssistantSkill:
             service = "open_cover" if service == "turn_on" else "close_cover"
         if domain in ("scene", "script"):
             service = "turn_on"
+        name = self.name_of(eid)                 # before the call: it empties the list the name comes from
         try:
             self.call(domain, service, eid)
         except Exception as e:
             return f"Home Assistant refused that: {e}"
-        name = eid.split(".", 1)[1].replace("_", " ")
         verb = {"turn_on": "on", "turn_off": "off", "toggle": "toggled", "open_cover": "opening",
                 "close_cover": "closing", "lock": "locked", "unlock": "unlocked"}.get(service, service)
-        return f"Okay, {name} {verb}." if verb in ("on", "off") else f"Okay, {name} {verb}."
+        return f"Okay, {name} {verb}."
 
     def state_of(self, target: str) -> str:
         if not self.available():
@@ -309,7 +332,7 @@ class HomeAssistantSkill:
             return f"I couldn't find anything called {target}."
         for s in self.states():
             if s["entity_id"] == eid:
-                name = s.get("attributes", {}).get("friendly_name") or eid
+                name = spoken_name(s.get("attributes", {}).get("friendly_name") or eid.split(".", 1)[-1])
                 st = s.get("state")
                 unit = s.get("attributes", {}).get("unit_of_measurement", "")
                 return f"{name} is {st}{(' ' + unit) if unit else ''}."
