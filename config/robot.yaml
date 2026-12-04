@@ -71,9 +71,12 @@ base:
   # On the data disk, not here: the check writes it on the robot, and a deploy must not put old numbers back.
   odometry_file: /mnt/data/odom_calibration.yaml
   # The door pass (rd_nav/door_pass.py): a narrow opening on a route is taken straight on: the robot lines up on the
-  # door's axis a metre before it and drives through holding the middle, on what the lidars see of the two jambs.
-  # false = every goal goes to Nav2 as it is. The Backdoor page switches it for the session without a restart.
+  # door's axis before it and drives through holding the middle, on what the lidars see of the two jambs.
+  # false = every goal goes to Nav2 as it is. This is the value with no settings file: the Backdoor page's Doors
+  # section saves the switch and the pass's other settings (run-up, speed, widest opening, time limit) in door_file,
+  # on the data disk like the odometry calibration, and sets them on the running navigation (rd_nav/door_config.py).
   door_pass: false                # off until Bryan has watched it take a real door (built 2026-12-01, proven in the rig only)
+  door_file: /mnt/data/door_pass.yaml
 
 hand:                             # AmazingHand, ESP32 on the tool flange (firmware/AmazingHand)
   ip: 192.168.11.117

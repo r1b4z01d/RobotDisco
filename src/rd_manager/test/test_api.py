@@ -22,6 +22,7 @@ def _app(tmp_path, monkeypatch, supervisor_url, **kw):
     (tmp_path / "routes").mkdir()
     (tmp_path / "outputs" / "datasets").mkdir(parents=True)
     monkeypatch.delenv("RD_EVALS_DIR", raising=False)
+    monkeypatch.setenv("RD_DOOR_CONFIG", str(tmp_path / "door_pass.yaml"))       # the door pass's settings file, not the robot's
     return build_app(ros=False, sim=False, data_dir=str(tmp_path), robot_url="http://robot:8092", supervisor_url=supervisor_url,
                      maps_dir=tmp_path / "maps", landmarks_dir=tmp_path / "landmarks", routes_dir=tmp_path / "routes", **kw)
 
@@ -109,11 +110,11 @@ def test_odometry_check_without_ros(client):
     # the door pass switch: off and not running without ROS, and it cannot be set
     assert client.get("/api/nav/door_pass").json() == {"running": False, "on": False}
     assert client.post("/api/nav/door_pass", json={"on": True}).status_code == 503
-    assert "door pass" in page and "/api/nav/door_pass" in page
+    assert "/api/nav/door" in page and "/api/nav/restart" in page and 'id="sec-doors"' in page
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert entries == re.findall(r'<div class="card" id="sec-([a-z]+)">', page) and len(entries) == 6
+    assert entries == re.findall(r'<div class="card" id="sec-([a-z]+)">', page) and len(entries) == 7
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
 
 
@@ -327,3 +328,25 @@ def test_home_assistant_token_stays_with_its_address(client, tmp_path, monkeypat
         assert r.status_code == 200 and r.json()["check"]["ok"] is True and set(got) == {"Bearer new-token"}
     finally:
         other.shutdown()
+
+
+def test_door_settings(client, tmp_path):
+    """The Backdoor page's Doors section: the door pass's settings are checked and kept in a file; with no ROS there
+    is no running navigation to set them on, and none to restart."""
+    d = client.get("/api/nav/door").json()
+    keys = [s["key"] for s in d["settings"]]
+    assert keys == ["door_pass", "door_max_opening", "door_run_up", "door_speed", "door_timeout_sec"]
+    assert d["live"] is None and d["saved"]["door_run_up"] == 1.9 and d["restart"] == {"running": False, "log": [], "t": 0.0, "ok": None}
+    assert not (tmp_path / "door_pass.yaml").exists()
+    r = client.post("/api/nav/door", json={"values": {"door_pass": True, "door_run_up": "1.5", "door_speed": 0.1}})
+    assert r.status_code == 200 and r.json()["message"] == "saved; the navigation is not running: in use when it starts"
+    assert r.json()["saved"] == {"door_pass": True, "door_max_opening": 0.85, "door_run_up": 1.5, "door_speed": 0.1, "door_timeout_sec": 180.0}
+    assert client.get("/api/nav/door").json()["saved"] == r.json()["saved"]
+    before = (tmp_path / "door_pass.yaml").read_text()
+    assert "door_pass: true" in before and "door_run_up: 1.5" in before
+    for values, part in (({"door_speed": 2}, "speed through: 2 m/s is outside"), ({"door_run_up": ""}, "run-up"), ({"nope": 1}, "not a door setting")):
+        bad = client.post("/api/nav/door", json={"values": values})
+        assert bad.status_code == 400 and part in bad.json()["detail"], bad.text
+    assert client.post("/api/nav/door", json={}).status_code == 400
+    assert (tmp_path / "door_pass.yaml").read_text() == before
+    assert client.post("/api/nav/restart").status_code == 503                    # no ROS: nothing to put back on the map

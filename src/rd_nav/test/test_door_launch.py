@@ -28,6 +28,10 @@ with open(os.path.join(MAPS, 'door.yaml'), 'w') as _f:
     _f.write(f'image: door.pgm\nmode: trinary\nresolution: {RES}\norigin: [0.0, 0.0, 0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n')
 with open(os.path.join(MAPS, 'active_map'), 'w') as _f:
     _f.write('door')
+# the door pass's settings file (rd_nav/door_config.py): the switch on (robot.yaml has it off) and a speed of its own
+DOOR_FILE = os.path.join(MAPS, 'door_pass.yaml')
+with open(DOOR_FILE, 'w') as _f:
+    _f.write('door_pass: true\ndoor_speed: 0.13\n')
 
 import launch  # noqa: E402
 import launch_testing  # noqa: E402
@@ -49,11 +53,12 @@ from tf2_ros import Buffer, TransformListener  # noqa: E402
 @pytest.mark.launch_test
 @launch_testing.markers.keep_alive
 def generate_test_description():
+    os.environ['RD_DOOR_CONFIG'] = DOOR_FILE       # the navigation launch takes the door pass's settings from this file
     os.environ['RD_MAPS_DIR'] = MAPS               # the launch files and every node they start read the maps from here;
     share = get_package_share_directory('rd_nav')  # taken away again when the test is over (other tests share this process)
     sim = IncludeLaunchDescription(PythonLaunchDescriptionSource(share + '/launch/loopback_sim.launch.py'))
     nav = IncludeLaunchDescription(PythonLaunchDescriptionSource(share + '/launch/navigation.launch.py'),
-                                   launch_arguments=[('use_sim_time', 'true'), ('tag_corrector', 'false'), ('door_pass', 'true')])
+                                   launch_arguments=[('use_sim_time', 'true'), ('tag_corrector', 'false')])
     return launch.LaunchDescription([sim, nav, launch_testing.actions.ReadyToTest()]), {}
 
 
@@ -83,6 +88,7 @@ class TestDoor(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         os.environ.pop('RD_MAPS_DIR', None)
+        os.environ.pop('RD_DOOR_CONFIG', None)
         cls.node.destroy_node()
         rclpy.shutdown()
 
@@ -125,6 +131,16 @@ class TestDoor(unittest.TestCase):
         self.wait_for(nav2_active, 120, 'Nav2 to be active')
         self.spin(1.0)
 
+    def test_1b_settings_file_reaches_the_node(self):
+        """The file's values are the landmark server's parameters: what it has, and the node's own for the rest."""
+        from rcl_interfaces.srv import GetParameters
+        get = self.node.create_client(GetParameters, '/go_to_landmark/get_parameters')
+        self.assertTrue(get.wait_for_service(timeout_sec=10))
+        fut = get.call_async(GetParameters.Request(names=['door_pass', 'door_speed', 'door_run_up']))
+        rclpy.spin_until_future_complete(self.node, fut, timeout_sec=5.0)
+        v = fut.result().values
+        self.assertEqual((v[0].bool_value, round(v[1].double_value, 3), round(v[2].double_value, 3)), (True, 0.13, 1.9))
+
     def test_2_through_the_door_straight_on(self):
         goal = (6.6, 4.6, 0.5)                    # the other room, up and to the side: the route crosses the door at a slant
         fut = self.client.send_goal_async(NavigateToPose.Goal(pose=_pose(self.node, PoseStamped, *goal)))
@@ -158,4 +174,5 @@ class TestDoor(unittest.TestCase):
 class TestShutdown(unittest.TestCase):
     def test_exit_codes(self, proc_info):
         os.environ.pop('RD_MAPS_DIR', None)
+        os.environ.pop('RD_DOOR_CONFIG', None)
         launch_testing.asserts.assertExitCodes(proc_info, allowable_exit_codes=[0, -2, -6, -15])

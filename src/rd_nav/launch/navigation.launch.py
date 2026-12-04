@@ -39,6 +39,8 @@ def generate_launch_description():
     # for every source it lists, and one that never comes keeps the controller from running.
     nav2_yaml = os.path.join(share, 'config', 'nav2.yaml')
     from rd_bringup import config as _robot
+    from rd_nav import door_config
+    _door = door_config.load()
     off = [src for src, key in (('scan_s1', 'sensors.rplidar_s1'), ('scan_s2e', 'sensors.rplidar_s2e'))
            if not (_robot.get(key) or {}).get('enabled', True)]
     if off:
@@ -74,7 +76,9 @@ def generate_launch_description():
                               description='keepout filter mask (built from keepout_zones.yaml for the map it names)'),
         LogInfo(msg=keepout_note),
         DeclareLaunchArgument('tag_corrector', default_value='true'),
-        DeclareLaunchArgument('door_pass', default_value='true' if _robot.get('base.door_pass', True) else 'false',
+        # the door pass's settings: the file the Backdoor page writes (rd_nav/door_config.py), robot.yaml's
+        # base.door_pass and the node's own values where there is no file
+        DeclareLaunchArgument('door_pass', default_value='true' if _door['door_pass'] else 'false',
                               description='take narrow openings on a route straight on (rd_nav/door_pass.py)'),
         # the robot keeps its taught tags outside the source tree (RD_TAG_POSES_FILE, set in the units' common.env)
         DeclareLaunchArgument('tag_poses_file', default_value=os.environ.get('RD_TAG_POSES_FILE') or os.path.join(share, 'config', 'tag_poses.yaml')),
@@ -98,7 +102,8 @@ def generate_launch_description():
              output='screen', arguments=quiet,
              parameters=[{'use_sim_time': use_sim_time, 'autostart': autostart, 'node_names': lifecycle_nodes}]),
         Node(package='rd_nav', executable='go_to_landmark', name='go_to_landmark', output='screen',
-             parameters=[{'use_sim_time': use_sim_time, 'door_pass': ParameterValue(LaunchConfiguration('door_pass'), value_type=bool)}]),
+             parameters=[{k: float(v) for k, v in _door.items() if k != 'door_pass'},
+                         {'use_sim_time': use_sim_time, 'door_pass': ParameterValue(LaunchConfiguration('door_pass'), value_type=bool)}]),
         Node(package='rd_nav', executable='tag_corrector', name='tag_corrector', output='screen',
              parameters=[os.path.join(share, 'config', 'tag_corrector.yaml'),
                          {'use_sim_time': use_sim_time, 'tag_poses_file': LaunchConfiguration('tag_poses_file')}],

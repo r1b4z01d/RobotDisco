@@ -23,17 +23,20 @@
     </nav>
     <div class="brand">Robot Disco <span>V5</span></div>
     <div class="hdr-right">
-      <span id="hdr-batt" class="mono muted hdr-batt" title="battery: nothing heard from the monitor board" hidden>—</span>
+      <span id="hdr-batt" class="mono muted hdr-batt" hidden>—</span>
       <span id="music-box" class="music-box" title="the music the robot is playing (Plexamp)">
         <span id="music-now" class="mono muted">no music</span>
         <button id="music-prev" class="btn tiny" type="button" title="previous song">⏮</button>
         <button id="music-toggle" class="btn tiny" type="button" title="pause / play">⏯</button>
         <button id="music-next" class="btn tiny" type="button" title="next song">⏭</button>
       </span>
-      <span id="hdr-vol" class="hdr-vol" title="robot speaker volume">
+      <span id="hdr-vol" class="hdr-vol">
         <button id="vol-mute" class="btn icon" title="mute / unmute the robot speaker">🔊</button>
-        <input id="vol-range" type="range" min="0" max="100" step="1" value="0" disabled>
-        <span id="vol-pct" class="mono muted">—</span>
+        <!-- the slider drops down under the percentage while the pointer is on either (or the percentage has the focus) -->
+        <span id="vol-drop" class="vol-drop">
+          <span id="vol-pct" class="mono muted" tabindex="0">—</span>
+          <span class="vol-pop"><input id="vol-range" type="range" min="0" max="100" step="1" value="0" disabled aria-label="robot speaker volume"></span>
+        </span>
       </span>
       <span id="hdr-robot" class="hdr-robot" hidden><!-- stays hidden: the teleop page shows its own state, and this line pushed the menu about -->
         <span id="robot-status" class="mono muted">—</span>

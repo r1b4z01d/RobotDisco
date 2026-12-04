@@ -31,6 +31,7 @@
   pre { background: #0f1115; padding: 8px; border-radius: 6px; max-height: 160px; overflow: auto; }
   table { border-collapse: collapse; } td { padding: 2px 10px 2px 0; }
   #joints td { text-align: center; padding: 2px 8px; }
+  #door-form td { padding: 4px 12px 4px 0; } #door-form input[type=number] { width: 80px; }
 </style>
 <link rel="stylesheet" href="/static/hand.css?v=1"></head>
 <body><main>
@@ -40,6 +41,7 @@
   <a href="#arm">UR5e</a>
   <a href="#hand">Hand</a>
   <a href="#evaluation">Evaluation</a>
+  <a href="#doors">Doors</a>
   <a href="#odometry">Odometry</a>
   <a href="#home">Home Assistant</a>
   <a href="#voice">Ask and Say</a>
@@ -106,6 +108,16 @@
   </div>
   <pre id="policy" class="mono"></pre>
 </div>
+<div class="card" id="sec-doors">
+  <div class="row"><b>Doors</b> <span id="door-state" class="mono muted">…</span></div>
+  <table id="door-form"></table>
+  <div class="row">
+    <button class="primary" onclick="doorSave()" title="keeps these settings on the robot and sets them on the running navigation: in use from the next door, no restart needed">Save</button>
+    <button onclick="doorRestart()" title="restarts the navigation service (rd_nav). Driving to a goal stops; the robot's place on the map is put back afterwards">Restart Service</button>
+    <span id="door-note" class="mono muted"></span>
+  </div>
+  <pre id="door-log" class="mono" hidden></pre>
+</div>
 <div class="card" id="sec-odometry">
   <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
   <div class="row">
@@ -148,9 +160,6 @@
   <button id="fx-sound" class="mono" onclick="post('/api/panels/sound', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="the side panels' sound-reactive effect on / off (off = back to what they were showing)">.ılılı.</button>
   <button onclick="post('/api/panels/tree', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="a Christmas tree on the side panels, on / off (off = back to their own effect)">🎄</button>
   <span id="speaking" class="mono muted"></span></div>
-<div class="row"><b>Doors</b>
-    <label title="a narrow opening on a route is taken straight on: the robot lines up on the door's axis a metre before it and drives through at walking pace, steering on the two jambs as the lidars see them. Off: Nav2 takes doors as it finds them."><input type="checkbox" id="door-pass" onchange="post('/api/nav/door_pass', {on: this.checked}).then(doorRefresh)"> door pass: take doorways straight on</label>
-    <span id="door-state" class="mono muted"></span></div>
 </div>
 </div><!-- /sections -->
 </div><!-- /shell -->
@@ -199,10 +208,54 @@ async function haSave(forget) {
   if (d.url === undefined) return haState({ ok: false, message: d.detail || "not saved" });
   $("ha-token").value = ""; haFilled = false; haShow(d); haState(d.check, d.voice);
 }
-async function doorRefresh() {
-  const d = await fetch("/api/nav/door_pass").then((r) => r.json()).catch(() => ({ running: false }));
-  $("door-pass").checked = !!d.on; $("door-pass").disabled = !d.running;
-  $("door-state").textContent = d.running ? (d.on ? "on for this session" : "off") : "navigation is not running";
+// Doors: the door pass's settings (/api/nav/door). The boxes are filled once, and again after a save; the state line
+// and the restart's progress are read every two seconds and never touch what is being typed.
+let doorSettings = [], doorWasRestarting = false;
+const doorShown = (v, st) => st.type === "bool" ? (v ? "on" : "off") : `${v} ${st.unit}`;
+function doorFill(d) {
+  doorSettings = d.settings || [];
+  const v = d.saved || {};
+  $("door-form").innerHTML = doorSettings.map((st) => st.type === "bool"
+    ? `<tr title="${st.help}"><td>${st.label}</td><td colspan="2"><label><input type="checkbox" id="door-${st.key}"${v[st.key] ? " checked" : ""}> take doorways straight on</label></td><td id="door-live-${st.key}" class="mono muted"></td></tr>`
+    : `<tr title="${st.help}"><td>${st.label}</td><td><input type="number" id="door-${st.key}" value="${v[st.key]}" min="${st.min}" max="${st.max}" step="${st.step}"> ${st.unit}</td><td class="mono muted">${st.min} to ${st.max}</td><td id="door-live-${st.key}" class="mono muted"></td></tr>`).join("");
+}
+function doorState(d) {
+  const live = d.live, saved = d.saved || {};
+  $("door-state").textContent = live ? (live.door_pass ? "on" : "off") : "navigation is not running";
+  for (const st of doorSettings) {
+    const cell = $("door-live-" + st.key);
+    if (cell) cell.textContent = live && live[st.key] !== undefined && live[st.key] !== saved[st.key] ? `the navigation has ${doorShown(live[st.key], st)}` : "";
+  }
+  const job = d.restart || {};
+  $("door-log").hidden = !(job.log || []).length;
+  $("door-log").textContent = (job.log || []).join("\n");
+  if (job.running) $("door-note").textContent = "restarting…";
+  else if (doorWasRestarting) $("door-note").textContent = job.ok ? "restarted" : "the restart did not finish: see below";
+  doorWasRestarting = !!job.running;
+}
+async function doorRefresh(fill) {
+  const d = await fetch("/api/nav/door").then((r) => r.json()).catch(() => null);
+  if (!d) { $("door-state").textContent = "manager unreachable"; return; }
+  if (fill || !doorSettings.length) doorFill(d);
+  doorState(d);
+}
+async function doorSave() {
+  const values = {};
+  for (const st of doorSettings) values[st.key] = st.type === "bool" ? $("door-" + st.key).checked : $("door-" + st.key).value;
+  $("door-note").textContent = "saving…";
+  const r = await fetch("/api/nav/door", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values }) });
+  const d = await r.json().catch(() => ({}));
+  $("door-note").textContent = r.ok ? d.message : (d.detail || "not saved");
+  $("door-note").className = "mono " + (r.ok ? "ok" : "warn");
+  if (r.ok) doorRefresh(true);
+}
+async function doorRestart() {
+  if (!confirm("Restart the navigation service? Driving to a goal stops. The robot's place on the map is put back afterwards.")) return;
+  const r = await fetch("/api/nav/restart", { method: "POST" });
+  const d = await r.json().catch(() => ({}));
+  $("door-note").className = "mono " + (r.ok ? "muted" : "warn");
+  $("door-note").textContent = r.ok ? "restarting…" : (d.detail || "not started");
+  doorRefresh();
 }
 async function odo(body) { await post("/api/odom_check", body); odoRefresh(); }
 async function odoApply() {
@@ -257,7 +310,7 @@ window.addEventListener('hashchange', () => showSection(location.hash.slice(1)))
 showSection(sectionWanted());
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);
-doorRefresh(); setInterval(doorRefresh, 5000);
+doorRefresh(true); setInterval(() => doorRefresh(), 2000);
 haRefresh();
 </script>
 <script src="/static/hand.js?v=1"></script></main></body></html>

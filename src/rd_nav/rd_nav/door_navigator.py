@@ -261,6 +261,9 @@ class DoorNavigator:
         """Nav2 to `goal`, the doors on the way taken by the door pass. (GoalStatus or None, Nav2's error code).
         `say(text)` is told what is going on ("to the door", "through the door")."""
         log = self.node.get_logger()
+        # the run-up and the speed as they are set now (the Backdoor page changes them on the running node)
+        self.params.run_up = float(self.node.get_parameter("door_run_up").value)
+        self.params.v = float(self.node.get_parameter("door_speed").value)
         for _ in range(6):                                   # more doors than that on one route is a route gone wrong
             if not self.enabled() or cancelled():
                 break

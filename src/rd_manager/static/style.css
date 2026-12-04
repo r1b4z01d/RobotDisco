@@ -248,7 +248,14 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .hdr-batt.warn { color: #ffb347; }
 .hdr-batt.bad { color: #ff6b6b; font-weight: 600; }
 .hdr-vol { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.hdr-vol input[type=range] { width: 90px; accent-color: var(--accent); margin: 0; }
+.hdr-vol input[type=range] { width: 150px; accent-color: var(--accent); margin: 0; display: block; }
+/* the slider: a drop-down under the percentage, there while the pointer is on the percentage or on the slider, while
+   the percentage has the focus (a tap), and for as long as the slider is being dragged */
+.vol-drop { position: relative; display: inline-flex; align-items: center; }
+.vol-pop { display: none; position: absolute; top: 100%; right: -8px; z-index: 60; padding: 12px 12px 10px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+.vol-drop:hover .vol-pop, .vol-drop:focus-within .vol-pop, .vol-drop.dragging .vol-pop { display: block; }
+#vol-pct { cursor: default; }
 .hdr-vol input[type=range]:disabled { opacity: .35; }
 .hdr-vol .btn.icon { padding: 2px 6px; font-size: 14px; line-height: 1; }
 .hdr-vol .btn.icon.off { color: #ffb347; }

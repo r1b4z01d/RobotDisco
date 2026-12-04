@@ -248,3 +248,63 @@ def test_uncropped_view_draws_the_square_on_the_upright_frame():
     assert tuple(out[5, 180]) == (50, 50, 50) and tuple(out[635, 180]) == (50, 50, 50)     # outside it: dimmed
     whole = upright_with_square(frame, "wrist", squares={"wrist": None}, rotate=0)
     assert whole.shape == (360, 640, 3) and (whole == 100).all()         # an uncropped camera: nothing drawn
+
+
+def test_navigation_restart_puts_the_robot_back_on_the_map():
+    """rd_manager/nav_restart.py: the map against the odometry before the restart, joined to the odometry afterwards,
+    is the pose given back: also when the robot was pushed meanwhile."""
+    import math
+    from rd_manager.nav_restart import compose, restart_navigation
+    x, y, yaw = compose((1.0, 2.0, math.pi / 2), (0.5, 0.0, 0.1))
+    assert (round(x, 6), round(y, 6), round(yaw, 6)) == (1.0, 2.5, round(math.pi / 2 + 0.1, 6))
+
+    class Sv:
+        def __init__(self):
+            self.did = []
+
+        def action(self, name, action):
+            self.did.append((name, action))
+
+    class Bridge:
+        """Localised before the restart; afterwards AMCL listens after a moment and takes the second pose sent."""
+        def __init__(self, localised=True, listens=True, takes=2):
+            self.pose, self.pose_t, self.sent, self.asked = ({"x": 3.0, "y": 1.0, "yaw": 0.0} if localised else None), 0.0, [], 0
+            self.listens, self.takes, self.odom = listens, takes, (2.0, 0.0, 0.0)
+
+        def pose_fresh(self):
+            return self.pose
+
+        def frame(self, parent, child):
+            return (1.0, 1.0, 0.0) if parent == "map" else self.odom
+
+        def initialpose_listeners(self):
+            self.asked += 1
+            return 1 if self.listens and self.asked > 2 else 0
+
+        def publish_initialpose(self, x, y, yaw, std_xy, std_yaw):
+            self.sent.append((round(x, 3), round(y, 3), round(yaw, 3), std_xy, std_yaw))
+            if len(self.sent) >= self.takes:
+                import time
+                self.pose, self.pose_t = {"x": x + 0.01, "y": y, "yaw": yaw}, time.time() + 1.0
+
+    def run(b, **kw):
+        log, sv = [], Sv()
+        if b.pose:                                   # the stand-in forgets its pose when the unit restarts
+            sv.action = lambda n, a, _sv=sv: (_sv.did.append((n, a)), setattr(b, "pose", None), setattr(b, "odom", (2.3, 0.0, 0.0)))
+        ok = restart_navigation(sv, b, log.append, wait_amcl=0.2, wait_pose=0.05, sleep=lambda s: __import__("time").sleep(0.01), **kw)
+        return ok, log, sv
+
+    b = Bridge()
+    ok, log, sv = run(b)
+    assert ok and sv.did == [("rd_nav", "restart")]
+    # pushed 30 cm forward during the restart: the pose given back is 30 cm on from where the robot was, and tight
+    assert b.sent == [(3.3, 1.0, 0.0, 0.05, 0.03)] * 2 and log[-1] == "the robot is back on the map, 1 cm from the place given"
+    b = Bridge(localised=False)
+    ok, log, sv = run(b)
+    assert ok and b.sent == [] and "none to put back" in log[0]
+    b = Bridge(listens=False)
+    ok, log, _ = run(b)
+    assert not ok and b.sent == [] and "by hand" in log[-1]
+    b = Bridge(takes=99)
+    ok, log, _ = run(b, tries=2)
+    assert not ok and len(b.sent) == 2 and "did not take the pose" in log[-1]

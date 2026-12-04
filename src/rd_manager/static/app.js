@@ -1704,17 +1704,16 @@ async function battRefresh() {
   let b; try { b = await api("/api/battery"); } catch (e) { return; }
   if (!b || b.voltage == null || !b.present || b.age > 10) {
     s.hidden = !(b && b.voltage != null);            // never heard: no chip at all; heard and gone: say so
-    s.textContent = "🔋 ?"; s.className = "mono muted hdr-batt"; s.title = "battery: the monitor board went quiet";
+    s.textContent = "🔋 ?"; s.className = "mono muted hdr-batt";
     return;
   }
   const pct = b.percentage == null ? null : Math.round(b.percentage * 100);
   s.hidden = false;
-  s.textContent = `🔋 ${b.voltage.toFixed(1)} V`;      // the voltage only; the rest is in the hover text
+  // all of it in the bar, no hover text: 🔋 56% 38.1V -3.9A 30° (a minus = drawing from the pack)
+  s.textContent = ["🔋", pct == null ? "" : `${pct}%`, `${b.voltage.toFixed(1)}V`,
+                   b.current == null ? "" : `${b.current.toFixed(1)}A`,
+                   b.temperature == null ? "" : `${b.temperature.toFixed(0)}°`].filter(Boolean).join(" ");
   s.className = "mono hdr-batt " + (pct == null ? "muted" : pct <= 10 ? "bad" : pct <= 25 ? "warn" : "muted");
-  s.title = [`battery: ${b.voltage.toFixed(2)} V`,
-             pct == null ? "no percentage: set the pack's voltages in robot.yaml battery (also for the warnings)" : `${pct} %`,
-             b.current == null ? "" : `${b.current >= 0 ? "+" : "−"}${Math.abs(b.current).toFixed(2)} A (negative = discharging)`,
-             b.temperature == null ? "" : `board ${b.temperature.toFixed(0)} °C`].filter(Boolean).join("\n");
 }
 battRefresh(); setInterval(battRefresh, 5000);
 
@@ -1753,10 +1752,14 @@ function volSend(payload) {
     vol.last = null;
   })();
 }
-$("#vol-range").addEventListener("pointerdown", () => { vol.dragging = true; });
-$("#vol-range").addEventListener("pointerup", () => { vol.dragging = false; });
+// the slider is in a drop-down under the percentage (style.css .vol-drop): it stays open while it is dragged, also
+// with the pointer off it
+function volDragging(on) { vol.dragging = on; $("#vol-drop").classList.toggle("dragging", on); }
+$("#vol-range").addEventListener("pointerdown", () => volDragging(true));
+window.addEventListener("pointerup", () => { if (vol.dragging) volDragging(false); });
+window.addEventListener("pointercancel", () => { if (vol.dragging) volDragging(false); });
 $("#vol-range").addEventListener("input", (e) => { $("#vol-pct").textContent = `${e.target.value}%`; volSend({ volume: Number(e.target.value) }); });
-$("#vol-range").addEventListener("change", (e) => { vol.dragging = false; volSend({ volume: Number(e.target.value) }); });
+$("#vol-range").addEventListener("change", (e) => { volDragging(false); volSend({ volume: Number(e.target.value) }); });
 $("#vol-mute").addEventListener("click", () => volSend({ muted: !vol.muted }));
 volRefresh();
 vol.timer = setInterval(volRefresh, 10000);

@@ -621,6 +621,16 @@ class RosBridge:
     def pose_fresh(self):
         return self.pose if time.time() - self.pose_t < FRAME_HOLD_S else None
 
+    def frame(self, parent: str, child: str) -> tuple | None:
+        """Where `child` is in `parent` as the transforms have it now: (x, y, yaw), or None when they do not say."""
+        try:
+            from rclpy.time import Time
+            tf = self.buf.lookup_transform(parent, child, Time())
+        except Exception:  # noqa: BLE001
+            return None
+        t = tf.transform.translation
+        return float(t.x), float(t.y), float(_yaw(tf.transform.rotation))
+
     # ---- the voice assistant
     def _voice_set(self, key: str, value: str):
         self.voice[key] = value
@@ -804,15 +814,21 @@ class RosBridge:
         if h.accepted:
             h.get_result_async().add_done_callback(lambda r: self.nav_goal.update(active=False, status=f"ended {r.result().status}"))
 
-    def publish_initialpose(self, x: float, y: float, yaw: float) -> dict:
+    def initialpose_listeners(self) -> int:
+        """How many nodes listen for a pose on /initialpose (AMCL, once it is up)."""
+        return self.init_pub.get_subscription_count()
+
+    def publish_initialpose(self, x: float, y: float, yaw: float, std_xy: float = 0.5, std_yaw: float = 0.2617) -> dict:
+        """A pose for AMCL. The standard deviations are how sure it is: the defaults are a click on the map (half a
+        metre, 15 degrees); a pose the robot itself had a moment ago is given back much tighter."""
         from geometry_msgs.msg import PoseWithCovarianceStamped
         ip = PoseWithCovarianceStamped()
         ip.header.frame_id = "map"
         ip.pose.pose.position.x, ip.pose.pose.position.y = float(x), float(y)
         ip.pose.pose.orientation.z, ip.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         cov = [0.0] * 36
-        cov[0] = cov[7] = 0.25
-        cov[35] = 0.0685
+        cov[0] = cov[7] = float(std_xy) ** 2
+        cov[35] = float(std_yaw) ** 2
         ip.pose.covariance = cov
         self.init_pub.publish(ip)
         self.published = {"type": "initialpose", "x": x, "y": y, "yaw": yaw, "t": time.time()}
@@ -992,6 +1008,32 @@ class RosBridge:
                 raise RuntimeError("the landmark server did not take the setting")
         r = get.call(GetParameters.Request(names=["door_pass"]))
         return {"running": True, "on": bool(r.values and r.values[0].bool_value)}
+
+    def door_settings(self, values: dict | None = None) -> dict | None:
+        """The door pass's settings on the running landmark server (rd_nav/door_config.py names them): read them, or
+        with `values` set those first. None = the server is not there."""
+        from rcl_interfaces.msg import Parameter, ParameterValue
+        from rcl_interfaces.srv import GetParameters, SetParameters
+        from rd_nav import door_config
+        self.door_pass()                              # makes the two clients
+        get, put = self._door_clients
+        if not get.wait_for_service(timeout_sec=1.0):
+            return None
+        if values:
+            params = [Parameter(name=k, value=ParameterValue(type=1, bool_value=v) if isinstance(v, bool)
+                                else ParameterValue(type=3, double_value=float(v))) for k, v in values.items()]
+            r = put.call(SetParameters.Request(parameters=params))
+            bad = [f"{p.name} ({res.reason or 'refused'})" for p, res in zip(params, r.results) if not res.successful]
+            if bad:
+                raise RuntimeError("the landmark server did not take " + ", ".join(bad))
+        r = get.call(GetParameters.Request(names=list(door_config.KEYS)))
+        out = {}
+        for key, v in zip(door_config.KEYS, r.values):
+            if v.type == 1:
+                out[key] = bool(v.bool_value)
+            elif v.type in (2, 3):
+                out[key] = round(float(v.double_value if v.type == 3 else v.integer_value), 3)
+        return out
 
     def set_volume(self, level: float) -> dict:
         from rcl_interfaces.msg import Parameter, ParameterValue

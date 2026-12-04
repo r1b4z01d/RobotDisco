@@ -529,6 +529,71 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(503, "no ROS")
         return _run(B.door_pass, bool(body.get("on")))
 
+    # ---- the door pass's settings (rd_nav/door_config.py): kept in a file on the robot's data disk, which the
+    #      navigation reads when it starts, and set on the running landmark server too, so a save is in use at the
+    #      next door without a restart.
+    def _door_live():
+        try:
+            return B.door_settings() if B else None
+        except Exception:  # noqa: BLE001 - the landmark server is going down or coming up
+            return None
+
+    @app.get("/api/nav/door")
+    def api_door():
+        """{settings: what there is to set, saved: the file's values, live: the running navigation's (null = not
+        running), restart: the navigation restart's progress}."""
+        from rd_nav import door_config
+        return {"settings": door_config.describe(), "saved": door_config.load(), "live": _door_live(), "restart": nav_restart}
+
+    @app.post("/api/nav/door")
+    def api_door_save(body: dict = Body(...)):
+        """{values: {door_pass, door_max_opening, door_run_up, door_speed, door_timeout_sec}} (any of them): checked,
+        saved, and set on the running navigation."""
+        from rd_nav import door_config
+        values = body.get("values")
+        if not isinstance(values, dict) or not values:
+            raise HTTPException(400, "values: the settings to save")
+        try:
+            saved = door_config.save(values)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(500, f"the settings file could not be written: {e}")
+        live, note = None, "saved; the navigation is not running: in use when it starts"
+        if B:
+            try:
+                live = B.door_settings(saved)
+                if live is not None:
+                    note = "saved, and in use from the next door"
+            except Exception as e:  # noqa: BLE001
+                note = f"saved, but not set on the running navigation ({e}): in use after a restart of the service"
+        return {"ok": True, "saved": saved, "live": live, "message": note}
+
+    nav_restart = {"running": False, "log": [], "t": 0.0, "ok": None}
+
+    @app.post("/api/nav/restart")
+    def api_nav_restart():
+        """Restart the navigation unit and put the robot back on the map (rd_manager/nav_restart.py). Runs on its
+        own: GET /api/nav/door shows how far it is."""
+        from .nav_restart import restart_navigation
+        if not sv or not B:
+            raise HTTPException(503, "no supervisor" if not sv else "no ROS")
+        if nav_restart["running"] or sv.job["running"]:
+            raise HTTPException(409, "a restart is already running")
+
+        def job():
+            try:
+                nav_restart["ok"] = restart_navigation(sv, B, nav_restart["log"].append)
+            except Exception as e:  # noqa: BLE001
+                nav_restart["log"].append(f"failed: {type(e).__name__}: {e}")
+                nav_restart["ok"] = False
+            finally:
+                nav_restart["running"] = False
+
+        nav_restart.update(running=True, log=[], t=time.time(), ok=None)
+        threading.Thread(target=job, daemon=True).start()
+        return {"ok": True, "started": True}
+
     @app.get("/api/odom_check")
     def api_odom_check():
         """The odometry check (rd_base/odom_check.py): its phase, what it measured, what it proposes, what the wheels use."""
