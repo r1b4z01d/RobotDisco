@@ -39,11 +39,11 @@
 <nav id="menu">
   <a href="#arm">UR5e</a>
   <a href="#hand">Hand</a>
-  <a href="#policy">Policy</a>
+  <a href="#evaluation">Evaluation</a>
   <a href="#odometry">Odometry</a>
   <a href="#home">Home Assistant</a>
   <a href="#voice">Ask and Say</a>
-  <button class="danger" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Policy): here whatever section is open">HALT</button>
+  <button class="danger" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Evaluation): here whatever section is open">HALT</button>
 </nav>
 <div id="sections">
 <div class="card" id="sec-arm">
@@ -93,8 +93,8 @@
     <div class="muted hand-hint">Every command is one UDP datagram to port 8766, sent by the manager; on the hand's lossy WiFi a line can be lost, so repeat it if nothing moved. A running teleop panel or eval streams its own setpoints to the hand and overrides anything sent here.</div>
   </div>
 </div>
-<div class="card" id="sec-policy">
-  <div class="row"><b>Policy</b></div>
+<div class="card" id="sec-evaluation">
+  <div class="row"><b>Evaluation</b></div>
   <div class="row">
     <input id="task" placeholder="task, e.g. Grab and hold tigger" size="34">
     <select id="ckpt"><option value="">served checkpoint</option></select>
