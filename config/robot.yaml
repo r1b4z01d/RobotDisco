@@ -100,7 +100,8 @@ battery:                          # the monitor board on the pack: D1 mini + INA
                                   # {"Voltage","Current","Temperature"} to this PC four times a second
   ports:
     udp: 8889
-  current_sign: 1                 # -1 if the shunt is wired so that discharge reads positive (/battery: negative = discharging)
+  current_sign: -1                # the board reads discharge as positive (pack + into IN+): -1 turns it round, so that
+                                  # /battery is negative when drawing. Measured 2026-12-04: +3.9 A with the voltage falling.
   # The pack: 10S10P lithium-ion (Bryan, 2026-11-12): 42.0 V full, 36 V nominal. Per cell: full 4.20, low 3.50,
   # critical 3.35, counted empty at 3.30 (the BMS cuts off lower still; below 3.3 V a cell has almost nothing left).
   full_v: 42.0                    # resting voltage fully charged     } the percentage, linear between the two: a rough
