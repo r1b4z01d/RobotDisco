@@ -104,9 +104,6 @@
     <span id="odo-phase" class="mono muted"></span>
   </div>
   <pre id="odo-lines" class="mono" style="max-height:220px;white-space:pre-wrap"></pre>
-  <div class="muted">The robot drives by its wheels alone, with nothing steering it: give it 3 m of clear floor for the straight run and room to turn for the spin.
-    Straight: mark the floor at a point on the robot, run, tape from the mark to that point, type it in, Use. Spin: the lidars measure it against the walls.
-    Do both, then Apply once. The stop zone, the arm guard, HALT and the gamepad all still work.</div>
 </div>
 <div class="card">
   <div class="row"><b>Home Assistant</b> <span id="ha-state" class="mono muted">…</span></div>
@@ -117,7 +114,7 @@
     <button class="primary" onclick="haSave()">Save</button>
     <button onclick="if (confirm('Remove the saved token? The robot can then no longer switch anything.')) haSave(true)">Forget token</button>
   </div>
-  <details style="margin:6px 0"><summary class="muted" style="cursor:pointer">Spoken names</summary>
+  <details style="margin:6px 0"><summary class="muted" style="cursor:pointer">Custom Names:</summary>
     <div class="row"><textarea id="ha-aliases" class="mono" rows="4" cols="60" spellcheck="false" placeholder="reading lamp = light.den_lamp&#10;the tree = switch.outlet_3"></textarea></div>
   </details>
 </div>

@@ -307,7 +307,7 @@ class VoiceNode(Node):
         cfg = home_config.load()
         self.home.configure(cfg["url"], cfg["token"], cfg["aliases"])
         res.success = self.home.available()
-        res.message = (f"Home Assistant at {cfg['url']}, {len(cfg['aliases'])} spoken names" if res.success
+        res.message = (f"Home Assistant at {cfg['url']}, {len(cfg['aliases'])} custom names" if res.success
                        else "Home Assistant is not set up (no address or no token)")
         self.get_logger().info(res.message)
         return res

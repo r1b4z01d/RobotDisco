@@ -1226,7 +1226,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
                 continue
             name, eq, entity = (x.strip() for x in line.partition("="))
             if not eq or not name or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", entity):
-                raise ValueError(f"spoken names, line {i}: write it as  reading lamp = light.den_lamp")
+                raise ValueError(f"custom names, line {i}: write it as  reading lamp = light.den_lamp")
             out[name.lower()] = entity
         return out
 

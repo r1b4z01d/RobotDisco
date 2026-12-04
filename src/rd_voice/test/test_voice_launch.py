@@ -146,7 +146,7 @@ class TestVoice(unittest.TestCase):
             fut = reload.call_async(Trigger.Request())
             self.wait_for(fut.done, 10, 'the reload')
             self.assertTrue(fut.result().success, fut.result().message)
-            self.assertIn('1 spoken names', fut.result().message)
+            self.assertIn('1 custom names', fut.result().message)
             self.assertNotIn('tok-123', fut.result().message)
 
             self.wait_for(lambda: self.speaking and not self.speaking[-1], 10, 'the first answer to be said')
