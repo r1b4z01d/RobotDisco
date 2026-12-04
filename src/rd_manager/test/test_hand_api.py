@@ -27,3 +27,13 @@ def test_clamps_and_refuses_wrong_counts():
         build_command([0.0] * 3)
     with pytest.raises(ValueError):
         build_command([0.0] * 4, [0.0] * 3)
+
+
+def test_default_speed_is_the_hands_own():
+    """No speed given: the default the hand node also uses for teleop and policy runs (600 since 2026-12-04)."""
+    from rd_arm.hand_protocol import DEFAULT_SPEED, format_joint_command
+    from rd_manager.hand_api import HandState
+    assert DEFAULT_SPEED == 600
+    assert build_command([0.0] * 4)["speed"] == 600 and build_command([0.0] * 4)["line"].endswith(",600")
+    assert format_joint_command([0.0] * 8).endswith(",600\n")
+    assert HandState().snapshot()["speed"] == 600

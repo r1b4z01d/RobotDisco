@@ -12,14 +12,14 @@ import socket
 import threading
 import time
 
-from rd_arm.hand_protocol import SPEED_MAX, SPEED_MIN, curls_to_offsets, flex_abduct_to_offsets, format_joint_command
+from rd_arm.hand_protocol import DEFAULT_SPEED, SPEED_MAX, SPEED_MIN, curls_to_offsets, flex_abduct_to_offsets, format_joint_command
 
 GESTURES = {"0": "open", "1": "close", "2": "open, progressive", "3": "spread", "4": "clench",
             "5": "index pointing", "6": "no-no-no", "7": "perfect (OK)", "8": "victory", "9": "scissors",
             "a": "pinch", "b": "middle finger"}   # parseHandData() in the hand's firmware (HAND_CTRL.h)
 
 
-def build_command(curls, abduct=None, speed=200) -> dict:
+def build_command(curls, abduct=None, speed=DEFAULT_SPEED) -> dict:
     """Four curls (0 open .. 1 closed) and four abductions (-1 .. 1, the sideways spread) -> the servo offsets and
     the J: line they make. ValueError on a wrong count. Pure, tested."""
     if len(curls) != 4:
@@ -63,7 +63,7 @@ class HandState:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.d = {"curls": [0.0] * 4, "abduct": [0.0] * 4, "speed": 200, "sent": 0, "errors": 0, "last": None}
+        self.d = {"curls": [0.0] * 4, "abduct": [0.0] * 4, "speed": DEFAULT_SPEED, "sent": 0, "errors": 0, "last": None}
         self.alive_t = None
 
     def sent(self, line: str, error: str | None = None, **fields):

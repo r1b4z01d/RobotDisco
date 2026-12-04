@@ -38,13 +38,13 @@
 <h2>Backdoor <span style="font-size:13px;font-weight:400;color:#8a94a6">— Dev Tools &amp; Configs</span></h2>
 <div class="shell">
 <nav id="menu">
-  <a href="#arm">UR5e</a>
-  <a href="#hand">Hand</a>
-  <a href="#evaluation">Evaluation</a>
-  <a href="#doors">Doors</a>
-  <a href="#odometry">Odometry</a>
-  <a href="#home">Home Assistant</a>
   <a href="#voice">Ask and Say</a>
+  <a href="#doors">Doors</a>
+  <a href="#evaluation">Evaluation</a>
+  <a href="#hand">Hand</a>
+  <a href="#home">Home Assistant</a>
+  <a href="#odometry">Odometry</a>
+  <a href="#arm">UR5e</a>
   <button class="danger" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Evaluation): here whatever section is open">HALT</button>
 </nav>
 <div id="sections">
@@ -81,7 +81,7 @@
     <div class="hand-block">
       <div class="hand-title">Fingers <span class="muted">— by physical finger; drag to stream (the last line wins); abduction is the sideways spread, ±20°</span></div>
       <div class="hand-grid" id="hand-grid"></div>
-      <div class="hand-row"><label for="hand-speed">speed</label><input id="hand-speed" type="number" min="50" max="2000" step="10" value="200" class="ep-input hand-num"> <span class="muted">firmware units, 50–2000; applies to the J: lines (presets and sliders)</span></div>
+      <div class="hand-row"><label for="hand-speed">speed</label><input id="hand-speed" type="number" min="50" max="2000" step="10" value="600" class="ep-input hand-num"> <span class="muted">firmware units, 50–2000; applies to the J: lines (presets and sliders)</span></div>
     </div>
     <div class="hand-block">
       <div class="hand-title">Gestures <span class="muted">— the firmware's own moves, one character each, at the hand's built-in speed</span></div>
@@ -234,7 +234,11 @@ function doorState(d) {
   doorWasRestarting = !!job.running;
 }
 async function doorRefresh(fill) {
-  const d = await fetch("/api/nav/door").then((r) => r.json()).catch(() => null);
+  const r = await fetch("/api/nav/door").catch(() => null);
+  if (!r) { $("door-state").textContent = "manager unreachable"; return; }
+  // a manager from before this section was added: say so rather than show an empty form
+  if (r.status === 404) { $("door-state").textContent = "the manager service has to be restarted once before these settings show (Services tab)"; return; }
+  const d = await r.json().catch(() => null);
   if (!d) { $("door-state").textContent = "manager unreachable"; return; }
   if (fill || !doorSettings.length) doorFill(d);
   doorState(d);
@@ -313,4 +317,4 @@ odoRefresh(); setInterval(odoRefresh, 700);
 doorRefresh(true); setInterval(() => doorRefresh(), 2000);
 haRefresh();
 </script>
-<script src="/static/hand.js?v=1"></script></main></body></html>
+<script src="/static/hand.js?v=2"></script></main></body></html>

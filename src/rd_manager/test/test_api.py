@@ -114,7 +114,9 @@ def test_odometry_check_without_ros(client):
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert entries == re.findall(r'<div class="card" id="sec-([a-z]+)">', page) and len(entries) == 7
+    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 7
+    names = re.findall(r'<a href="#[a-z]+">([^<]+)</a>', page)
+    assert names == sorted(names, key=str.lower)                               # the menu is in alphabetical order
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
 
 

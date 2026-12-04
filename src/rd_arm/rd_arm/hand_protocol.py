@@ -23,7 +23,8 @@ FINGER_ORDER = ("index", "middle", "pinky", "thumb")
 FINGER_TO_SERVO = {"index": (0, 1), "middle": (2, 3), "pinky": (4, 5), "thumb": (6, 7)}
 JOINT_OPEN_OFFSETS = (-35.0, 35.0, -35.0, 35.0, -35.0, 35.0, -35.0, 35.0)
 JOINT_CLOSE_OFFSETS = (90.0, -90.0, 90.0, -90.0, 90.0, -90.0, 70.0, -70.0)
-DEFAULT_SPEED = 200          # firmware units 50..2000
+DEFAULT_SPEED = 600          # firmware units 50..2000. What the hand node sends /hand/curls at (teleop and policy runs)
+                             # and what the Backdoor page's speed box starts at (Bryan, 2026-12-04; 200 before)
 SPEED_MIN, SPEED_MAX = 50, 2000
 
 

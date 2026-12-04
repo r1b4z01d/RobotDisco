@@ -71,7 +71,7 @@ async function handSendCurls(now = false) {
   const dt = performance.now() - handS.lastSend;
   if (!now && dt < 70) { clearTimeout(handS.pending); handS.pending = setTimeout(() => handSendCurls(true), 70 - dt); return; }
   clearTimeout(handS.pending); handS.lastSend = performance.now();
-  const body = { curls: handS.curls.slice(), abduct: handS.abduct.slice(), speed: +$("#hand-speed").value || 200, host: handHost() || undefined };
+  const body = { curls: handS.curls.slice(), abduct: handS.abduct.slice(), speed: +$("#hand-speed").value || 600, host: handHost() || undefined };
   try { const r = await post("/api/hand/curls", body); handLog(r.line); } catch (e) { err(e); }
 }
 function handPose(name) { handS.curls = HAND_POSES[name].slice(); handS.abduct = [0, 0, 0, 0]; handSyncSliders(); handSendCurls(true); }
