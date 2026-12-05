@@ -125,17 +125,22 @@ class FakeWled:
         return f"http://127.0.0.1:{self.http.server_address[1]}"
 
     def frames(self):
-        """The pictures received, each put together from its packets: {start LED: bytes} per frame."""
+        """The pictures received, each put together from its DDP packets up to the one that says "show it": bytes
+        per frame (None for a frame with a gap in it)."""
         out, cur = [], {}
         for p in list(self.packets):
             if p == END:
                 continue
-            start = (p[2] << 8) | p[3]
-            if start == 0 and cur:
-                out.append(cur)
+            assert p[0] in (0x40, 0x41) and p[2] == 1 and int.from_bytes(p[8:10], "big") == len(p) - 10
+            cur[int.from_bytes(p[4:8], "big")] = p[10:]
+            if p[0] == 0x41:                                       # the push flag: the WLED redraws here, and only here
+                data, ok = b"", True
+                for off in sorted(cur):
+                    ok = ok and off == len(data)
+                    data += cur[off]
+                out.append(data if ok else None)
                 cur = {}
-            cur[start] = p[4:]
-        return out + ([cur] if cur else [])
+        return out
 
     def close(self):
         self.alive = False
@@ -160,18 +165,20 @@ def wait(cond, seconds=4.0):
 
 
 def test_a_trigger_shows_the_picture_and_gives_the_panels_back(wled, tmp_path):
-    show = PanelShow(wled.url, tmp_path / "p.json", udp_port=wled.udp.getsockname()[1], fps=30)
+    show = PanelShow(wled.url, tmp_path / "p.json", udp_port=wled.udp.getsockname()[1], ddp_port=wled.udp.getsockname()[1], fps=30)
     try:
         assert show.trigger("tick", seconds=0.5) and not show.trigger("nope")
         assert wait(lambda: show.showing == "tick" and len(wled.packets) >= 7)
         assert wait(lambda: show.showing is None and wled.packets[-1] == END)
         pk = [p for p in wled.packets if p != END]
-        assert all(p[0] == 4 and p[1] == 2 for p in pk) and {(p[2] << 8) | p[3] for p in pk} == {n * 480 for n in range(7)}
-        frames = [f for f in wled.frames() if len(f) == 7]
-        assert len(frames) >= 2 and all(sum(len(v) for v in f.values()) == 64 * 48 * 3 for f in frames)
-        assert any(frames[-1][480 * 2]), "the picture is dark"
+        # whole frames: seven packets each, six that only fill in and a seventh that says "show it" (a frame sent as
+        # packets that each redraw tears on the panels)
+        assert [p[0] for p in pk[:7]] == [0x40] * 6 + [0x41] and len(pk) % 7 == 0 and all(len(p) <= 1450 for p in pk)
+        frames = wled.frames()
+        assert len(frames) >= 2 and all(f is not None and len(f) == 64 * 48 * 3 for f in frames)
+        assert any(frames[-1]), "the picture is dark"
         # the same picture on both panels
-        full = b"".join(frames[-1][n * 480] for n in range(7))
+        full = frames[-1]
         rows = [full[y * 64 * 3:(y + 1) * 64 * 3] for y in range(48)]
         assert all(r[:96] == r[96:] for r in rows)
         n = len(wled.packets)
@@ -183,7 +190,7 @@ def test_a_trigger_shows_the_picture_and_gives_the_panels_back(wled, tmp_path):
 
 def test_switches_are_kept_and_govern_the_expressions_own_moments(wled, tmp_path):
     f = tmp_path / "d" / "p.json"
-    show = PanelShow(wled.url, f, udp_port=wled.udp.getsockname()[1], fps=30)
+    show = PanelShow(wled.url, f, udp_port=wled.udp.getsockname()[1], ddp_port=wled.udp.getsockname()[1], fps=30)
     try:
         assert show.enabled["tick"] is True and show.enabled["disco"] is False             # the ball starts off
         show.enable("tick", False)
@@ -191,7 +198,7 @@ def test_switches_are_kept_and_govern_the_expressions_own_moments(wled, tmp_path
         with pytest.raises(KeyError):
             show.enable("heart", False)                                                    # the face's, not this file's
         assert json.loads(f.read_text())["tick"] is False
-        again = PanelShow(wled.url, f, udp_port=wled.udp.getsockname()[1])
+        again = PanelShow(wled.url, f, udp_port=wled.udp.getsockname()[1], ddp_port=wled.udp.getsockname()[1])
         assert again.enabled["tick"] is False and again.enabled["disco"] is True and again.enabled["cross"] is True
         assert show.event("tick") is False                                                 # switched off: its moment passes
         time.sleep(0.3)
@@ -206,7 +213,7 @@ def test_switches_are_kept_and_govern_the_expressions_own_moments(wled, tmp_path
 
 def test_the_robots_state_brings_them_up_and_someone_elses_drawing_holds_them_back(wled, tmp_path):
     sig = {}
-    show = PanelShow(wled.url, tmp_path / "p.json", signals=lambda: sig, udp_port=wled.udp.getsockname()[1], fps=30)
+    show = PanelShow(wled.url, tmp_path / "p.json", signals=lambda: sig, udp_port=wled.udp.getsockname()[1], ddp_port=wled.udp.getsockname()[1], fps=30)
     try:
         show.start()
         time.sleep(0.3)

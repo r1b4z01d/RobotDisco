@@ -1,7 +1,7 @@
 """Plays the panel expressions (rd_face/panel_art.py) on the WLED matrix panels: on a trigger from the console, and by
 themselves at their moments, each with its own switch.
 
-    PanelShow(url, settings, signals)      the player: one thread, frames by WLED realtime UDP (DNRGB)
+    PanelShow(url, settings, signals)      the player: one thread, whole frames by DDP
       .trigger(name)                       show it now, whatever its switch says (the Backdoor page's button)
       .event(name)                         one of its moments has come: shown if its switch is on
       .enable(name, on)                    the switch, kept in a small file on the data disk
@@ -11,6 +11,11 @@ themselves at their moments, each with its own switch.
 
 A realtime frame only covers the panels' own effect while frames keep arriving, and a zero-timeout packet hands them
 back at once, so nothing is saved or restored and a stopped manager cannot leave a picture up.
+
+The frames go by DDP (port 4048), not the DNRGB realtime packets the heart uses: a frame of the 3072 LEDs is seven
+packets, and the WLED redraws after every DNRGB packet but only at a DDP frame's last one (its "push" flag). A redraw
+takes it about 46 ms (two outputs of 1536 LEDs), so with DNRGB a moving picture was shown part old and part new,
+further behind with every frame: it tore (Bryan, 2026-12-04). 15 frames a second leaves room for one redraw each.
 
 No ROS in here: the manager's bridge fills `signals` and feeds ActionWatch.
 """
@@ -27,7 +32,7 @@ from typing import Callable, Optional
 from urllib.parse import urlparse
 
 from rd_face import panel_art
-from rd_face.wled_panels import DNRGB_MAX_LEDS, UDP_PORT
+from rd_face.wled_panels import DDP_PORT, UDP_PORT
 
 # switched on unless said otherwise. The disco ball starts off: while music plays the panels already run their own
 # sound-reactive effect (rd_voice/wled.py), which the ball would cover.
@@ -191,9 +196,10 @@ class ActionWatch:
 
 class PanelShow:
     def __init__(self, url: str, settings: Optional[Path] = None, signals: Optional[Callable[[], dict]] = None,
-                 udp_port: int = UDP_PORT, fps: float = 15.0, log=None):
+                 udp_port: int = UDP_PORT, ddp_port: int = DDP_PORT, fps: float = 15.0, log=None):
         u = urlparse(url if "://" in url else "http://" + url) if url else None
         self.host, self.http_port, self.udp_port = (u.hostname if u else ""), (u.port or 80) if u else 80, int(udp_port)
+        self.ddp_port, self._seq = int(ddp_port), 0
         self.settings, self.signals, self.fps, self.log = (Path(settings) if settings else None), signals, fps, log
         self.enabled = {n: n not in DEFAULT_OFF for n in panel_art.NAMES}
         self._load()
@@ -330,8 +336,7 @@ class PanelShow:
                 try:
                     rgb = panel_art.frame(name, w, h, boxes, now - started, **kw)
                     if rgb != last or now - last_sent > 0.5:           # a still picture is only kept alive
-                        for a in range(0, w * h, DNRGB_MAX_LEDS):
-                            sock.sendto(bytes([4, 2, a >> 8, a & 0xFF]) + rgb[a * 3:(a + DNRGB_MAX_LEDS) * 3], (self.host, self.udp_port))
+                        self._send(sock, rgb)
                         last, last_sent = rgb, now
                 except Exception as e:  # noqa: BLE001
                     if self.log:
@@ -343,6 +348,16 @@ class PanelShow:
                 self._release(sock)
                 self.showing = None
             sock.close()
+
+    def _send(self, sock, rgb: bytes) -> None:
+        """One whole frame by DDP: the WLED takes the pixels in as the packets come and shows them at the last one,
+        which carries the push flag. 1440 bytes a packet: this WLED reads no more than 1460 of a datagram."""
+        self._seq = self._seq % 15 + 1
+        n = len(rgb)
+        for off in range(0, n, 1440):
+            chunk = rgb[off:off + 1440]
+            sock.sendto(bytes([0x41 if off + len(chunk) >= n else 0x40, self._seq, 0x01, 1]) + off.to_bytes(4, "big") + len(chunk).to_bytes(2, "big") + chunk,
+                        (self.host, self.ddp_port))
 
     def _release(self, sock) -> None:
         """A zero timeout ends realtime mode now: the WLED resumes its own effect."""
