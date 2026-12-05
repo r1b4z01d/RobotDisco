@@ -492,3 +492,18 @@ def test_home_assistant_settings_file_and_check(tmp_path, monkeypatch):
         assert not h.check()["ok"] and "no answer" in h.check()["message"]
     finally:
         srv.shutdown()
+
+
+def test_the_battery_question_is_answered_however_it_is_asked():
+    """It is the robot's own answer, from its battery monitor, never the language model's guess ("I don't have a
+    battery", 2026-12-04). Whisper drops words, so the short forms count too."""
+    from rd_voice.brain import _R_BATTERY
+    for asked in ("what is your battery level", "what's your battery", "what's your battery level?", "battery level", "battery", "how's your battery",
+                  "how is the battery doing", "what is the battery percentage", "what's your battery at", "how much battery do you have left",
+                  "how much charge is left", "are you charged", "are you low on battery", "do you need to charge", "what percent are you at",
+                  "tell me your battery level", "check battery", "how charged are you"):
+        assert _R_BATTERY.match(asked), asked
+    for other in ("turn on the battery charger", "play battery by metallica", "what time is it", "where is the battery", "go to the charger",
+                  "what is your name", "battery park weather"):
+        assert not _R_BATTERY.match(other), other
+

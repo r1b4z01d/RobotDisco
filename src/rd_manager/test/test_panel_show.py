@@ -39,12 +39,14 @@ def test_choose_takes_the_most_pressing():
 
 
 def test_arrows_follow_each_side_of_the_robot():
-    names = ["Right", "Left"]                         # the robot's front is to the picture's right on the right panel
+    # the panels are named as seen facing the robot: "Left" is on the robot's right side, where the robot's front is
+    # to the picture's right; "Right" is on its left side, front to the picture's left
+    names = ["Right", "Left"]
     fwd, back = arrow_ways(names, (0.3, 0.3)), arrow_ways(names, (-0.3, -0.3))
-    assert fwd == [1.0, -1.0] and back == [-1.0, 1.0]
+    assert fwd == [-1.0, 1.0] and back == [1.0, -1.0]
     spin_left = arrow_ways(names, (-0.1, 0.1))        # turning left on the spot: the left side goes back, the right forward
     assert spin_left == [1.0, 1.0]
-    assert arrow_ways(names, (0.0, 0.03)) == [pytest.approx(0.5), 0.0]          # a slow side is dim, a still one dark
+    assert arrow_ways(names, (0.03, 0.0)) == [pytest.approx(-0.5), 0.0]         # a slow side is dim, a still one dark
 
 
 def test_arrows_glide_whatever_the_wheels_do():

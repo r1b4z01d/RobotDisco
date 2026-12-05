@@ -290,8 +290,13 @@ def parse_volume(t: str) -> Optional[tuple]:
 
 
 _R_TIME = re.compile(r"^(?:what(?:'s| is)\s+the\s+time|what time is it)(?:\s+now)?[?.!]*$")
-_R_BATTERY = re.compile(r"^(?:how(?:'s| is)\s+(?:your|the)\s+battery(?:\s+(?:doing|level|looking))?|(?:what(?:'s| is)\s+)?(?:your|the)\s+battery\s+(?:level|status|charge|voltage)"
-                        r"|how\s+much\s+(?:battery|charge|power)\s+(?:do\s+you\s+have|is)\s*(?:left)?|battery\s+(?:level|status|check)|do\s+you\s+need\s+(?:a\s+|to\s+)?charg\w*)[?.!]*$")
+# Asked many ways, and Whisper drops words: "what's your battery" went to the language model, which said it had none
+# (Bryan, 2026-12-04). So: battery with or without a question before it and up to three of the usual words after it.
+_R_BATTERY = re.compile(r"^(?:(?:(?:what(?:'s| is| about)|how(?:'s| is)|tell me|give me|show me|check)\s+)?(?:(?:your|the)\s+)?battery"
+                        r"(?:\s+(?:level|status|charge|voltage|percentage|percent|life|power|check|doing|looking|like|at|now|left)){0,3}"
+                        r"|how\s+much\s+(?:battery|charge|power|juice)\b(?:\s+\w+){0,5}|how\s+(?:charged|full)\s+(?:are\s+you|is\s+(?:your|the)\s+battery)"
+                        r"|are\s+you\s+(?:charged|charging|fully\s+charged|low\s+on\s+(?:battery|power|charge))|do\s+you\s+need\s+(?:a\s+|to\s+)?charg\w*"
+                        r"|what\s+(?:percent|percentage)\s+(?:are\s+you(?:\s+at)?|is\s+(?:your|the)\s+battery(?:\s+at)?))[?.!]*$")
 _R_DATE = re.compile(r"^(?:what(?:'s| is)\s+(?:the\s+date|today(?:'s date)?)|what day is it)[?.!]*$")
 _R_WEATHER = re.compile(
     r"^(?:.*\b(?:weather|forecast|temperature|how (?:hot|cold|warm) is it|rain(?:ing|y)?|snow(?:ing)?|sunny|umbrella|jacket)\b.*)$"

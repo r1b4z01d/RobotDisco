@@ -74,16 +74,20 @@ def choose(sig: dict, enabled: dict, now: float) -> Optional[tuple]:
 
 def arrow_ways(names, wheels, full: float = 0.06) -> list:
     """For the arrows, which way each panel's chevrons run across its picture and how bright (-1 .. 1): the way that
-    side of the robot is moving, at full brightness from `full` m/s. Seen from outside, the robot's front is to the
-    right on the right-hand panel and to the left on the left-hand one. names: the panels' names in the order of
-    their boxes; wheels: (left, right) in m/s."""
+    side of the robot is moving, at full brightness from `full` m/s. names: the panels' names in the order of their
+    boxes; wheels: (left, right) in m/s.
+
+    The panels are named as somebody facing the robot sees them: the one called Left is on the robot's own right
+    side. Seen from outside, the robot's front is to the picture's right on that one and to the left on the other.
+    (The first version took the names for the robot's own sides, and on a drive the arrows ran backwards, while
+    nothing was mirrored: Bryan, 2026-12-04.)"""
     left, right = wheels
     out = []
     for n in names:
-        is_left = "left" in str(n).lower()
-        v = left if is_left else right
+        named_left = "left" in str(n).lower()
+        v = right if named_left else left                   # the panel called Left shows the robot's right side
         way = max(-1.0, min(1.0, v / full))
-        out.append(-way if is_left else way)
+        out.append(way if named_left else -way)
     return out
 
 
