@@ -94,6 +94,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         bridge = RosBridge(log=print)
         bridge.start()
     B = bridge
+    halt_hooks: list = []
     runner = RouteRunner(follow=lambda poses: B.follow_waypoints(poses) if B else (False, "no ROS"),
                          run_action=lambda act: _route_action(B, act), cancel=lambda: B and B.halt(),
                          prepare=lambda act: B and B.prepare_policy(str(act.spec.get("vla", ""))),
@@ -402,6 +403,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         did = B.halt() if B else ["no ROS bridge"]
         if runner.busy:
             did.append(runner.stop())
+        for hook in halt_hooks:                       # the panels' stop sign
+            hook()
         return {"ok": True, "did": did, "sim": sim}
 
     @app.post("/api/drive")
@@ -1290,6 +1293,120 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         B.face_pubs["gesture"].publish(String(data=name if side in (None, "") else f"{name}:{-1 if str(side).strip() in ('-1', 'left') else 1}"))
         return {"ok": True, "name": name, "listeners": B.face_pubs["gesture"].get_subscription_count()}
 
+    # ---- the Backdoor page's Expressions: face, panels and tail, each a row with a switch and a trigger
+    FACE_DEFAULTS = {"greeting_enabled": True, "wink_enabled": True, "wave_enabled": True, "wled_enabled": True, "mouth_gestures_off": ""}
+
+    def _face_values() -> tuple:
+        """({the face's switches: as the running face has them, else as saved, else its defaults}, running)."""
+        from rd_face import face_settings
+        vals = {**FACE_DEFAULTS, **face_settings.load()}
+        live = None
+        if B and hasattr(B, "face_params"):
+            try:
+                live = B.face_params(list(FACE_DEFAULTS))
+            except Exception:  # noqa: BLE001 - the face is going down or coming up
+                live = None
+        return ({**vals, **(live or {})}, live is not None)
+
+    def _face_put(values: dict) -> bool:
+        """Keep the switches for the next start and set them on the running face; True when a face took them."""
+        from rd_face import face_settings
+        try:
+            face_settings.save(values)
+        except OSError as e:
+            raise HTTPException(500, f"the settings file could not be written: {e}")
+        if B and hasattr(B, "face_params"):
+            try:
+                return B.face_params([], values) is not None
+            except Exception:  # noqa: BLE001
+                return False
+        return False
+
+    @app.get("/api/expressions")
+    def api_expressions():
+        """Everything the robot can express, in three groups, each row {name, label, enabled, auto (when it comes by
+        itself; "" = only on a trigger)}: the face's wink and mouth gestures (points: the mouth's line for a small
+        drawing), the LED panels' pictures (thumbnail at /api/panels/expressions/<name>.png) and the arm's wave."""
+        from rd_face import mouth_gestures, panel_art
+        vals, running = _face_values()
+        off = {g.strip() for g in str(vals["mouth_gestures_off"]).split(",")}
+        face = [{"name": "wink", "label": "wink", "enabled": bool(vals["wink_enabled"]), "auto": "for someone it knows, back within the hour"}]
+        face += [{"name": g, "label": g.replace("_", " "), "enabled": g not in off, "auto": "now and then while nobody is there",
+                  "points": mouth_gestures.thumbnail(g)} for g in mouth_gestures.GESTURES]
+        st = show.state()
+        panels = [{"name": "heart", "label": "Heart", "enabled": bool(vals["wled_enabled"]), "auto": "the face recognises someone it knows", "thumb": True},
+                  {"name": "sound", "label": "Sound", "enabled": None, "auto": "", "thumb": False, "toggle": True,
+                   "what": "the panels' own sound-reactive effect, on / off"},
+                  {"name": "tree", "label": "Christmas tree", "enabled": None, "auto": "", "thumb": True, "toggle": True, "on": bool(panel_fx.get("tree")),
+                   "what": "a tree whose lights follow the music, on / off"}]
+        panels += [{"name": n, "label": e["label"], "enabled": bool(st["enabled"].get(n)), "auto": e["auto"], "what": e["what"], "thumb": True}
+                   for n, e in panel_art.EXPRESSIONS.items()]
+        tail = [{"name": "wave", "label": "Wave", "enabled": bool(vals["wave_enabled"]), "auto": "with the hello, for someone it knows by name",
+                 "what": "the arm waves and goes back home"}]
+        try:
+            signals = show.signals() if show.signals else None       # what the panels go by, for "why is it showing that"
+        except Exception:  # noqa: BLE001
+            signals = None
+        return {"face": {"running": running, "rows": face},
+                "panels": {"configured": bool(panels_url), "showing": st["showing"], "signals": signals, "rows": panels}, "tail": {"rows": tail}}
+
+    @app.get("/api/panels/expressions/{name}.png")
+    def api_panel_expression_png(name: str, scale: int = 2):
+        """One panel's worth of the expression, as it is drawn on the LEDs."""
+        from fastapi.responses import Response
+        from rd_face import panel_art
+        from rd_face.wled_panels import heart_frame, tree_frame
+        w, h = 32, 48
+        if name == "heart":
+            rgb = heart_frame(w, h, [(0, 0, w, h)], 1.0)
+        elif name == "tree":
+            rgb = tree_frame(w, h, [(0, 0, w, h)])
+        elif name in panel_art.EXPRESSIONS:
+            rgb = panel_art.thumbnail(name, w, h)
+        else:
+            raise HTTPException(404, f"no panel expression '{name}'")
+        return Response(panel_art.png(rgb, w, h, max(1, min(8, int(scale)))), media_type="image/png", headers={"Cache-Control": "max-age=300"})
+
+    @app.post("/api/expressions/enable")
+    def api_expressions_enable(body: dict = Body(...)):
+        """{group: face | panels | tail, name, on}: whether the robot does it by itself. Kept across restarts."""
+        from rd_face import mouth_gestures, panel_art
+        group, name, on = str(body.get("group", "")), str(body.get("name", "")), body.get("on")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "on: true or false")
+        key = {("face", "wink"): "wink_enabled", ("panels", "heart"): "wled_enabled", ("tail", "wave"): "wave_enabled"}.get((group, name))
+        if key:
+            return {"ok": True, "enabled": on, "live": _face_put({key: on})}
+        if group == "face" and name in mouth_gestures.GESTURES:
+            vals, _ = _face_values()
+            off = {g.strip() for g in str(vals["mouth_gestures_off"]).split(",") if g.strip() in mouth_gestures.GESTURES}
+            off = (off - {name}) if on else (off | {name})
+            return {"ok": True, "enabled": on, "live": _face_put({"mouth_gestures_off": ",".join(g for g in mouth_gestures.GESTURES if g in off)})}
+        if group == "panels" and name in panel_art.EXPRESSIONS:
+            show.enable(name, on)
+            return {"ok": True, "enabled": on, "live": bool(panels_url)}
+        raise HTTPException(404, f"no switch for {group} / {name}")
+
+    @app.post("/api/expressions/trigger")
+    def api_expressions_trigger(body: dict = Body(...)):
+        """{group, name}: do it now, whatever its switch says. The tail's wave moves the arm."""
+        from rd_face import mouth_gestures, panel_art
+        group, name = str(body.get("group", "")), str(body.get("name", ""))
+        if group == "face" and name == "wink":
+            return api_people_action("any", "wink", {})
+        if group == "face" and name in mouth_gestures.GESTURES:
+            return api_face_gesture({"name": name})
+        if group == "panels" and name in ("heart", "sound", "tree"):
+            return {"heart": api_panels_heart, "sound": lambda: api_panels_sound({}), "tree": lambda: api_panels_tree({})}[name]()
+        if group == "panels" and name in panel_art.EXPRESSIONS:
+            if not panels_url:
+                raise HTTPException(503, "no LED panels configured")
+            extra = {"wheels": (0.2, 0.2)} if name == "arrows" else {}
+            return {"ok": True, "started": show.trigger(name, **extra)}
+        if group == "tail" and name == "wave":
+            return api_arm_wave({})
+        raise HTTPException(404, f"nothing to trigger for {group} / {name}")
+
     @app.post("/api/people/{pid}/{action}")
     def api_people_action(pid: str, action: str, body: dict = Body(default={})):
         from std_msgs.msg import String
@@ -1814,7 +1931,14 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         info = panels_info(panels_url) if panels_url else None
         return {"url": slash(panels_url) if panels_url else "", "reachable": info is not None, "info": info}
 
-    panel_fx = {"heart": None}
+    panel_fx = {}
+    # the panel expressions (rd_manager/panel_show.py): shown on a trigger, and by themselves from what the bridge knows
+    from .panel_show import PanelShow
+    show = PanelShow(panels_url, Path(data_dir) / "panel_expressions.json", signals=(B.panel_signals if B and hasattr(B, "panel_signals") else None), log=print)
+    if B and hasattr(B, "panel_signals"):
+        B.panel_event, B.panel_yield = show.event, show.yield_to
+    show.start()
+    halt_hooks.append(lambda: show.event("stop"))
 
     def _wled(path: str, body: dict | None = None):
         import urllib.request
@@ -1828,13 +1952,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """The heart on both panels for a few seconds (the one a known face gets), then back to their own effect."""
         if not panels_url:
             raise HTTPException(503, "no LED panels configured")
-        if panel_fx["heart"] is None:
-            from urllib.parse import urlparse
-
-            from rd_face.wled_panels import WledPanels
-            u = urlparse(panels_url)
-            panel_fx["heart"] = WledPanels(u.hostname, 3.0, http_port=u.port or 80)
-        return {"ok": True, "started": panel_fx["heart"].show_heart()}
+        return {"ok": True, "started": show.trigger("heart", 3.0)}
 
     @app.post("/api/panels/tree")
     def api_panels_tree(body: dict = Body(default={})):
@@ -1851,6 +1969,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             running["stop"].set()
             running["thread"].join(timeout=3)
             panel_fx["tree"] = None
+        show.yield_to("the tree", bool(on))         # the tree has the panels: no expression draws over it
         audio_ok = False
         if on:
             try:

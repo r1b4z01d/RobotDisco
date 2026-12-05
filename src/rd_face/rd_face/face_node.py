@@ -93,6 +93,8 @@ class FaceNode(Node):
         dp("wled_host", str(config.get("panels.ip", "")))
         dp("wled_http_port", int(config.get("panels.ports.http", 80))); dp("wled_udp_port", int(config.get("panels.ports.realtime_udp", 21324)))
         dp("wink_eye", "right"); dp("wink_duration", 0.7); dp("wink_depth", 0.9)
+        dp("wink_enabled", True)             # the wink of its own, for someone back within the hour (/face/wink always winks)
+        dp("mouth_gestures_off", "")         # mouth gestures the idle face leaves out: names with commas between
         dp("face_id_enabled", True); dp("face_id_backend", "auto"); dp("face_id_python", "~/.robot_face/faceid-venv/bin/python")
         dp("face_id_models_dir", ""); dp("face_id_gallery", "~/.robot_face/people.json"); dp("face_thumb_dir", "~/.robot_face/faces")
         dp("face_id_min_period", 0.5); dp("face_id_match_threshold", 0.0); dp("face_id_auto_enroll", True)
@@ -110,7 +112,8 @@ class FaceNode(Node):
         self.image_pub = self.create_publisher(Image, "/face/image", QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         self.say = ActionClient(self, Say, "say", callback_group=self.cb)
         self.wave = ActionClient(self, Wave, "wave", callback_group=self.cb)
-        self.panels = WledPanels(str(p("wled_host")).strip() if p("wled_enabled") else "", max(float(p("wled_heart_seconds")), 0.5),
+        self.heart_pub = self.create_publisher(Float32, "/face/heart", 5)
+        self.panels = WledPanels(str(p("wled_host")).strip(), max(float(p("wled_heart_seconds")), 0.5),
                                  logger=self.get_logger(), http_port=int(p("wled_http_port")), udp_port=int(p("wled_udp_port")))
         # inputs
         self.create_subscription(Image, p("image_topic"), self.on_image, QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT), callback_group=self.cb)
@@ -479,7 +482,16 @@ class FaceNode(Node):
         self.wave.send_goal_async(Wave.Goal(motion="wave", return_to="home", speed_scale=1.0, wiggle_fingers=True))
         return "waving"
 
-    def wink(self):
+    def heart(self):
+        """The heart on the LED panels for a known face (wled_enabled, read each time: the Backdoor page's switch).
+        /face/heart says for how long, so nobody else draws on the panels meanwhile."""
+        if self.p("wled_enabled") and self.panels.show_heart():
+            self.heart_pub.publish(Float32(data=float(self.panels.seconds)))
+
+    def wink(self, asked=True):
+        """Wink once. asked=False: the face's own wink for someone back within the hour, which wink_enabled switches."""
+        if not asked and not self.p("wink_enabled"):
+            return
         if self.wink_start is None:
             self.wink_start = time.monotonic()
 
@@ -502,14 +514,14 @@ class FaceNode(Node):
         if self.greeting_due is not None:
             if pid is not None and self.greeted_recently(pid):
                 self.greeting_due = None
-                self.wink()
-                self.panels.show_heart()
+                self.wink(asked=False)
+                self.heart()
             elif name is not None:
                 self.speak(str(p("greeting_known_text")).format(name=name))
                 self.greeting_due = None
                 self.mark_greeted(pid)
                 self.do_wave(f"recognised {name}")
-                self.panels.show_heart()
+                self.heart()
             elif p("greeting_named_only"):
                 # no name, no hello. Recognising someone takes a moment, so the name is waited for a while; a face that is
                 # recognised and has none is not waited for
@@ -521,7 +533,7 @@ class FaceNode(Node):
                 self.generic_greeted_at = now
                 if pid is not None:                 # recognised but unnamed: that was their hello
                     self.mark_greeted(pid)
-                    self.panels.show_heart()
+                    self.heart()
                 if not p("wave_known_only"):
                     self.do_wave("someone is here")
         elif self.generic_greeted_at is not None:
@@ -529,12 +541,12 @@ class FaceNode(Node):
                 recent = self.greeted_recently(pid)
                 self.mark_greeted(pid)
                 self.generic_greeted_at = None
-                self.panels.show_heart()
+                self.heart()
                 if name is not None and not recent:
                     self.speak(str(p("greeting_late_text")).format(name=name))
                     self.do_wave(f"recognised {name}")
                 elif recent:
-                    self.wink()
+                    self.wink(asked=False)
             elif now - self.generic_greeted_at > float(p("greeting_name_window")):
                 self.generic_greeted_at = None
 
@@ -579,7 +591,10 @@ class FaceNode(Node):
         if self.gesture_active is None:
             if now < self.gesture_next:
                 return (0.0, 0.0, 0.0, None, 0.0)
-            name, side = pick_gesture()
+            name, side = pick_gesture(exclude=[g.strip() for g in str(p("mouth_gestures_off")).split(",")])
+            if name is None:                        # every one switched off
+                self.gesture_next = now + float(p("mouth_gesture_max_interval"))
+                return (0.0, 0.0, 0.0, None, 0.0)
             self.gesture_active = (name, now, gesture_duration(name), side)
         name, start, duration, side = self.gesture_active
         t = (now - start) / duration

@@ -363,7 +363,7 @@ def test_face_gestures(client):
     assert bad.status_code == 400 and "no gesture 'moustache'" in bad.json()["detail"]
     assert client.post("/api/face/gesture", json={"name": "Slack Jawed"}).status_code == 503       # a real one: no ROS to send it
     page = client.get("/static/pages/backdoor.html").text
-    assert 'id="sec-expressions"' in page and "/api/face/gesture" in page and "/api/panels/heart" in page
+    assert 'id="sec-expressions"' in page and "/api/expressions" in page and all(f'id="expr-{g}"' in page for g in ("face", "panels", "tail"))
 
 
 def test_hello_switch(client, tmp_path):
@@ -377,3 +377,46 @@ def test_hello_switch(client, tmp_path):
     assert client.post("/api/face/greeting", json={"on": "yes"}).status_code == 400
     page = client.get("/static/pages/backdoor.html").text
     assert 'id="hello"' in page and "/api/face/greeting" in page
+
+
+def test_expressions(client, tmp_path):
+    """The Backdoor page's Expressions: three lists, a switch and a trigger per row, the switches kept in files."""
+    d = client.get("/api/expressions").json()
+    face, panels, tail = d["face"]["rows"], d["panels"]["rows"], d["tail"]["rows"]
+    assert d["face"]["running"] is False and d["panels"]["configured"] is False and d["panels"]["showing"] is None and d["panels"]["signals"] is None
+    assert [r["name"] for r in face][:3] == ["wink", "hum", "grin"] and len(face) == 16
+    assert all(r["enabled"] is True for r in face) and all(len(r["points"]) >= 2 for r in face[1:])
+    names = [r["name"] for r in panels]
+    assert names == ["heart", "sound", "tree", "tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco"]
+    on = {r["name"]: r["enabled"] for r in panels}
+    assert on["sound"] is None and on["tree"] is None and on["disco"] is False and all(on[n] for n in names if n not in ("sound", "tree", "disco"))
+    assert all(r["auto"] for r in panels if r["enabled"] is not None)
+    assert [r["name"] for r in tail] == ["wave"] and tail[0]["enabled"] is True
+    # a thumbnail for every picture: a PNG of one panel, 32 x 48 LEDs
+    for n in names:
+        r = client.get(f"/api/panels/expressions/{n}.png")
+        if n == "sound":
+            assert r.status_code == 404                      # the WLED's own effect: nothing of ours to draw
+            continue
+        assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n" and r.content[16:24] == (64).to_bytes(4, "big") + (96).to_bytes(4, "big")
+    # the switches: a panel's in the manager's own file, the face's and the tail's in the face's file
+    post = lambda **b: client.post("/api/expressions/enable", json=b)       # noqa: E731
+    assert post(group="panels", name="zzz", on=False).json() == {"ok": True, "enabled": False, "live": False}
+    assert post(group="panels", name="disco", on=True).status_code == 200
+    saved = json.loads((tmp_path / "panel_expressions.json").read_text())
+    assert saved["zzz"] is False and saved["disco"] is True and saved["tick"] is True
+    assert post(group="face", name="shocked", on=False).status_code == 200 and post(group="face", name="hum", on=False).status_code == 200
+    assert post(group="face", name="shocked", on=True).status_code == 200
+    assert post(group="face", name="wink", on=False).status_code == 200 and post(group="tail", name="wave", on=False).status_code == 200
+    assert post(group="panels", name="heart", on=False).status_code == 200
+    text = (tmp_path / "face_settings.yaml").read_text()
+    assert 'mouth_gestures_off: "hum"' in text and "wink_enabled: false" in text and "wave_enabled: false" in text and "wled_enabled: false" in text
+    d = client.get("/api/expressions").json()
+    assert {r["name"]: r["enabled"] for r in d["face"]["rows"]} == {**{r["name"]: True for r in face}, "wink": False, "hum": False}
+    assert d["tail"]["rows"][0]["enabled"] is False and {r["name"]: r["enabled"] for r in d["panels"]["rows"]}["heart"] is False
+    assert post(group="panels", name="sound", on=True).status_code == 404 and post(group="face", name="nope", on=True).status_code == 404
+    assert post(group="panels", name="tick", on="yes").status_code == 400
+    # triggers: nothing to show them on here, and each says so
+    trig = lambda **b: client.post("/api/expressions/trigger", json=b)       # noqa: E731
+    assert trig(group="panels", name="tick").status_code == 503 and trig(group="face", name="grin").status_code == 503
+    assert trig(group="tail", name="wave").status_code == 503 and trig(group="panels", name="nope").status_code == 404

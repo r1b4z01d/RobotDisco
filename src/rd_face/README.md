@@ -26,8 +26,19 @@ anywhere. Checked on synthetic depth only; the thresholds (6 cm of flatness, 9 t
 
 A mouth gesture can be asked for by name on `/face/gesture` (`grin`, `shocked`, ...: the fifteen in
 `mouth_gestures.py`; `smirk:-1` for the other side). It plays at once, also with somebody in view, but not over
-speech. The manager's Backdoor page has a button for each (*Expressions*, `POST /api/face/gesture`). The headless
-renderer draws only the gestures that curl, tilt or move the mouth; the shapes need the GL renderer.
+speech. The manager's Backdoor page lists them (*Expressions*: a small drawing, a switch and a trigger each). The
+headless renderer draws only the gestures that curl, tilt or move the mouth; the shapes need the GL renderer.
+
+What the face does by itself has switches, read each time they are used, so the page sets them on the running node:
+`greeting_enabled` (the hello), `wink_enabled` (the wink for someone back within the hour), `wave_enabled` (the arm's
+wave with the hello), `wled_enabled` (the heart on the LED panels) and `mouth_gestures_off` (the idle gestures left
+out, names with commas between). `face_settings.py` keeps them in `face_settings.yaml` on the data disk and
+`face.launch.py` hands that file to the node last, over `face.yaml`.
+
+`panel_art.py` draws the LED panels' other pictures: tick, cross, question mark, listening, thinking, battery, arrows,
+zzz, stop and a disco ball, each a function of the time since it started (numpy, no ROS). The face node shows only its
+heart; the manager plays the rest (`rd_manager/panel_show.py`). `/face/heart` (Float32, seconds) says when the face
+is drawing its heart, so the manager's pictures stay off the panels meanwhile.
 
 Tests: a launch test with the headless face: frames on `/face/image` at the render rate, the mouth reacts to
 audio, a gesture asked for is made, a recognised person (the `/face/debug_person` stand-in) is greeted by name with a wave, the same person

@@ -156,9 +156,13 @@ GESTURES: Dict[str, dict] = {
 SHAPE_GESTURES = [k for k, v in GESTURES.items() if v["shape"] is not None]
 
 
-def pick_gesture(rng: random.Random = random) -> Tuple[str, int]:
-    """Choose a random gesture name and a side (+1 / -1)."""
-    name = rng.choice(list(GESTURES))
+def pick_gesture(rng: random.Random = random, exclude=()) -> Tuple[Optional[str], int]:
+    """Choose a random gesture name and a side (+1 / -1), leaving out the names in `exclude`; (None, 1) when that
+    leaves none."""
+    names = [g for g in GESTURES if g not in set(exclude)]
+    if not names:
+        return None, 1
+    name = rng.choice(names)
     side = rng.choice((-1, 1)) if GESTURES[name]["side"] else 1
     return name, side
 
@@ -187,4 +191,21 @@ def gesture_frame(
     return g["level"] * env, 0.0, 0.0, pts, env
 
 
-__all__ = ["GESTURES", "SHAPE_GESTURES", "pick_gesture", "gesture_duration", "gesture_frame"]
+def thumbnail(name: str, amplitude: float = 70.0, n: int = 48) -> list:
+    """The mouth at the height of the gesture, as a polyline for a small drawing: [[x, y], ...] with x in mouth
+    half-widths (-1 .. 1) and y in waveform amplitudes (down is positive), the units of the shapes above. A gesture
+    that only moves the resting line (a grin, a smirk) gives that line as the renderer bends it; one that is all
+    motion (hum, wiggle) gives a moment of the wave."""
+    g = GESTURES[name]
+    if g["shape"] is not None:
+        return [[round(float(x), 3), round(float(y), 3)] for x, y in np.asarray(g["shape"](0.5, 0.0, 1), dtype=np.float32).reshape(-1, 2)]
+    smile, skew, level = g["smile"] / amplitude, g["skew"] / amplitude, g["level"]
+    out = []
+    for i in range(n):
+        x = -1.0 + 2.0 * i / (n - 1)
+        wave = level * math.sin(x * 9.0) * math.cos(x * math.pi / 2.0)          # the talking wave, still at the ends
+        out.append([round(x, 3), round(-smile * x * x + skew * x + wave, 3)])
+    return out
+
+
+__all__ = ["GESTURES", "SHAPE_GESTURES", "pick_gesture", "gesture_duration", "gesture_frame", "thumbnail"]

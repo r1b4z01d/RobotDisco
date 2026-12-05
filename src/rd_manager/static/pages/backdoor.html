@@ -31,6 +31,11 @@
   pre { background: #0f1115; padding: 8px; border-radius: 6px; max-height: 160px; overflow: auto; }
   table { border-collapse: collapse; } td { padding: 2px 10px 2px 0; }
   #joints td { text-align: center; padding: 2px 8px; }
+  .expr-group { margin-top: 26px; } .row + .expr-group { margin-top: 8px; } .expr-group h4 { margin: 0 0 6px; font-size: 14px; }
+  table.expr td { padding: 3px 14px 3px 0; vertical-align: middle; } table.expr tr.showing td { background: #26303d; }
+  table.expr .thumb { width: 66px; text-align: center; } table.expr .thumb img { height: 54px; image-rendering: pixelated; border: 1px solid #2a2e36; border-radius: 3px; display: block; margin: auto; }
+  table.expr .thumb svg { width: 64px; height: 46px; display: block; margin: auto; background: #000; border: 1px solid #2a2e36; border-radius: 3px; color: #7fd4ff; }
+  table.expr .thumb .glyph { font-size: 22px; } table.expr .thumb .glyph.mono { font-size: 11px; } table.expr .nm { min-width: 110px; } table.expr button { min-width: 34px; }
   #door-form td { padding: 4px 12px 4px 0; } #door-form input[type=number] { width: 80px; }
 </style>
 <link rel="stylesheet" href="/static/hand.css?v=1"></head>
@@ -39,7 +44,7 @@
 <div class="shell">
 <nav id="menu">
   <a href="#voice">Ask and Say</a>
-  <a href="#doors">Doors</a>
+  <a href="#doors">Doorways</a>
   <a href="#evaluation">Evaluation</a>
   <a href="#expressions">Expressions</a>
   <a href="#hand">Hand</a>
@@ -112,7 +117,7 @@
   <pre id="policy" class="mono"></pre>
 </div>
 <div class="card" id="sec-doors">
-  <div class="row"><b>Doors</b> <span id="door-state" class="mono muted">…</span></div>
+  <div class="row"><b>Doorway Assistant</b> <span id="door-state" class="mono muted">…</span></div>
   <table id="door-form"></table>
   <div class="row">
     <button class="primary" onclick="doorSave()" title="keeps these settings on the robot and sets them on the running navigation: in use from the next door, no restart needed">Save</button>
@@ -123,15 +128,9 @@
 </div>
 <div class="card" id="sec-expressions">
   <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span></div>
-  <div class="row"><span class="muted" style="min-width:52px">Face</span>
-  <button onclick="post('/api/people/any/wink', {})" title="the face winks once">😉</button>
-    <span id="expr-mouth" style="display:contents"></span>
-  </div>
-  <div class="row"><span class="muted" style="min-width:52px">Panels</span>
-  <button onclick="post('/api/panels/heart', {})" title="the heart on the side panels for a few seconds">❤️</button>
-  <button id="fx-sound" class="mono" onclick="post('/api/panels/sound', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="the side panels' sound-reactive effect on / off (off = back to what they were showing)">.ılılı.</button>
-  <button onclick="post('/api/panels/tree', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="a Christmas tree on the side panels, on / off (off = back to their own effect)">🎄</button>
-  </div>
+  <div class="expr-group"><h4>Face <span id="expr-face-state" class="mono muted"></span></h4><table class="expr" id="expr-face"></table></div>
+  <div class="expr-group"><h4>Panels <span id="expr-panels-state" class="mono muted"></span></h4><table class="expr" id="expr-panels"></table></div>
+  <div class="expr-group"><h4>Tail</h4><table class="expr" id="expr-tail"></table></div>
 </div>
 <div class="card" id="sec-odometry">
   <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
@@ -235,17 +234,51 @@ async function helloSet(on) {
   const d = await post("/api/face/greeting", { on });
   if (d && d.ok) { helloShow(d); $("hello-state").textContent = d.message; } else helloRefresh();
 }
-// Expressions: a button for each mouth gesture the face knows (/api/face/gestures), beside the wink
-async function exprLoad() {
-  const r = await fetch("/api/face/gestures").catch(() => null);
-  if (!r || !r.ok) { $("expr-state").textContent = r && r.status === 404 ? "the manager service has to be restarted once before the mouth gestures show (Services tab)" : "manager unreachable"; return; }
-  const d = await r.json();
-  $("expr-mouth").innerHTML = (d.gestures || []).map((g) => `<button onclick="expr('${g}')" title="the mouth makes this gesture once">${g.replace(/_/g, " ")}</button>`).join("");
-  $("expr-state").textContent = d.listeners ? "" : "the face is not running";
+// Expressions: what the robot can express, in three lists (/api/expressions): the face's wink and mouth gestures, the LED
+// panels' pictures and the tail's wave. Each row: a small picture, its name, a switch for doing it by itself, a trigger.
+// The lists are built once; the switches and "showing now" are read again every five seconds.
+const exprFace = (pts, wink) => {            // the face in small: its two eyes and the mouth's line, the mouth drawn nearer the
+  // eyes and a little larger than on the screen so that its shape can be read at this size
+  const mouth = (pts || [[-1, 0], [1, 0]]).map(([x, y]) => `${(540 + 300 * x).toFixed(0)},${(640 + 95 * y).toFixed(0)}`).join(" ");
+  const eye = (cx, shut) => shut ? `<rect x="${cx - 168}" y="283" width="336" height="30" rx="15" fill="currentColor"/>`
+                                 : `<rect x="${cx - 168}" y="156" width="336" height="278" rx="60" fill="currentColor"/>`;
+  return `<svg viewBox="40 110 1000 720">${eye(267, false)}${eye(813, !!wink)}<polyline points="${mouth}" fill="none" stroke="currentColor" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+};
+function exprRow(group, r) {
+  const thumb = group === "face" ? exprFace(r.points, r.name === "wink")
+    : group === "panels" ? (r.thumb ? `<img src="/api/panels/expressions/${r.name}.png?scale=2" alt="">` : `<span class="glyph mono">.ılılı.</span>`)
+    : `<span class="glyph">👋</span>`;
+  const sw = r.enabled == null ? "" : `<label title="by itself: ${r.auto}"><input type="checkbox" id="expr-on-${group}-${r.name}"${r.enabled ? " checked" : ""} onchange="exprEnable('${group}', '${r.name}', this)"> on</label>`;
+  const go = `<button id="expr-go-${group}-${r.name}" onclick="exprTrigger('${group}', '${r.name}', this)" title="${r.toggle ? "on / off" : group === "tail" ? "do it now: the arm moves" : "do it now"}">${r.toggle ? "⏯" : "▶"}</button>`;
+  return `<tr id="expr-row-${group}-${r.name}" title="${r.what || ""}"><td class="thumb">${thumb}</td><td class="nm">${r.label}</td><td>${sw}</td><td>${go}</td><td class="muted">${r.auto || r.what || ""}</td></tr>`;
 }
-async function expr(name) {
-  const d = await post("/api/face/gesture", { name });
-  $("expr-state").textContent = d && d.ok && !d.listeners ? "the face is not running" : "";
+let exprBuilt = false;
+async function exprLoad() {
+  const r = await fetch("/api/expressions").catch(() => null);
+  if (!r || !r.ok) { $("expr-state").textContent = r && r.status === 404 ? "the manager service has to be restarted once before the lists show (Services tab)" : "manager unreachable"; return; }
+  const d = await r.json();
+  $("expr-state").textContent = "";
+  for (const g of ["face", "panels", "tail"]) {
+    if (!exprBuilt) $("expr-" + g).innerHTML = d[g].rows.map((row) => exprRow(g, row)).join("");
+    for (const row of d[g].rows) {
+      const box = $(`expr-on-${g}-${row.name}`);
+      if (box && document.activeElement !== box) box.checked = !!row.enabled;
+      if (row.toggle && row.on != null) $(`expr-go-${g}-${row.name}`).classList.toggle("primary", !!row.on);
+      $(`expr-row-${g}-${row.name}`).classList.toggle("showing", g === "panels" && d.panels.showing === row.name);
+    }
+  }
+  exprBuilt = true;
+  $("expr-face-state").textContent = d.face.running ? "" : "the face is not running: switches are kept for when it starts";
+  $("expr-panels-state").textContent = d.panels.configured ? "" : "no LED panels configured";
+}
+async function exprEnable(group, name, box) {
+  const d = await post("/api/expressions/enable", { group, name, on: box.checked });
+  if (!d || !d.ok) exprLoad();
+}
+async function exprTrigger(group, name, btn) {
+  const d = await post("/api/expressions/trigger", { group, name });
+  if (d && d.on != null) btn.classList.toggle("primary", !!d.on);
+  setTimeout(exprLoad, 300);
 }
 // Doors: the door pass's settings (/api/nav/door). The boxes are filled once, and again after a save; the state line
 // and the restart's progress are read every two seconds and never touch what is being typed.
@@ -351,7 +384,7 @@ function sectionWanted() {
 }
 window.addEventListener('hashchange', () => showSection(location.hash.slice(1)));
 showSection(sectionWanted());
-exprLoad();                     // asked once, ahead of the polling below
+exprLoad(); setInterval(exprLoad, 5000);     // asked at once, ahead of the polling below
 helloRefresh(); setInterval(helloRefresh, 10000);
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);

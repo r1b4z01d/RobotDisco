@@ -338,6 +338,29 @@ class RosBridge:
         self.teleop = None
         n.create_subscription(String, "/teleop/state", lambda m: setattr(self, "teleop", (m.data, time.time())), 10, callback_group=self.cb)
         self.teleop_cmd_pub = n.create_publisher(String, "/teleop/cmd", 20)
+        # ---- what the panel expressions go by (rd_manager/panel_show.py): the wheels' command as asked for and as it
+        # leaves the stop zone, the stop zone's verdict, every drive and arm task ending, and the face's own heart
+        from .panel_show import ActionWatch
+        self.panel_event = None                        # the server's: called with "tick" | "cross" | "question"
+        self.panel_yield = None                        # the server's: called with (who, seconds)
+        self.wheel_cmd = self.raw_cmd = (0.0, 0.0, 0.0)          # (forward m/s, turn rad/s, when)
+        self.collision = (0, 0.0)                      # (nav2 CollisionMonitorState action_type: 1 = stop, when)
+        self.wheel_half = 0.2                          # m from the robot's middle to a wheel: only which way each side moves is used
+        self._action_watch = ActionWatch()
+        self._last_active = time.time()
+        try:
+            from action_msgs.msg import GoalStatusArray
+            from geometry_msgs.msg import TwistStamped
+            from std_msgs.msg import Float32 as _Seconds
+            n.create_subscription(TwistStamped, "/diff_cont/cmd_vel", lambda m: setattr(self, "wheel_cmd", (m.twist.linear.x, m.twist.angular.z, time.time())), 5, callback_group=self.cb)
+            n.create_subscription(TwistStamped, "/cmd_vel_raw", lambda m: setattr(self, "raw_cmd", (m.twist.linear.x, m.twist.angular.z, time.time())), 5, callback_group=self.cb)
+            for action in ("go_to_landmark", "navigate_with_doors", "follow_waypoints", "navigate_to_pose", "run_policy"):
+                n.create_subscription(GoalStatusArray, f"/{action}/_action/status", (lambda a: lambda m: self._on_action_status(a, m))(action), 10, callback_group=self.cb)
+            n.create_subscription(_Seconds, "/face/heart", lambda m: self.panel_yield and self.panel_yield("the face's heart", float(m.data) + 0.3), 5, callback_group=self.cb)
+            from nav2_msgs.msg import CollisionMonitorState
+            n.create_subscription(CollisionMonitorState, "/collision_monitor_state", lambda m: setattr(self, "collision", (int(m.action_type), time.time())), 5, callback_group=self.cb)
+        except Exception as e:  # noqa: BLE001 - a message package missing (the simulator's image): those expressions never fire
+            self.log(f"panel expressions: {e}")
         self.teleop_log: collections.deque = collections.deque(maxlen=400)      # (seq, line) for the page's log
         self._teleop_seq = 0
         n.create_subscription(String, "/teleop/log", lambda m: self.teleop_note(m.data), 50, callback_group=self.cb)
@@ -635,6 +658,34 @@ class RosBridge:
     def _voice_set(self, key: str, value: str):
         self.voice[key] = value
         self.voice[key + "_t"] = time.time()          # so a page can tell a new reply from the previous one
+        if key == "reply" and self.panel_event and value.strip().lower().startswith(("sorry, i didn't catch", "i don't know")):
+            self.panel_event("question")              # it did not understand: the panels' question mark
+
+    def _on_action_status(self, action: str, msg) -> None:
+        what = self._action_watch.feed(action, [(bytes(s.goal_info.goal_id.uuid), int(s.status)) for s in msg.status_list])
+        if what and self.panel_event:
+            self.panel_event(what)
+
+    def panel_signals(self) -> dict:
+        """The robot's state as the panel expressions read it (panel_show.choose)."""
+        now = time.time()
+        v, w, t = self.wheel_cmd
+        wheels = (v - w * self.wheel_half, v + w * self.wheel_half) if now - t < 0.4 else (0.0, 0.0)
+        rv, rw, rt = self.raw_cmd
+        asked = now - rt < 0.5 and (abs(rv) > 0.01 or abs(rw) > 0.02)
+        voice = self.voice.get("state") if now - self.voice.get("state_t", 0.0) < 60.0 else "idle"
+        music = (self.music_status() or {}).get("state") == "playing"
+        pct = (self.battery or {}).get("percentage") if self.battery and now - self.battery.get("t", 0.0) < 30.0 else None
+        try:
+            teleop = bool(json.loads(self.teleop[0]).get("enabled")) if self.teleop and now - self.teleop[1] < 3.0 else False
+        except (ValueError, AttributeError):
+            teleop = False
+        busy = (voice not in (None, "idle") or self.speaking or music or teleop or asked or any(abs(x) > 0.02 for x in wheels)
+                or self._task_handle is not None or bool((self.people or {}).get("live")) or bool(getattr(self, "freedrive", False)))
+        if busy:
+            self._last_active = now
+        return {"blocked": asked and self.collision[0] == 1, "voice": voice, "wheels": wheels, "battery": pct, "music": music,
+                "idle_for": now - self._last_active}
 
     def voice_text(self, text: str) -> dict:
         """The Live tab's text box: the text reaches rd_voice on /voice/text_in as a Whisper transcript would, with
@@ -991,23 +1042,32 @@ class RosBridge:
         r = self.stream_client.call(SetBool.Request(data=bool(on)))
         return {"success": r.success, "message": r.message}
 
-    def face_switch(self, name: str, on: bool | None = None) -> bool | None:
-        """An on / off parameter of the face node (rd_face/face_settings.py): read it, or with `on` set it first.
-        None = the face is not running."""
+    def face_params(self, names, put: dict | None = None) -> dict | None:
+        """Parameters of the face node (rd_face/face_settings.py: on / off switches and texts): with `put`, those are
+        set first; then {name: value} of `names` as the node has them. None = the face is not running."""
         from rcl_interfaces.msg import Parameter, ParameterValue
         from rcl_interfaces.srv import GetParameters, SetParameters
         if getattr(self, "_face_clients", None) is None:
             self._face_clients = (self.node.create_client(GetParameters, "/face/get_parameters", callback_group=self.cb),
                                   self.node.create_client(SetParameters, "/face/set_parameters", callback_group=self.cb))
-        get, put = self._face_clients
+        get, setp = self._face_clients
         if not get.wait_for_service(timeout_sec=1.0):
             return None
-        if on is not None:
-            r = put.call(SetParameters.Request(parameters=[Parameter(name=name, value=ParameterValue(type=1, bool_value=bool(on)))]))
-            if not (r.results and r.results[0].successful):
-                raise RuntimeError(f"the face did not take {name}")
-        r = get.call(GetParameters.Request(names=[name]))
-        return bool(r.values[0].bool_value) if r.values and r.values[0].type == 1 else None
+        if put:
+            vals = [Parameter(name=k, value=ParameterValue(type=1, bool_value=v) if isinstance(v, bool) else ParameterValue(type=4, string_value=str(v)))
+                    for k, v in put.items()]
+            r = setp.call(SetParameters.Request(parameters=vals))
+            bad = [k for k, res in zip(put, r.results) if not res.successful]
+            if bad or len(r.results) != len(vals):
+                raise RuntimeError(f"the face did not take {', '.join(bad) or 'the change'}")
+        names = list(names)
+        r = get.call(GetParameters.Request(names=names))
+        return {k: (bool(v.bool_value) if v.type == 1 else v.string_value) for k, v in zip(names, r.values) if v.type in (1, 4)}
+
+    def face_switch(self, name: str, on: bool | None = None) -> bool | None:
+        """One on / off parameter of the face node: read it, or with `on` set it first. None = the face is not running."""
+        got = self.face_params([name], None if on is None else {name: bool(on)})
+        return None if got is None else got.get(name)
 
     def door_pass(self, on: bool | None = None) -> dict:
         """The door pass of rd_nav (doorways taken straight on): read it, or with `on` switch it for the session.
