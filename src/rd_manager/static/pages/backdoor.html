@@ -260,13 +260,14 @@ function exprRow(group, r) {
   return `<tr id="expr-row-${group}-${r.name}" title="${about}"><td class="thumb"><button class="pic" id="expr-go-${group}-${r.name}" onclick="exprTrigger('${group}', '${r.name}', this)">${pic}</button></td><td class="nm">${r.label}</td><td>${sw}</td></tr>`;
 }
 let exprBuilt = false;
+const exprByName = (a, b) => (a.label || a.name).localeCompare(b.label || b.name, undefined, { sensitivity: "base" });      // every list in alphabetical order
 async function exprLoad() {
   const r = await fetch("/api/expressions").catch(() => null);
   if (!r || !r.ok) { $("expr-state").textContent = r && r.status === 404 ? "the manager service has to be restarted once before the lists show (Services tab)" : "manager unreachable"; return; }
   const d = await r.json();
   $("expr-state").textContent = "";
   for (const g of ["face", "panels", "tail"]) {
-    if (!exprBuilt) $("expr-" + g).innerHTML = d[g].rows.map((row) => exprRow(g, row)).join("");
+    if (!exprBuilt) $("expr-" + g).innerHTML = d[g].rows.slice().sort(exprByName).map((row) => exprRow(g, row)).join("");
     for (const row of d[g].rows) {
       const box = $(`expr-on-${g}-${row.name}`);
       if (box && document.activeElement !== box) box.checked = !!row.enabled;
