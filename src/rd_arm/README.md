@@ -19,10 +19,10 @@ ros2 service call /arm/stream std_srvs/srv/SetBool "{data: true}"  # then /arm/t
 | `config/ur_controllers.yaml` | jsb, io/status, speed scaling, FT, scaled JTC (robot) / JTC (rig), `forward_position_controller` (inactive until streaming) | driver defaults, `ur_` prefix |
 | `moveit.launch.py` + `config/robot.srdf`, `kinematics.yaml`, `ompl_planning.yaml`, `moveit_controllers.yaml` | move_group on the whole-robot model: chassis, lidars, platform and hand are obstacles; OMPL always, and with `cumotion:=true` Isaac ROS cuMotion as the default pipeline (a `cumotion_container` with the planner and its static planning scene server) | none (staged ramps by hand) |
 | `config/ur5e_hand.xrdf` | cuMotion's robot description: NVIDIA's `ur5e.xrdf` with rd_description's `ur_` names plus the hand's spheres; its base frame is `base_link`, MoveIt's planning frame, because cuMotion takes the scene's collision objects in its own base frame as they come | |
-| `config/keepout.yaml` | the box over the chassis the Wave server adds to the planning scene (v1's rule: nothing passes above the body) | `ur_motion.py` stage orders |
+| `config/keepout.yaml` | the boxes the Wave server adds to the planning scene: the body and the lidar on it at their real size plus 3 cm (until 2026-12-05 one box to 1.43 m: v1's rule, nothing passes above the body) | `ur_motion.py` stage orders |
 | `rd_arm/arm_power.py` | `ArmPower` service: dashboard power-up / protective-stop + fault recovery / power-off, then the driver's `resend_robot_program`. It does not set the tool voltage: PolyScope keeps the hand's 12 V (`robot.yaml arm.tool_voltage` is 12, never 24) | `ur_power.py`, `ur_dashboard.py`, eval_hw's startup |
 | `rd_arm/wave_server.py` | `Wave` action: MoveIt plan to the recording's first sample, the samples as one trajectory at `speed_scale` with the finger wiggle, MoveIt plan back to `home` / `start` / `none` | `ur_motion.py` (servoJ) |
-| `rd_arm/gestures.py` | the tail's gestures (palm up, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses over the rear deck; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`) | new |
+| `rd_arm/gestures.py` | the tail's gestures (palm up, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses with the hand over the robot; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`) | new |
 | `rd_arm/mirror.py`, `hand_pose.py`, `hand_tracker_worker.py` | the mirror: `/mirror/enable` starts MediaPipe's hand landmarker in its own venv, feeds it the camera's picture and sends the four curls of the nearest hand to `/hand/curls` | new |
 | `rd_arm/hand_node.py` + `hand_link.py` + `hand_protocol.py` | the hand over UDP with the liveness probe; `/hand/curls`, `/hand/offsets`, `/hand/state`, open / close / wiggle services | `amazing_hand_client.py`, `hand_wiggle.py` |
 | `rd_arm/stream.py` | 50 Hz streaming on `forward_position_controller`: IK once per new target (`/compute_ik`), per-tick step cap, branch-flip rejection; `/arm/stream` switches controllers | `rtde_arm.py`'s servoJ thread |
@@ -58,18 +58,28 @@ A gesture (`rd_arm/gestures.py`) is played like the recorded wave: MoveIt plans 
 the controller as one trajectory, MoveIt plans back. Three things are added:
 
 - **Checked before the arm leaves.** Every tenth sample goes to MoveIt's collision check. The way there and back is
-  the most direct of a few plans, and because the planner does not see the hand (the URDF has it as a picture only),
-  each plan is also checked with the hand as a box: one that brings it within 8 cm of the body is thrown away.
+  the most direct of a few plans. The planner keeps the hand's box from touching anything; each plan is also checked
+  here for room: one that brings the hand within 8 cm of the body is thrown away.
 - **The fingers.** `/hand/curls` is set before the arm leaves and at the times the gesture names; the hand is opened
   again when it ends, however it ends.
 - **A touch.** The fist bump and the high five hold the hand out for ten seconds (phase `waiting`) and feel for a
   touch: the force at the flange leaving its value at rest by `touch_force` (4 N; at rest it wanders 0.4 N). Touched,
   the hand gives way backwards; not touched, the arm just goes back.
 
-All the poses stand over the rear deck near the travel pose, the hand 1.0 to 1.3 m above `base_link`, inside the
-footprint and out of the chassis keep-out box. That box reaches 1.43 m, so no gesture is over the body itself, and the
-arm could not reach far over it anyway (the hand gets to about 15 cm past the body's rear edge at that height).
-Pointing turns the level hand round the arm's column and at some bearings reaches up to 18 cm outside the footprint.
+The hand is held out over the robot's own body, 0.9 to 1.25 m above `base_link` (the chassis top is at 0.8 m, the
+lidar on it reaches 0.92 m): palm up, the fist and the raised hand are over the middle of the top. Everything stays
+inside the footprint. The arm stands on the rear deck and is nearly at full stretch up there, so the hand gets no
+further forward than the middle of the body. Pointing is the exception: the level hand turns round the arm's column
+over the rear deck and at some bearings reaches up to 18 cm outside the footprint.
+
+**The keep-out and the hand's box.** `config/keepout.yaml` is what the planner keeps the arm out of: two boxes, the
+chassis (with the camera on its front) and the lidar on top, each as it really is plus 3 cm. Until 2026-12-05 it
+was one box 0.7 x 0.7 m reaching 1.43 m ("nothing passes above the chassis"), which also stood in for the hand,
+because the planner could not see the hand at all. The hand now has a collision box of its own in the URDF
+(`rd_description/urdf/amazing_hand.xacro`), so every planned move (home, stow, the wave, a gesture) keeps the hand
+off the robot too. **Anything else put on top of the robot needs a box in `keepout.yaml`.** Teleop and policy runs
+stream to the arm without the planner: neither box holds them back.
+
 No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to
 it. The hand's fingers are four: counting goes to four.
 

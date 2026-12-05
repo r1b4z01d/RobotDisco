@@ -14,16 +14,57 @@ def _all(compiled):
     return [q for seg in compiled["segments"] for q in seg["q"]]
 
 
-def test_every_gesture_stays_over_the_deck():
-    """Out of the chassis keep-out box, clear of the body, above it, and (pointing apart) inside the footprint."""
+def test_every_gesture_stays_over_the_robot():
+    """Out of the keep-out boxes (the body and its lidar), the hand clear of the body itself and above it, and
+    (pointing apart) all of it inside the footprint."""
     for name in G.names():
         c = G.compile(name)
         assert c["start"] == c["segments"][0]["q"][0] and c["pre_hand"] is not None, name
         for q in _all(c)[::3]:
             r = G.check(q)
             assert r["in_keepout"] == 0 and r["near_body"] == 0, (name, r)
-            assert r["hand_low"] > 0.95 and r["hand_top"] < 1.40, (name, r)
-            assert r["outside_footprint"] <= (0.11 if name in ("point", "fist_bump") else 0.005), (name, r)
+            assert r["hand_low"] > 0.88 and r["hand_top"] < 1.30, (name, r)          # the chassis top is at 0.8, the lidar's at 0.92
+            assert r["outside_footprint"] <= (0.11 if name == "point" else 0.005), (name, r)
+
+
+def test_the_hand_is_held_out_over_the_body():
+    """Bryan's first idea was "hold the hand out over the bot with the palm up": the keep-out is the robot's actual
+    size since 2026-12-05, and palm up, the fist and the raised hand are over the body's top, not behind it."""
+    (x0, x1), (y0, y1), _ = G.BODY[0]
+    for pose in ("palm_up", "fist_out", "hand_up", "thumb_up", "roof_low", "roof_high"):
+        hand = G.hand_points(G.POSES[pose])
+        assert x0 < hand[:, 0].mean() < x1 and y0 < hand[:, 1].min() and hand[:, 1].max() < y1, pose
+    middle = G.hand_points(G.POSES["palm_up"]).mean(axis=0)
+    assert abs(middle[0]) < 0.03 and abs(middle[1]) < 0.03                               # the palm over the middle of the top
+    assert abs(G.tool_pose(G.POSES["palm_up"])[1][:, 2] @ np.array([1.0, 0, 0])) > 0.99    # fingers to the front
+
+
+def test_the_keepout_file_is_the_boxes_checked_here():
+    """config/keepout.yaml is what MoveIt plans round; KEEPOUT is what the gestures are checked against here."""
+    import yaml
+    from pathlib import Path
+    objects = yaml.safe_load((Path(__file__).parents[1] / "config" / "keepout.yaml").read_text())["objects"]
+    boxes = [tuple((round(c - s / 2, 3), round(c + s / 2, 3)) for c, s in zip(o["center"], o["box"])) for o in objects]
+    assert boxes == [tuple((round(a, 3), round(b, 3)) for a, b in box) for box in G.KEEPOUT]
+    assert all(o["frame"] == "base_link" for o in objects)
+    # each keep-out box holds the thing itself, with room to spare, and the hand's own clearance is more than that room
+    for keep, body in zip(G.KEEPOUT, G.BODY):
+        assert all(k0 < b0 and k1 > b1 for (k0, k1), (b0, b1) in zip(keep[:2], body[:2])), (keep, body)      # on every side
+        assert keep[2][1] > body[2][1]                                                                          # and on top (the boxes stand on each other)
+    assert G.BODY_CLEARANCE > 0.03
+
+
+def test_the_planner_is_told_about_the_hand():
+    """Until 2026-12-05 the hand was a picture only and MoveIt planned as if the arm ended at the flange. Its collision
+    box in the URDF is the box checked here."""
+    import re
+    from pathlib import Path
+    xacro = (Path(__file__).parents[2] / "rd_description" / "urdf" / "amazing_hand.xacro").read_text()
+    m = re.search(r'<collision>\s*<origin xyz="([-\d. ]+)"[^>]*/>\s*<geometry><box size="([-\d. ]+)"/>', xacro)
+    assert m, "the hand has no collision box"
+    centre, size = ([float(v) for v in g.split()] for g in m.groups())
+    for (lo, hi), c, s in zip(G.HAND_BOX, centre, size):
+        assert abs((c + s / 2) - hi) < 0.006 and -0.001 <= (c - s / 2) - lo <= 0.011          # the same box, a centimetre off the flange
 
 
 def test_pointing_any_bearing():
@@ -34,7 +75,7 @@ def test_pointing_any_bearing():
         assert abs((math.degrees(math.atan2(fingers[1], fingers[0])) - b + 180) % 360 - 180) < 0.5, b
         r = G.check(q)
         assert r["in_keepout"] == 0 and r["near_body"] == 0 and r["outside_footprint"] < 0.19, (b, r)
-    assert G.compile("point")["start"] == G.compile("point:0")["start"] == G.POSES["fist_out"]
+    assert G.compile("point")["start"] == G.compile("point:0")["start"] == G.POSES["point_out"]
     assert G.point_pose(400) == G.point_pose(180)                                 # clamped, never a turn and a bit
     for bad in ("point:left", "count:0", "count:5", "count:x", "thumbs_up:3", "nod", "", "mirror:2", "mirror:500", "mirror:nan", "mirror:long"):
         with pytest.raises(ValueError):

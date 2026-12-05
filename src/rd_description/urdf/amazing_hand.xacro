@@ -12,6 +12,13 @@
       <xacro:insert_block name="origin"/>
     </joint>
     <link name="amazing_hand">
+      <!-- What the planner takes the hand for: one box round the open hand (palm side +x, fingers along +z, the thumb
+           out to +x), a centimetre clear of the flange. Until 2026-12-05 the hand had pictures only, and MoveIt planned
+           as if the arm ended at the flange. rd_arm/gestures.py HAND_BOX is the same box. -->
+      <collision>
+        <origin xyz="0.025 -0.005 0.105" rpy="0 0 0"/>
+        <geometry><box size="0.11 0.11 0.19"/></geometry>
+      </collision>
       <visual>
         <origin xyz="-0.02208 0.03055 0.06980" rpy="-0.00000 -0.00000 1.57080"/>
         <geometry><mesh filename="package://rd_description/meshes/amazing_hand/scs0009.stl"/></geometry>

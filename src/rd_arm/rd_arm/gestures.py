@@ -13,14 +13,19 @@ A gesture is a list of steps (GESTURES) between a few arm poses (POSES). compile
 runs: the pose to plan to first, and then segments, each a joint trajectory sampled at RATE with the fingers' changes
 timed into it, and after it maybe a wait for a touch on the hand.
 
-Where the poses are. All of them stand over the robot's rear deck, near the travel pose (config/poses.yaml), with the
-hand 1.0 to 1.3 m above base_link, where it shows over the body from the front. Every part of arm and hand stays
-inside the footprint's outline and out of the chassis keep-out box (config/keepout.yaml), which reaches 1.43 m and so
-leaves no room above the body itself. So a gesture swings nothing out past the robot. The one exception is pointing:
-the level hand turns round the arm's column and at some bearings reaches up to 18 cm outside the outline.
-The poses were found by inverse kinematics in the rig (the mock arm with MoveIt, 2026-12-04), collision-checked there,
-and chosen as the reachable ones nearest the travel pose. The planner does not see the hand (the URDF has it as a
-picture only), so the hand is checked here, as a box (hand_points); the tests go through every sample of every gesture.
+Where the poses are. The hand is held out over the robot's own body, 0.9 to 1.25 m above base_link (the chassis
+top is at 0.8, the lidar on it reaches 0.92): palm up, the fist and the raised hand are over the middle of the top,
+where somebody in front of the robot sees and reaches them. The arm stands on the rear deck and is nearly at full
+stretch up there: the flange gets no further forward than 10 cm behind the body's middle. Every part of arm and hand
+stays inside the footprint's outline, out of the keep-out boxes (config/keepout.yaml: the body and its lidar as they
+are, 3 cm added), and the hand BODY_CLEARANCE from the body itself. So a gesture swings nothing out past the robot.
+The one exception is pointing: the level hand turns round the arm's column, over the rear deck, and at some bearings
+reaches up to 18 cm outside the outline.
+Until 2026-12-05 the keep-out was one box to 1.43 m ("nothing passes above the chassis") and every pose stood over the
+rear deck; Bryan had it made the robot's actual size. The poses were found by inverse kinematics in the rig (the mock
+arm with MoveIt), collision-checked there, and chosen as the ones furthest forward and then nearest the travel pose.
+The planner sees the hand as a box (rd_description/urdf/amazing_hand.xacro); the same box is checked here
+(hand_points), and the tests go through every sample of every gesture.
 
 The hand: four curls [index, middle, pinky, thumb], 0 open to 1 closed (rd_arm/hand_protocol.py). The palm faces the
 tool's +x, the fingers run along +z, and the open thumb points up and out of the palm (from the hand's MuJoCo model).
@@ -37,14 +42,15 @@ THUMB_OUT, INDEX_OUT = (1.0, 1.0, 1.0, 0.0), (0.0, 1.0, 1.0, 1.0)
 COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0), OPEN)      # zero to four fingers up
 
 POSES = {
-    "palm_up":      [2.995, -0.967, -1.025, -1.150, 1.718, -1.571],     # hand flat across the deck, palm up, 1.0 m
-    "palm_up_high": [2.995, -1.361, -0.229, -1.551, 1.718, -1.571],     # the same 10 cm higher
-    "hand_up":      [3.439, -1.380, -0.280, 0.089, 1.571, -0.297],      # hand upright, palm to the front
-    "hand_up_back": [3.439, -1.380, -0.280, 0.089, 1.721, -0.297],      # the same tipped 4 cm back at the fingertips: room to sway
-    "thumb_up":     [3.447, -1.196, -0.544, -0.365, 2.084, -1.234],     # the open thumb pointing straight up
-    "fist_out":     [1.232, -1.362, -0.241, -1.538, 1.910, 0.0],        # hand level, fingers (knuckles) to the front
+    "palm_up":      [2.000, -1.760, -0.380, -1.002, 1.142, -1.571],     # hand flat over the middle of the body, palm up, fingers forward
+    "roof_low":     [2.299, -1.175, -1.322, -0.645, 0.843, -1.571],     # the same 12 cm further back (behind the lidar) and lower: 9 cm over the top
+    "roof_high":    [2.299, -1.362, -0.859, -0.920, 0.843, -1.571],     # ... and 10 cm higher
+    "hand_up":      [4.389, -1.444, 0.548, -0.675, 1.571, -1.248],      # hand upright over the body, palm to the front
+    "thumb_up":     [4.494, -1.431, 0.299, 0.008, 2.160, 0.356],        # the open thumb pointing straight up
+    "fist_out":     [2.000, -1.828, -0.229, -1.084, 1.142, 0.0],        # hand level over the middle of the body, fingers (knuckles) to the front
+    "point_out":    [1.232, -1.362, -0.241, -1.538, 1.910, 0.0],        # the same over the rear deck: what turns round the column to point
 }
-POINT_PAN = POSES["fist_out"][0]         # the shoulder's angle that points the level hand straight ahead: the hand turns with it
+POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the level hand straight ahead: the hand turns with it
 
 # A step:
 #   ("hand", curls)                     the fingers, now
@@ -52,27 +58,27 @@ POINT_PAN = POSES["fist_out"][0]         # the shoulder's angle that points the 
 #   ("hold", seconds)
 #   ("sway", amplitude[6], period, cycles)   swing about where it is, a sine eased in and out
 #   ("nudge", offset[6], seconds)       out to where it is + offset and back, once (a sway goes both ways: the raised
-#                                       hand tipped forward is over the body, in the keep-out)
+#                                       hand tipped forward comes down towards the lidar)
 #   ("touch", seconds)                  wait until somebody touches the hand, at most this long; what follows is only
 #                                       done if somebody did
 MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (the recorded wave: 0.45) and in a sway
 GESTURES = {
-    "palm_up": dict(label="Palm up", glyph="\U0001FAF4", what="holds the hand out flat, palm up, for five seconds",
+    "palm_up": dict(label="Palm up", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for five seconds",
                     steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("hold", 5.0)]),
-    "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up, pushed up and down four times",
-                       steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4), ("hold", 0.3)]),      # 7 cm up and down
+    "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up over the robot, pushed up and down four times",
+                       steps=[("hand", OPEN), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4), ("hold", 0.3)]),      # 10 cm up and down
     # no lift in it: up there the arm is nearly straight, and 3 cm of height is half a radian of elbow
     "thumbs_up": dict(label="Thumbs up", glyph="\U0001F44D", what="a fist with the thumb up, held for three seconds",
                       steps=[("hand", THUMB_OUT), ("go", "thumb_up", MOVE), ("hold", 3.0), ("hand", OPEN)]),
     "point": dict(label="Point", glyph="\U0001F449", what="the index finger out, pointing ahead for three seconds (it can point any bearing)",
                   steps=[("hand", INDEX_OUT), ("go", "point", MOVE), ("hold", 3.0), ("hand", OPEN)]),
-    "fist_bump": dict(label="Fist bump", glyph="\U0001F91C", what="holds a fist out for ten seconds; bump it and the fingers burst open",
+    "fist_bump": dict(label="Fist bump", glyph="\U0001F91C", what="holds a fist out over the robot for ten seconds; bump it and the fingers burst open",
                       steps=[("hand", FIST), ("go", "fist_out", MOVE), ("touch", 10.0), ("hand", OPEN), ("nudge", (0.0, 0.08, 0.0, 0.0, 0.0, 0.0), 0.8), ("hold", 0.6)]),       # 7 cm back
     # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
     "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it bounces back",
-                      steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, 0.0, 0.25, 0.0), 0.8), ("hold", 0.3)]),      # the fingertips 7 cm back
+                      steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, -0.25, 0.0, 0.0), 0.8), ("hold", 0.3)]),     # the fingertips 7 cm back
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, eight times",
-                   steps=[("hand", OPEN), ("go", "hand_up_back", MOVE), ("sway", (0.0, 0.0, 0.0, 0.28, 0.0, 0.0), 1.2, 8), ("hold", 0.2)]),      # the fingertips 8 cm each way
+                   steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
     "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to four",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
     # the arm only holds the hand up: the fingers are the camera's (rd_arm/mirror.py), switched on by the wave server
@@ -87,12 +93,14 @@ MIRROR_SEC = 30.0
 _UR5E = ((0.0, 0.1625, math.pi / 2), (-0.425, 0.0, 0.0), (-0.3922, 0.0, 0.0), (0.0, 0.1333, math.pi / 2), (0.0, 0.0997, -math.pi / 2), (0.0, 0.0996, 0.0))
 ARM_BASE = (-0.52, 0.0, 0.03)            # the arm's base in base_link (rd_description/urdf/ur_mount.xacro), turned +90 degrees
 ARM_YAW = math.pi / 2 + math.pi          # ... and the DH frame is the URDF base turned half round (ur base_link_inertia)
-KEEPOUT = ((-0.25, 0.45), (-0.35, 0.35), (0.275, 1.425))        # config/keepout.yaml's box: x, y, z ranges in base_link
+# config/keepout.yaml's boxes (x, y, z ranges in base_link): the body and the lidar on top of it as they are, 3 cm added
+KEEPOUT = (((-0.235, 0.29), (-0.231, 0.231), (0.0, 0.83)),          # the chassis, with the camera on its front
+           ((0.058, 0.222), (-0.082, 0.082), (0.83, 0.95)))         # the top lidar
 FOOTPRINT = ((-0.6, 0.45), (-0.32, 0.32))
 HAND_BOX = ((-0.03, 0.08), (-0.06, 0.05), (0.0, 0.2))           # the hand in the tool's frame: palm side +x, fingers +z
-# the body itself with what stands on it (chassis 0.41 x 0.40 x 0.8 m, the lidar on top, the camera in front): what the
-# hand must never come near, where the keep-out box is only where it is meant not to be
-BODY = ((-0.205, 0.26), (-0.201, 0.201), (-0.16, 0.92))
+# the body itself and what stands on it, with nothing added (chassis 0.41 x 0.40 x 0.8 m, the camera in front, the
+# lidar on top): what the hand keeps BODY_CLEARANCE from
+BODY = (((-0.205, 0.26), (-0.201, 0.201), (-0.16, 0.80)), ((0.088, 0.192), (-0.052, 0.052), (0.80, 0.92)))
 BODY_CLEARANCE = 0.08
 
 
@@ -135,9 +143,9 @@ def check(q, margin: float = 0.0) -> dict:
     0 = all inside), and the hand's lowest and highest points."""
     hand, arm = hand_points(q), arm_points(q)
     pts = np.vstack([hand, arm[2:]])                     # from the elbow on: the shoulder and upper arm stand in the column
-    inside = int(sum(all(lo - margin < v < hi + margin for v, (lo, hi) in zip(p, KEEPOUT)) for p in pts))
+    inside = int(sum(any(all(lo - margin < v < hi + margin for v, (lo, hi) in zip(p, box)) for box in KEEPOUT) for p in pts))
     out = max(0.0, FOOTPRINT[0][0] - pts[:, 0].min(), pts[:, 0].max() - FOOTPRINT[0][1], float(np.abs(pts[:, 1]).max()) - FOOTPRINT[1][1])
-    near = int(sum(all(lo - BODY_CLEARANCE < v < hi + BODY_CLEARANCE for v, (lo, hi) in zip(p, BODY)) for p in hand))
+    near = int(sum(any(all(lo - BODY_CLEARANCE < v < hi + BODY_CLEARANCE for v, (lo, hi) in zip(p, box)) for box in BODY) for p in hand))
     return {"in_keepout": inside, "near_body": near, "outside_footprint": float(out), "hand_low": float(hand[:, 2].min()), "hand_top": float(hand[:, 2].max())}
 
 
@@ -159,7 +167,7 @@ def known(motion: str) -> bool:
 def point_pose(bearing_deg: float) -> list:
     """The pointing pose for a bearing: the level hand turns about the arm's column with the shoulder."""
     b = max(-180.0, min(180.0, float(bearing_deg)))
-    q = list(POSES["fist_out"])
+    q = list(POSES["point_out"])
     q[0] = POINT_PAN + math.radians(b)
     return q
 
@@ -169,7 +177,7 @@ def _pose(ref, arg_pose=None) -> list:
         if ref == "point":
             return list(arg_pose)
         if ref == "roof_mid":
-            return [(a + b) / 2 for a, b in zip(POSES["palm_up"], POSES["palm_up_high"])]
+            return [(a + b) / 2 for a, b in zip(POSES["roof_low"], POSES["roof_high"])]
         return list(POSES[ref])
     return [float(v) for v in ref]
 
@@ -271,7 +279,7 @@ def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
         elif kind == "hold":
             seg["q"] += [list(q)] * int(round(float(step[1]) * RATE))
         elif kind == "sway":
-            amp = [0.7 * (b - a) / 2 for a, b in zip(POSES["palm_up"], POSES["palm_up_high"])] if step[1] == "roof" else step[1]
+            amp = [(b - a) / 2 for a, b in zip(POSES["roof_low"], POSES["roof_high"])] if step[1] == "roof" else step[1]
             seg["q"] += _sway(q, amp, float(step[2]), float(step[3]))
         elif kind == "nudge":
             seg["q"] += _nudge(q, step[1], float(step[2]))
