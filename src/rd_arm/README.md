@@ -23,6 +23,7 @@ ros2 service call /arm/stream std_srvs/srv/SetBool "{data: true}"  # then /arm/t
 | `rd_arm/arm_power.py` | `ArmPower` service: dashboard power-up / protective-stop + fault recovery / power-off, then the driver's `resend_robot_program`. It does not set the tool voltage: PolyScope keeps the hand's 12 V (`robot.yaml arm.tool_voltage` is 12, never 24) | `ur_power.py`, `ur_dashboard.py`, eval_hw's startup |
 | `rd_arm/wave_server.py` | `Wave` action: MoveIt plan to the recording's first sample, the samples as one trajectory at `speed_scale` with the finger wiggle, MoveIt plan back to `home` / `start` / `none` | `ur_motion.py` (servoJ) |
 | `rd_arm/gestures.py` | the tail's gestures (palm up, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses over the rear deck; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`) | new |
+| `rd_arm/mirror.py`, `hand_pose.py`, `hand_tracker_worker.py` | the mirror: `/mirror/enable` starts MediaPipe's hand landmarker in its own venv, feeds it the camera's picture and sends the four curls of the nearest hand to `/hand/curls` | new |
 | `rd_arm/hand_node.py` + `hand_link.py` + `hand_protocol.py` | the hand over UDP with the liveness probe; `/hand/curls`, `/hand/offsets`, `/hand/state`, open / close / wiggle services | `amazing_hand_client.py`, `hand_wiggle.py` |
 | `rd_arm/stream.py` | 50 Hz streaming on `forward_position_controller`: IK once per new target (`/compute_ik`), per-tick step cap, branch-flip rejection; `/arm/stream` switches controllers | `rtde_arm.py`'s servoJ thread |
 | `rd_arm/motions.py`, `motions/wave.json`, `config/poses.yaml` | recorded motions (`$RD_MOTIONS_DIR` for the robot's own) and named poses; `vla_home` is the robot's recorded home (v1's `home_pose.json`, 2026-10-11) | `~/.robot_face/motions`, `VLA/outputs/home_pose.json` |
@@ -71,6 +72,30 @@ arm could not reach far over it anyway (the hand gets to about 15 cm past the bo
 Pointing turns the level hand round the arm's column and at some bearings reaches up to 18 cm outside the footprint.
 No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to
 it. The hand's fingers are four: counting goes to four.
+
+### Mirror
+
+```
+ros2 action send_goal /wave rd_interfaces/action/Wave "{motion: 'mirror:60', return_to: start}" --feedback
+ros2 service call /mirror/enable std_srvs/srv/SetBool "{data: true}"      # the fingers alone, the arm where it is
+ros2 topic echo /mirror/state
+```
+
+The `mirror` gesture holds the hand up (the high five's pose) for half a minute, or the seconds given (5 to 120),
+and for that time the robot's fingers copy those of a hand held up to the camera. The arm does not follow: only the
+fingers move.
+
+`rd_arm/mirror.py` does the copying. While it is off it reads no camera and runs no tracker. Switched on, it starts
+`hand_tracker_worker.py` (MediaPipe's hand landmarker) and hands it the newest colour picture each time it is ready
+for one. Of the hands it finds, the nearest is taken; each finger's curl is how far its bones turn from the back of
+the hand to the tip, and the robot's third finger takes the person's ring and little fingers together
+(`rd_arm/hand_pose.py`). No hand for 1.5 s and the robot's hand opens. No picture is kept.
+
+MediaPipe needs a newer numpy and OpenCV than ROS's Python has, so it lives in its own venv
+(`provision/setup_handtrack.sh`: `~/.robot_face/handtrack-venv` and the model beside it) and only ever runs as that
+worker. On the Orin it takes 60 ms a 1280x720 picture, so the fingers follow at the camera's 15 pictures a second,
+for a little over half a core while it is on. A hand is found out to about 1.3 m from the camera. Without the
+tracker installed, or with the hand not answering, the gesture is refused in words and the arm stays where it is.
 
 ### Going home
 

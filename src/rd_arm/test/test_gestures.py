@@ -36,7 +36,7 @@ def test_pointing_any_bearing():
         assert r["in_keepout"] == 0 and r["near_body"] == 0 and r["outside_footprint"] < 0.19, (b, r)
     assert G.compile("point")["start"] == G.compile("point:0")["start"] == G.POSES["fist_out"]
     assert G.point_pose(400) == G.point_pose(180)                                 # clamped, never a turn and a bit
-    for bad in ("point:left", "count:0", "count:5", "count:x", "thumbs_up:3", "nod", ""):
+    for bad in ("point:left", "count:0", "count:5", "count:x", "thumbs_up:3", "nod", "", "mirror:2", "mirror:500", "mirror:nan", "mirror:long"):
         with pytest.raises(ValueError):
             G.compile(bad)
 
@@ -56,7 +56,7 @@ def test_they_move_gently_and_without_a_jump():
         # each segment starts where the one before ended
         for s0, s1 in zip(c["segments"], c["segments"][1:]):
             assert s0["q"][-1] == s1["q"][0], name
-        assert 2.5 <= G.seconds(c) <= 13.0, (name, G.seconds(c))
+        assert 2.5 <= G.seconds(c) <= (30.0 if name == "mirror" else 13.0), (name, G.seconds(c))
 
 
 def test_the_fingers():
@@ -89,8 +89,17 @@ def test_waiting_for_a_touch():
     assert all(not s["touch"] and not s["needs_touch"] for n in ("palm_up", "groove", "count") for s in G.compile(n)["segments"])
 
 
+def test_mirror_only_holds_the_hand_up():
+    """The arm's part of the mirror: up to the high five's pose and still for as long as asked; the fingers are the camera's."""
+    c = G.compile("mirror")
+    assert c["mirror"] and c["pre_hand"] == G.OPEN and c["start"] == G.POSES["hand_up"] and G.seconds(c) == 30.0
+    assert all(q == G.POSES["hand_up"] for s in c["segments"] for q in s["q"]) and not any(s["hand"] or s["touch"] for s in c["segments"])
+    assert G.seconds(G.compile("mirror:8")) == 8.0 and G.seconds(G.compile("mirror:120")) == 120.0
+    assert not any(G.compile(n)["mirror"] for n in G.names() if n != "mirror")
+
+
 def test_the_page_gets_every_gesture():
     d = G.describe()
-    assert [g["name"] for g in d] == G.names() == ["palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count"]
+    assert [g["name"] for g in d] == G.names() == ["palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
     assert all(g["label"] and g["glyph"] and g["what"] for g in d)
     assert G.known("point:30") and G.known("count") and not G.known("wave") and G.split("point:-45") == ("point", "-45")

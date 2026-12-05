@@ -81,6 +81,8 @@ class WaveServer(Node):
         self.wiggle = self.create_client(SetBool, "/hand/wiggle", callback_group=self.cb)
         self.scene = self.create_client(ApplyPlanningScene, "/apply_planning_scene", callback_group=self.cb)
         self.validity = self.create_client(GetStateValidity, "/check_state_validity", callback_group=self.cb)
+        self.mirror = self.create_client(SetBool, "/mirror/enable", callback_group=self.cb)       # rd_arm/mirror.py
+        self._mirror_on = False
         self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 5)
         self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
         # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
@@ -314,6 +316,8 @@ class WaveServer(Node):
             ok, msg = False, f"error: {type(e).__name__}: {e}"
         finally:
             self._set_wiggle(False)
+            if self._mirror_on:
+                self._mirror(False)
             if self._hand_set:
                 self._curls(gestures.OPEN)
                 self._hand_set = False
@@ -343,6 +347,34 @@ class WaveServer(Node):
     def _curls(self, curls):
         self._hand_set = True
         self.curls_pub.publish(Float32MultiArray(data=[float(v) for v in curls]))
+
+    def _hand_answers(self, wait: float = 1.5) -> bool:
+        """Is the hand there to move its fingers? (the hand node's state says "disconnected" when it is not)"""
+        seen, got = [], threading.Event()
+
+        def on_state(m: Float32MultiArray):
+            seen.append(m.layout.dim[0].label if m.layout.dim else "ok")
+            got.set()
+        sub = self.create_subscription(Float32MultiArray, "/hand/state", on_state, 10, callback_group=self.cb)
+        try:
+            got.wait(wait)
+        finally:
+            self.destroy_subscription(sub)
+        return bool(seen) and not seen[-1].startswith("disconnected")
+
+    def _mirror(self, on: bool) -> tuple[bool, str]:
+        """Switch the camera's hand tracker on or off (rd_arm/mirror.py): (ok, what it said)."""
+        if not self.mirror.wait_for_service(timeout_sec=2.0):
+            self._mirror_on = False
+            return False, "no hand mirror node (/mirror/enable)"
+        done = threading.Event()
+        fut = self.mirror.call_async(SetBool.Request(data=on))
+        fut.add_done_callback(lambda f: done.set())
+        if not done.wait(30.0 if on else 6.0) or fut.result() is None:
+            self._mirror_on = False
+            return False, "the hand mirror did not answer"
+        self._mirror_on = on and bool(fut.result().success)
+        return bool(fut.result().success), fut.result().message
 
     def _gesture_blocked(self, g) -> str:
         """'' when MoveIt finds nothing in the gesture's way (every tenth sample and each segment's last), else what."""
@@ -473,6 +505,13 @@ class WaveServer(Node):
             blocked = self._gesture_blocked(g)
             if blocked:
                 return False, f"collision: {blocked}"
+            if g["mirror"]:
+                # the fingers are the camera's for this one: no hand or no tracker, and the arm stays where it is
+                if not self._hand_answers():
+                    return False, "mirror: the hand is not answering, so there is nothing to copy with"
+                ok, msg = self._mirror(True)
+                if not ok:
+                    return False, f"mirror: {msg}"
             if g["pre_hand"] is not None:
                 self._curls(g["pre_hand"])
         # 1. approach
@@ -483,6 +522,8 @@ class WaveServer(Node):
         self._feedback(handle, "moving", 0.1)
         if g is not None:
             ok, msg, touch = self._play_gesture(handle, g, cancelled)
+            if self._mirror_on:
+                self._mirror(False)
             if not ok:
                 return False, "cancelled" if cancelled() else msg
             self._curls(gestures.OPEN)

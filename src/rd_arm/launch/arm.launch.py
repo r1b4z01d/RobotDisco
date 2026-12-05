@@ -97,6 +97,8 @@ def generate_launch_description():
                   parameters=[{'use_sim_time': use_sim_time}], condition=IfCondition(LaunchConfiguration('stream')))
     freedrive = Node(package='rd_arm', executable='freedrive', name='freedrive', output='screen',
                      parameters=[{'use_sim_time': use_sim_time}])
+    # the "mirror" gesture's fingers: idle (no camera, no tracker) until the wave server switches it on
+    mirror = Node(package='rd_arm', executable='mirror', name='hand_mirror', output='screen')
     moveit = IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'moveit.launch.py')),
                                       launch_arguments=[('sim_mode', sim_mode), ('use_sim_time', use_sim_time), ('cumotion', LaunchConfiguration('cumotion'))],
                                       condition=IfCondition(LaunchConfiguration('moveit')))
@@ -114,5 +116,5 @@ def generate_launch_description():
         RegisterEventHandler(OnProcessStart(target_action=cm, on_start=spawners)),
         dashboard, stopper, urscript,
         TimerAction(period=2.0, actions=[arm_power, hand, moveit]),
-        TimerAction(period=4.0, actions=[wave, stream, freedrive]),
+        TimerAction(period=4.0, actions=[wave, stream, freedrive, mirror]),
     ])

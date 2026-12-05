@@ -1,6 +1,8 @@
 """Launch test on the mock arm: controllers up, ArmPower through the fake dashboard, the hand through the
 fake hand, a collision-aware Wave, and 50 Hz streaming with IK."""
 import math
+import os
+import sys
 import time
 import unittest
 
@@ -26,6 +28,12 @@ from rd_interfaces.action import Wave
 from rd_interfaces.srv import ArmPower
 
 UR = ['ur_shoulder_pan_joint', 'ur_shoulder_lift_joint', 'ur_elbow_joint', 'ur_wrist_1_joint', 'ur_wrist_2_joint', 'ur_wrist_3_joint']
+
+
+# the mirror's hand tracker: a stand-in with the same pipes (test/fake_hand_tracker.py), set before the launch reads it
+os.environ['RD_HANDTRACK_PYTHON'] = sys.executable
+os.environ['RD_HANDTRACK_WORKER'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fake_hand_tracker.py')
+os.environ['RD_HANDTRACK_MODEL'] = os.path.abspath(__file__)
 
 
 @pytest.mark.launch_test
@@ -352,6 +360,50 @@ class TestArm(unittest.TestCase):
             self.assertFalse(res.result().result.success)
             self.assertIn('motion:', res.result().result.message)
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.01)
+
+    def test_8_mirror(self):
+        """The mirror: the arm holds the hand up, and the fingers follow the hand the camera's tracker sees (a stand-in
+        tracker here: the picture's first byte names the hand). No hand in view for a while, and the hand opens."""
+        import json
+        from sensor_msgs.msg import Image
+        from std_msgs.msg import String
+        self.assertTrue(self.wave.wait_for_server(timeout_sec=60))
+        states = []
+        self.node.create_subscription(String, '/mirror/state', lambda m: states.append(json.loads(m.data)), 10)
+        cam = self.node.create_publisher(Image, '/camera/camera/color/image_raw', 10)
+        t0 = [None]
+
+        def show():
+            # once the arm is up: a fist for 2.5 s, a thumbs up for 2.5 s, then nobody
+            if t0[0] is None and 'moving' in phases_now:
+                t0[0] = time.monotonic()
+            t = time.monotonic() - t0[0] if t0[0] else -1.0
+            code = 0 if t < 0 else 2 if t < 2.5 else 3 if t < 5.0 else 0
+            m = Image(height=48, width=64, encoding='bgr8', step=64 * 3)
+            m.data = bytes([code]) * (64 * 48 * 3)
+            cam.publish(m)
+        phases_now = []
+        timer = self.node.create_timer(0.1, show)
+        curls = []
+        sub = self.node.create_subscription(Float32MultiArray, '/hand/curls', lambda m: curls.append(tuple(round(float(v), 2) for v in m.data)), 10)
+        fut = self.wave.send_goal_async(Wave.Goal(motion='mirror:9', return_to='start', speed_scale=1.0), feedback_callback=lambda fb: phases_now.append(fb.feedback.phase))
+        self.wait_for(fut.done, 30, 'mirror goal response')
+        self.assertTrue(fut.result().accepted)
+        res = fut.result().get_result_async()
+        self.wait_for(res.done, 90, 'the mirror to finish')
+        self.node.destroy_timer(timer)
+        self.node.destroy_subscription(sub)
+        r = res.result()
+        self.assertEqual(r.status, GoalStatus.STATUS_SUCCEEDED, r.result.message)
+        self.assertIn('mirror', r.result.message)
+        seen = [c for i, c in enumerate(curls) if i == 0 or curls[i - 1] != c]
+        whole = [c for c in seen if all(v in (0.0, 1.0) for v in c)]              # the smoothed steps between them left out
+        self.assertEqual([c for i, c in enumerate(whole) if i == 0 or whole[i - 1] != c],
+                         [(0.0, 0.0, 0.0, 0.0), (1.0, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 0.0), (0.0, 0.0, 0.0, 0.0)], seen)
+        self.assertTrue(any(s['on'] and s['hand'] for s in states), states)
+        self.assertTrue(any(s['on'] and not s['hand'] and 'no hand' in s['note'] for s in states), states)
+        self.wait_for(lambda: states and not states[-1]['on'], 5, 'the mirror to switch off')
+        self.assertEqual(self.node.count_subscribers('/camera/camera/color/image_raw'), 0, 'the camera is still being read')
 
 
 @launch_testing.post_shutdown_test()

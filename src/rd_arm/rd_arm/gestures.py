@@ -74,8 +74,13 @@ GESTURES = {
                    steps=[("hand", OPEN), ("go", "hand_up_back", MOVE), ("sway", (0.0, 0.0, 0.0, 0.28, 0.0, 0.0), 1.2, 8), ("hold", 0.2)]),      # the fingertips 8 cm each way
     "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to four",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
+    # the arm only holds the hand up: the fingers are the camera's (rd_arm/mirror.py), switched on by the wave server
+    "mirror": dict(label="Mirror", glyph="\U0001FA9E", what="holds the hand up for half a minute and copies the fingers of a hand held up to the camera",
+                   steps=[("hand", OPEN), ("go", "hand_up", MOVE)]),                         # the hold is added by compile()
 }
-ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 4"}
+ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 4",
+            "mirror": "for how many seconds, 5 to 120"}
+MIRROR_SEC = 30.0
 
 # ---- where things are: the UR5e's nominal geometry (a, d, alpha per joint), its base on the robot, the hand as a box
 _UR5E = ((0.0, 0.1625, math.pi / 2), (-0.425, 0.0, 0.0), (-0.3922, 0.0, 0.0), (0.0, 0.1333, math.pi / 2), (0.0, 0.0997, -math.pi / 2), (0.0, 0.0996, 0.0))
@@ -208,7 +213,8 @@ def _nudge(q0, offset, seconds: float) -> list:
 
 def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
     """A gesture ready to run: {name, label, pre_hand, start, segments: [{q: [[6]..] at RATE, hand: [(t, curls)],
-    touch: seconds or 0, needs_touch: bool}]}. ValueError for an unknown gesture or a bad argument."""
+    touch: seconds or 0, needs_touch: bool}], mirror: the fingers are the camera's while it plays}. ValueError for an
+    unknown gesture or a bad argument."""
     name, arg = split(motion)
     if name not in GESTURES:
         raise ValueError(f"no gesture {name!r} (there are: {', '.join(GESTURES)})")
@@ -229,6 +235,14 @@ def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
         for i in range(1, n + 1):
             steps += [("hand", COUNTS[i]), ("hold", 0.9)]
         steps += [("hold", 1.2), ("hand", OPEN)]
+    elif name == "mirror":
+        try:
+            sec = float(arg) if arg else MIRROR_SEC
+        except ValueError:
+            raise ValueError(f"mirror: {arg!r} is not a number of seconds") from None
+        if not 5.0 <= sec <= 120.0:                # also false for nan
+            raise ValueError("mirror: 5 to 120 seconds")
+        steps += [("hold", sec)]
     elif arg:
         raise ValueError(f"{name} takes no argument")
     pre_hand, start, segments = None, None, []
@@ -270,7 +284,7 @@ def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
     if seg is not None and (len(seg["q"]) > 1 or seg["hand"] or not after_touch):
         segments.append(seg)
     g = GESTURES[name]
-    return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments}
+    return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments, "mirror": name == "mirror"}
 
 
 def seconds(compiled: dict) -> float:
