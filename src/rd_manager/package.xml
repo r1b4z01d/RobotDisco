@@ -10,6 +10,7 @@
   <exec_depend>rd_bringup</exec_depend>
   <exec_depend>rd_arm</exec_depend>
   <exec_depend>rd_nav</exec_depend>
+  <exec_depend>rd_face</exec_depend>
   <exec_depend>rd_vla</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>nav2_msgs</exec_depend>

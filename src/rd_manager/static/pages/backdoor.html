@@ -41,6 +41,7 @@
   <a href="#voice">Ask and Say</a>
   <a href="#doors">Doors</a>
   <a href="#evaluation">Evaluation</a>
+  <a href="#expressions">Expressions</a>
   <a href="#hand">Hand</a>
   <a href="#home">Home Assistant</a>
   <a href="#odometry">Odometry</a>
@@ -120,6 +121,18 @@
   </div>
   <pre id="door-log" class="mono" hidden></pre>
 </div>
+<div class="card" id="sec-expressions">
+  <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span></div>
+  <div class="row"><span class="muted" style="min-width:52px">Face</span>
+  <button onclick="post('/api/people/any/wink', {})" title="the face winks once">😉</button>
+    <span id="expr-mouth" style="display:contents"></span>
+  </div>
+  <div class="row"><span class="muted" style="min-width:52px">Panels</span>
+  <button onclick="post('/api/panels/heart', {})" title="the heart on the side panels for a few seconds">❤️</button>
+  <button id="fx-sound" class="mono" onclick="post('/api/panels/sound', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="the side panels' sound-reactive effect on / off (off = back to what they were showing)">.ılılı.</button>
+  <button onclick="post('/api/panels/tree', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="a Christmas tree on the side panels, on / off (off = back to their own effect)">🎄</button>
+  </div>
+</div>
 <div class="card" id="sec-odometry">
   <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
   <div class="row">
@@ -155,10 +168,6 @@
 <div class="card" id="sec-voice"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
   <span id="ask-echo" class="mono muted"></span></div>
 <div class="row"><b>Say</b> <input id="say" placeholder="something to say" size="40"><button onclick="post('/api/say', {text: $('say').value})">Say</button>
-  <button onclick="post('/api/people/any/wink', {})" title="the face winks once">😉</button>
-  <button onclick="post('/api/panels/heart', {})" title="the heart on the side panels for a few seconds">❤️</button>
-  <button id="fx-sound" class="mono" onclick="post('/api/panels/sound', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="the side panels' sound-reactive effect on / off (off = back to what they were showing)">.ılılı.</button>
-  <button onclick="post('/api/panels/tree', {}).then((r) => this.classList.toggle('primary', !!(r && r.on)))" title="a Christmas tree on the side panels, on / off (off = back to their own effect)">🎄</button>
   <span id="speaking" class="mono muted"></span></div>
 </div>
 </div><!-- /sections -->
@@ -207,6 +216,18 @@ async function haSave(forget) {
   const d = await post("/api/homeassistant", { url: $("ha-url").value, token: forget ? "" : $("ha-token").value, forget_token: !!forget, aliases: $("ha-aliases").value });
   if (d.url === undefined) return haState({ ok: false, message: d.detail || "not saved" });
   $("ha-token").value = ""; haFilled = false; haShow(d); haState(d.check, d.voice);
+}
+// Expressions: a button for each mouth gesture the face knows (/api/face/gestures), beside the wink
+async function exprLoad() {
+  const r = await fetch("/api/face/gestures").catch(() => null);
+  if (!r || !r.ok) { $("expr-state").textContent = r && r.status === 404 ? "the manager service has to be restarted once before the mouth gestures show (Services tab)" : "manager unreachable"; return; }
+  const d = await r.json();
+  $("expr-mouth").innerHTML = (d.gestures || []).map((g) => `<button onclick="expr('${g}')" title="the mouth makes this gesture once">${g.replace(/_/g, " ")}</button>`).join("");
+  $("expr-state").textContent = d.listeners ? "" : "the face is not running";
+}
+async function expr(name) {
+  const d = await post("/api/face/gesture", { name });
+  $("expr-state").textContent = d && d.ok && !d.listeners ? "the face is not running" : "";
 }
 // Doors: the door pass's settings (/api/nav/door). The boxes are filled once, and again after a save; the state line
 // and the restart's progress are read every two seconds and never touch what is being typed.
@@ -312,6 +333,7 @@ function sectionWanted() {
 }
 window.addEventListener('hashchange', () => showSection(location.hash.slice(1)));
 showSection(sectionWanted());
+exprLoad();                     // asked once, ahead of the polling below
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);
 doorRefresh(true); setInterval(() => doorRefresh(), 2000);

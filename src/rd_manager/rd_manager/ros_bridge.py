@@ -300,7 +300,7 @@ class RosBridge:
         self.hand_curls_pub = n.create_publisher(Float32MultiArray, "/hand/curls", 10)
         self.hand_offsets_pub = n.create_publisher(Float32MultiArray, "/hand/offsets", 10)
         self.hand_raw_pub = n.create_publisher(String, "/hand/raw", 10)
-        self.face_pubs = {k: n.create_publisher(String, f"/face/{k}", 10) for k in ("set_person_name", "forget_person", "reset_greeting")}
+        self.face_pubs = {k: n.create_publisher(String, f"/face/{k}", 10) for k in ("set_person_name", "forget_person", "reset_greeting", "gesture")}
         # clients
         self.cancel_clients = {a: n.create_client(CancelGoal, f"/{a}/_action/cancel_goal", callback_group=self.cb)
                                for a in ("follow_waypoints", "navigate_to_pose", "navigate_through_poses", "go_to_landmark", "navigate_with_doors")}

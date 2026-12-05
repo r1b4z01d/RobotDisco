@@ -114,7 +114,7 @@ def test_odometry_check_without_ros(client):
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 7
+    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 8
     names = re.findall(r'<a href="#[a-z]+">([^<]+)</a>', page)
     assert names == sorted(names, key=str.lower)                               # the menu is in alphabetical order
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
@@ -352,3 +352,14 @@ def test_door_settings(client, tmp_path):
     assert client.post("/api/nav/door", json={}).status_code == 400
     assert (tmp_path / "door_pass.yaml").read_text() == before
     assert client.post("/api/nav/restart").status_code == 503                    # no ROS: nothing to put back on the map
+
+
+def test_face_gestures(client):
+    """The Backdoor page's Expressions section: the mouth gestures come from rd_face; without ROS none can be made."""
+    d = client.get("/api/face/gestures").json()
+    assert d["listeners"] == 0 and len(d["gestures"]) == 15 and {"grin", "shocked", "slack_jawed"} <= set(d["gestures"])
+    bad = client.post("/api/face/gesture", json={"name": "moustache"})
+    assert bad.status_code == 400 and "no gesture 'moustache'" in bad.json()["detail"]
+    assert client.post("/api/face/gesture", json={"name": "Slack Jawed"}).status_code == 503       # a real one: no ROS to send it
+    page = client.get("/static/pages/backdoor.html").text
+    assert 'id="sec-expressions"' in page and "/api/face/gesture" in page and "/api/panels/heart" in page

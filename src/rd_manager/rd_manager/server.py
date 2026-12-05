@@ -1239,6 +1239,26 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(404, "no thumb")
         return FileResponse(p["thumb"], media_type="image/jpeg")
 
+    @app.get("/api/face/gestures")
+    def api_face_gestures():
+        """The mouth gestures the face can make (rd_face/mouth_gestures.py), and whether a face is there to make them."""
+        from rd_face.mouth_gestures import GESTURES
+        return {"gestures": list(GESTURES), "listeners": B.face_pubs["gesture"].get_subscription_count() if B else 0}
+
+    @app.post("/api/face/gesture")
+    def api_face_gesture(body: dict = Body(...)):
+        """{name[, side: -1 | 1]}: the face makes that mouth gesture now."""
+        from rd_face.mouth_gestures import GESTURES
+        from std_msgs.msg import String
+        name = str(body.get("name", "")).strip().lower().replace(" ", "_")
+        if name not in GESTURES:
+            raise HTTPException(400, f"no gesture '{name}': {', '.join(GESTURES)}")
+        if not B:
+            raise HTTPException(503, "no ROS")
+        side = body.get("side")
+        B.face_pubs["gesture"].publish(String(data=name if side in (None, "") else f"{name}:{-1 if str(side).strip() in ('-1', 'left') else 1}"))
+        return {"ok": True, "name": name, "listeners": B.face_pubs["gesture"].get_subscription_count()}
+
     @app.post("/api/people/{pid}/{action}")
     def api_people_action(pid: str, action: str, body: dict = Body(default={})):
         from std_msgs.msg import String

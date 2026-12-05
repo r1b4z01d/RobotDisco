@@ -14,6 +14,8 @@ v1's combined_face_hand_node without the TTS (rd_audio's Say), the wave (rd_arm'
   sub  /face/forget_person    String   id, name, or "all"
   sub  /face/reset_greeting   String   id
   sub  /face/debug_person     String json {id, name, score} - the rig's stand-in for a recognised face
+  sub  /face/gesture          String   a mouth gesture by name (mouth_gestures.GESTURES: "grin", "shocked", ...; "smirk:-1"
+                                       for its other side): played now, also with somebody in view, not over speech
   srv  /face/wink, /face/list_people   std_srvs/Trigger
 """
 from __future__ import annotations
@@ -42,7 +44,7 @@ from rd_bringup import config
 from rd_interfaces.action import Say, Wave
 
 from .face_utils import pick_face, schedule_blink
-from .mouth_gestures import gesture_duration, gesture_frame, pick_gesture
+from .mouth_gestures import GESTURES, gesture_duration, gesture_frame, pick_gesture
 from .wled_panels import WledPanels
 
 
@@ -118,6 +120,7 @@ class FaceNode(Node):
         self.create_subscription(String, "/face/forget_person", self.on_forget, 10, callback_group=self.cb)
         self.create_subscription(String, "/face/reset_greeting", self.on_reset_greeting, 10, callback_group=self.cb)
         self.create_subscription(String, "/face/debug_person", self.on_debug_person, 10, callback_group=self.cb)
+        self.create_subscription(String, "/face/gesture", self.on_gesture, 10, callback_group=self.cb)
         self.create_service(Trigger, "/face/wink", self.on_wink_srv, callback_group=self.cb)
         self.create_service(Trigger, "/face/list_people", self.on_list_people, callback_group=self.cb)
         # state
@@ -145,6 +148,7 @@ class FaceNode(Node):
         self.mouth_last_input = 0.0
         self.mouth_smile_current = float(p("mouth_smile"))
         self.gesture_active = None
+        self.gesture_asked = False             # the active gesture was asked for (/face/gesture), not picked by the idle mouth
         self.gesture_next = time.monotonic() + random.uniform(float(p("mouth_gesture_min_interval")), float(p("mouth_gesture_max_interval")))
         self.start_mono = time.monotonic()
         self.camera_warned = False
@@ -545,11 +549,26 @@ class FaceNode(Node):
         self.mouth_target = min(max(float(m.data) * float(self.p("mouth_gain")), 0.0), 1.0)
         self.mouth_last_input = time.monotonic()
 
-    def idle_gesture(self, now, idle):
+    def on_gesture(self, m: String):
+        """Play one mouth gesture now. "name" or "name:side" (side -1 mirrors the lopsided ones)."""
+        name, _, side = m.data.strip().lower().replace(" ", "_").partition(":")
+        if name not in GESTURES:
+            self.get_logger().warn(f"/face/gesture: no gesture '{name}' ({', '.join(GESTURES)})")
+            return
+        side = -1 if side.strip() in ("-1", "left", "l") else 1 if side.strip() else (random.choice((-1, 1)) if GESTURES[name]["side"] else 1)
+        self.gesture_active, self.gesture_asked = (name, time.monotonic(), gesture_duration(name), side), True
+
+    def idle_gesture(self, now, idle, speaking=False):
+        """What the mouth does besides speech: now and then a gesture of its own when nobody is there and nothing is
+        said (mouth_gestures), or the one asked for on /face/gesture, which also plays with somebody in view."""
         p = self.p
-        if not p("mouth_gestures"):
+        asked = self.gesture_asked and self.gesture_active is not None
+        if asked:
+            idle = not speaking
+        elif not p("mouth_gestures"):
             return (0.0, 0.0, 0.0, None, 0.0)
         if not idle:
+            self.gesture_asked = False
             if self.gesture_active is not None:
                 self.gesture_active = None
                 self.gesture_next = now + random.uniform(float(p("mouth_gesture_min_interval")), float(p("mouth_gesture_max_interval")))
@@ -562,7 +581,7 @@ class FaceNode(Node):
         name, start, duration, side = self.gesture_active
         t = (now - start) / duration
         if t >= 1.0:
-            self.gesture_active = None
+            self.gesture_active, self.gesture_asked = None, False
             self.gesture_next = now + random.uniform(float(p("mouth_gesture_min_interval")), float(p("mouth_gesture_max_interval")))
             return (0.0, 0.0, 0.0, None, 0.0)
         return gesture_frame(name, t, now, side)
@@ -577,7 +596,7 @@ class FaceNode(Node):
             self.mouth_samples = None
         goal = float(p("mouth_smile_happy")) if seeing_person else float(p("mouth_smile"))
         self.mouth_smile_current += (goal - self.mouth_smile_current) * 0.08
-        g_level, g_smile, g_skew, g_points, g_blend = self.idle_gesture(now, idle=(not seeing_person and not speaking))
+        g_level, g_smile, g_skew, g_points, g_blend = self.idle_gesture(now, idle=(not seeing_person and not speaking), speaking=speaking)
         target = max(self.mouth_target, g_level)
         k = float(p("mouth_attack")) if target > self.mouth_level else float(p("mouth_release"))
         self.mouth_level += (target - self.mouth_level) * k

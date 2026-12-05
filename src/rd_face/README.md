@@ -24,8 +24,13 @@ is part of one flat surface (a television, a picture, also seen at an angle) or 
 not learned (`liveness.py`; v1's gallery filled up with whoever was on the screen). Known people are still recognised
 anywhere. Checked on synthetic depth only; the thresholds (6 cm of flatness, 9 to 30 cm of width) want a look on the robot.
 
+A mouth gesture can be asked for by name on `/face/gesture` (`grin`, `shocked`, ...: the fifteen in
+`mouth_gestures.py`; `smirk:-1` for the other side). It plays at once, also with somebody in view, but not over
+speech. The manager's Backdoor page has a button for each (*Expressions*, `POST /api/face/gesture`). The headless
+renderer draws only the gestures that curl, tilt or move the mouth; the shapes need the GL renderer.
+
 Tests: a launch test with the headless face: frames on `/face/image` at the render rate, the mouth reacts to
-audio, a recognised person (the `/face/debug_person` stand-in) is greeted by name with a wave, the same person
+audio, a gesture asked for is made, a recognised person (the `/face/debug_person` stand-in) is greeted by name with a wave, the same person
 again gets a wink, a stranger the generic hello; a fake WLED on loopback receives the heart for the first two
 and nothing for the stranger. Units for the heart's geometry, the beat and the DNRGB packets. Hardware only: the
 GL window on the robot's display and its focus handling, the ArcFace venv, real faces through the D435, the heart

@@ -145,6 +145,32 @@ class TestFace(unittest.TestCase):
         band_l = loud[200:300].astype(int)
         self.assertGreater(np.abs(band_q - band_l).mean(), 1.0, 'the mouth region did not change with audio')
 
+    def test_2b_a_gesture_asked_for_is_made(self):
+        """/face/gesture: the mouth makes the gesture asked for (the idle gestures are off in this test), and goes back.
+        A grin, which is a curl of the mouth's ends: the headless renderer draws no shape gestures, the GL one does."""
+        import numpy as np
+        gesture = self.node.create_publisher(String, '/face/gesture', 10)
+        self.spin(1.5)                                       # the mouth is quiet again after the audio
+
+        def band():
+            return np.frombuffer(bytes(self.frames[-1][1].data), np.uint8).reshape(475, 270, 3)[200:300].astype(int)
+        rest = band()
+
+        def moved():                                         # pixels of the mouth band that are clearly not as at rest
+            return int((np.abs(band() - rest).max(axis=2) > 40).sum())
+        gesture.publish(String(data='moustache'))            # not a gesture: nothing happens
+        self.spin(0.6)
+        still = moved()
+        gesture.publish(String(data='grin'))                 # 1.8 s: in, widest at 0.9 s, out
+        self.spin(0.9)
+        shaped = moved()
+        self.spin(1.6)
+        after = moved()
+        print(f'mouth band pixels changed: unknown gesture {still}, grin {shaped}, afterwards {after}')
+        self.assertLess(still, 150, 'the mouth moved for a gesture that does not exist')     # the last of the audio settling
+        self.assertGreater(shaped, 1000, 'the mouth did not make the gesture asked for')
+        self.assertLess(after, 150, 'the mouth did not go back to rest after the gesture')
+
     def test_3_greets_by_name_and_waves(self):
         self.said.clear()
         self.waves.clear()
