@@ -200,6 +200,18 @@ def test_switches_are_kept_and_govern_the_expressions_own_moments(wled, tmp_path
         assert json.loads(f.read_text())["tick"] is False
         again = PanelShow(wled.url, f, udp_port=wled.udp.getsockname()[1], ddp_port=wled.udp.getsockname()[1])
         assert again.enabled["tick"] is False and again.enabled["disco"] is True and again.enabled["cross"] is True
+        # what goes with music is one of three: the panels' own effect, the tree, the ball
+        assert show.music == "disco" and again.music == "disco" and json.loads(f.read_text())["music"] == "disco"
+        show.pick_music("tree")
+        assert show.music == "tree" and show.enabled["disco"] is False and json.loads(f.read_text())["music"] == "tree"
+        show.enable("disco", True)
+        show.enable("disco", False)                                                        # the ball off: back to the panels' own
+        assert show.music == "sound" and show.enabled["disco"] is False
+        with pytest.raises(KeyError):
+            show.pick_music("heart")
+        old = tmp_path / "old.json"
+        old.write_text(json.dumps({"disco": True}))                                        # a file from before the choice
+        assert PanelShow(wled.url, old).music == "disco" and PanelShow(wled.url, tmp_path / "none.json").music == "sound"
         assert show.event("tick") is False                                                 # switched off: its moment passes
         time.sleep(0.3)
         assert wled.packets == []

@@ -389,15 +389,15 @@ def test_expressions(client, tmp_path):
     names = [r["name"] for r in panels]
     assert names == ["heart", "sound", "tree", "tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco"]
     on = {r["name"]: r["enabled"] for r in panels}
-    assert on["sound"] is None and on["tree"] is None and on["disco"] is False and all(on[n] for n in names if n not in ("sound", "tree", "disco"))
+    # the three that go with music are one choice, the panels' own effect to start with; everything else is on
+    assert on["sound"] is True and on["tree"] is False and on["disco"] is False and all(on[n] for n in names if n not in ("sound", "tree", "disco"))
+    assert {r["name"] for r in panels if r.get("radio") == "music"} == {"sound", "tree", "disco"}
     assert all(r["auto"] for r in panels if r["enabled"] is not None)
     assert [r["name"] for r in tail] == ["wave"] and tail[0]["enabled"] is True
-    # a thumbnail for every picture: a PNG of one panel, 32 x 48 LEDs
+    # a thumbnail for every picture: a PNG of one panel, 32 x 48 LEDs (Sound's is a drawing of equaliser bars: the
+    # effect itself is the WLED's own)
     for n in names:
         r = client.get(f"/api/panels/expressions/{n}.png")
-        if n == "sound":
-            assert r.status_code == 404                      # the WLED's own effect: nothing of ours to draw
-            continue
         assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n" and r.content[16:24] == (64).to_bytes(4, "big") + (96).to_bytes(4, "big")
     # the switches: a panel's in the manager's own file, the face's and the tail's in the face's file
     post = lambda **b: client.post("/api/expressions/enable", json=b)       # noqa: E731
@@ -414,7 +414,12 @@ def test_expressions(client, tmp_path):
     d = client.get("/api/expressions").json()
     assert {r["name"]: r["enabled"] for r in d["face"]["rows"]} == {**{r["name"]: True for r in face}, "wink": False, "hum": False}
     assert d["tail"]["rows"][0]["enabled"] is False and {r["name"]: r["enabled"] for r in d["panels"]["rows"]}["heart"] is False
-    assert post(group="panels", name="sound", on=True).status_code == 404 and post(group="face", name="nope", on=True).status_code == 404
+    assert post(group="face", name="nope", on=True).status_code == 404
+    music = lambda: {r["name"]: r["enabled"] for r in client.get("/api/expressions").json()["panels"]["rows"] if r.get("radio")}     # noqa: E731
+    assert post(group="panels", name="tree", on=True).json()["music"] == "tree" and music() == {"sound": False, "tree": True, "disco": False}
+    assert post(group="panels", name="tree", on=False).status_code == 400 and music()["tree"] is True       # a radio button is not switched off
+    assert post(group="panels", name="disco", on=True).status_code == 200 and music() == {"sound": False, "tree": False, "disco": True}
+    assert post(group="panels", name="sound", on=True).status_code == 200 and music() == {"sound": True, "tree": False, "disco": False}
     assert post(group="panels", name="tick", on="yes").status_code == 400
     # triggers: nothing to show them on here, and each says so
     trig = lambda **b: client.post("/api/expressions/trigger", json=b)       # noqa: E731

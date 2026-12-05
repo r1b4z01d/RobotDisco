@@ -37,6 +37,10 @@ from rd_face.wled_panels import DDP_PORT, UDP_PORT
 # switched on unless said otherwise. The disco ball starts off: while music plays the panels already run their own
 # sound-reactive effect (rd_voice/wled.py), which the ball would cover.
 DEFAULT_OFF = ("disco",)
+# What the panels do while music plays is one of three, picked on the Backdoor page (radio buttons): "sound", their own
+# sound-reactive effect (nothing of ours is drawn); "tree", the Christmas tree whose lights follow the music (the
+# manager's server starts and stops it); "disco", the ball. Kept in the settings file as "music".
+MUSIC = ("sound", "tree", "disco")
 ZZZ_AFTER = 600.0            # s with nothing going on
 BATTERY_LOW = 0.15           # of full
 MOVING = 0.02                # m/s at a wheel
@@ -202,6 +206,7 @@ class PanelShow:
         self.ddp_port, self._seq = int(ddp_port), 0
         self.settings, self.signals, self.fps, self.log = (Path(settings) if settings else None), signals, fps, log
         self.enabled = {n: n not in DEFAULT_OFF for n in panel_art.NAMES}
+        self.music = MUSIC[0]
         self._load()
         self._lock = threading.Lock()
         self._shot = None                # (name, arguments, started, until): the one being shown on a trigger or an event
@@ -221,16 +226,32 @@ class PanelShow:
         for n in panel_art.NAMES:
             if isinstance(d.get(n), bool):
                 self.enabled[n] = d[n]
+        # a file from before the three were one choice has only the ball's own switch
+        self.music = d["music"] if d.get("music") in MUSIC else "disco" if self.enabled.get("disco") else MUSIC[0]
+        self.enabled["disco"] = self.music == "disco"
+
+    def _save(self) -> None:
+        if self.settings:
+            self.settings.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.settings.with_name(self.settings.name + ".tmp")
+            tmp.write_text(json.dumps({**self.enabled, "music": self.music}, indent=1) + "\n")
+            os.replace(tmp, self.settings)
 
     def enable(self, name: str, on: bool) -> None:
         if name not in panel_art.NAMES:
             raise KeyError(name)
+        if name == "disco":                           # one of the three for music: off means back to the panels' own
+            return self.pick_music("disco" if on else MUSIC[0] if self.music == "disco" else self.music)
         self.enabled[name] = bool(on)
-        if self.settings:
-            self.settings.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.settings.with_name(self.settings.name + ".tmp")
-            tmp.write_text(json.dumps(self.enabled, indent=1) + "\n")
-            os.replace(tmp, self.settings)
+        self._save()
+
+    def pick_music(self, name: str) -> None:
+        """Which of MUSIC the panels do while music plays."""
+        if name not in MUSIC:
+            raise KeyError(name)
+        self.music = name
+        self.enabled["disco"] = name == "disco"
+        self._save()
 
     # ---- asking for one
     def trigger(self, name: str, seconds: Optional[float] = None, **args) -> bool:
@@ -368,4 +389,4 @@ class PanelShow:
             pass
 
     def state(self) -> dict:
-        return {"showing": self.showing, "enabled": dict(self.enabled)}
+        return {"showing": self.showing, "enabled": dict(self.enabled), "music": self.music}

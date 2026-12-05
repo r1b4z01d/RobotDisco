@@ -1315,6 +1315,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         return {"ok": True, "name": name, "listeners": B.face_pubs["gesture"].get_subscription_count()}
 
     # ---- the Backdoor page's Expressions: face, panels and tail, each a row with a switch and a trigger
+    from .panel_show import MUSIC
+    MUSIC_AUTO = "while music plays, when it is the one of the three picked"
     FACE_DEFAULTS = {"greeting_enabled": True, "wink_enabled": True, "wave_enabled": True, "wled_enabled": True, "mouth_gestures_off": ""}
 
     def _face_values() -> tuple:
@@ -1356,12 +1358,13 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
                   "points": mouth_gestures.thumbnail(g)} for g in mouth_gestures.GESTURES]
         st = show.state()
         panels = [{"name": "heart", "label": "Heart", "enabled": bool(vals["wled_enabled"]), "auto": "the face recognises someone it knows", "thumb": True},
-                  {"name": "sound", "label": "Sound", "enabled": None, "auto": "", "thumb": False, "toggle": True,
+                  {"name": "sound", "label": "Sound", "enabled": st["music"] == "sound", "radio": "music", "auto": MUSIC_AUTO, "thumb": True, "toggle": True,
                    "what": "the panels' own sound-reactive effect, on / off"},
-                  {"name": "tree", "label": "Christmas tree", "enabled": None, "auto": "", "thumb": True, "toggle": True, "on": bool(panel_fx.get("tree")),
-                   "what": "a tree whose lights follow the music, on / off"}]
-        panels += [{"name": n, "label": e["label"], "enabled": bool(st["enabled"].get(n)), "auto": e["auto"], "what": e["what"], "thumb": True}
-                   for n, e in panel_art.EXPRESSIONS.items()]
+                  {"name": "tree", "label": "Christmas tree", "enabled": st["music"] == "tree", "radio": "music", "auto": MUSIC_AUTO, "thumb": True, "toggle": True,
+                   "on": bool(panel_fx.get("tree")), "what": "a tree whose lights follow the music, on / off"}]
+        # the three that go with music are one choice (radio buttons): the one picked is what the panels do while it plays
+        panels += [{"name": n, "label": e["label"], "enabled": bool(st["enabled"].get(n)), "auto": MUSIC_AUTO if n in MUSIC else e["auto"], "what": e["what"], "thumb": True,
+                    **({"radio": "music"} if n in MUSIC else {})} for n, e in panel_art.EXPRESSIONS.items()]
         tail = [{"name": "wave", "label": "Wave", "enabled": bool(vals["wave_enabled"]), "auto": "with the hello, for someone it knows by name",
                  "what": "the arm waves and goes back home"}]
         try:
@@ -1382,6 +1385,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             rgb = heart_frame(w, h, [(0, 0, w, h)], 1.0)
         elif name == "tree":
             rgb = tree_frame(w, h, [(0, 0, w, h)])
+        elif name == "sound":
+            rgb = panel_art.sound_thumbnail(w, h)
         elif name in panel_art.EXPRESSIONS:
             rgb = panel_art.thumbnail(name, w, h)
         else:
@@ -1403,6 +1408,11 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             off = {g.strip() for g in str(vals["mouth_gestures_off"]).split(",") if g.strip() in mouth_gestures.GESTURES}
             off = (off - {name}) if on else (off | {name})
             return {"ok": True, "enabled": on, "live": _face_put({"mouth_gestures_off": ",".join(g for g in mouth_gestures.GESTURES if g in off)})}
+        if group == "panels" and name in MUSIC:
+            if not on:
+                raise HTTPException(400, "one of the three goes with music: pick another instead")
+            show.pick_music(name)
+            return {"ok": True, "enabled": True, "music": name, "live": bool(panels_url)}
         if group == "panels" and name in panel_art.EXPRESSIONS:
             show.enable(name, on)
             return {"ok": True, "enabled": on, "live": bool(panels_url)}
@@ -2022,6 +2032,27 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             th.start()
             panel_fx["tree"] = {"stop": stop, "thread": th}
         return {"ok": True, "on": on, "follows_music": audio_ok}
+
+    def _tree_with_music():
+        """The Christmas tree comes up when music starts and goes when it stops, while it is the one picked for music.
+        By edges: a tree switched off by hand in the middle of a song stays off until the next one."""
+        wanted = started = False
+        while True:
+            time.sleep(1.0)
+            try:
+                want = show.music == "tree" and (B.music_status() or {}).get("state") == "playing"
+                if want and not wanted and not panel_fx.get("tree"):
+                    api_panels_tree({"on": True})
+                    started = True
+                elif wanted and not want:
+                    if started and panel_fx.get("tree"):
+                        api_panels_tree({"on": False})
+                    started = False
+                wanted = want
+            except Exception:  # noqa: BLE001  decoration: the panels not answering is not the console's problem
+                wanted = False
+    if panels_url and B and hasattr(B, "music_status"):
+        threading.Thread(target=_tree_with_music, daemon=True, name="panels-tree-music").start()
 
     @app.post("/api/panels/sound")
     def api_panels_sound(body: dict = Body(default={})):

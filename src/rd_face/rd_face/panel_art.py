@@ -239,6 +239,21 @@ def thumbnail(name: str, width: int = 32, height: int = 48) -> bytes:
     return frame(name, width, height, [(0, 0, width, height)], THUMB_AT.get(name, 0.0))
 
 
+def sound_thumbnail(width: int = 32, height: int = 48) -> bytes:
+    """A picture for the Sound row: equaliser bars. The effect itself is the LED controller's own and follows the
+    music; this only stands for it on the page."""
+    img = np.zeros((height, width, 3), dtype=np.uint8)
+    blocks = (3, 5, 9, 7, 10, 5, 7, 4)                     # each bar's height, in blocks of three rows and a dark one
+    bar = max(2, width // len(blocks))
+    most = max(1, (height - 6) // 4)
+    for i, n in enumerate(blocks):
+        for b in range(min(n, most)):
+            colour = (0, 220, 70) if b < 0.6 * most else (245, 200, 0) if b < 0.8 * most else (255, 50, 30)
+            y = height - 4 - b * 4
+            img[y - 2:y + 1, i * bar + 1:(i + 1) * bar] = colour
+    return img.tobytes()
+
+
 def png(rgb: bytes, width: int, height: int, scale: int = 1) -> bytes:
     """The RGB picture as a PNG, each pixel `scale` wide (no library: zlib and four chunks)."""
     import struct
