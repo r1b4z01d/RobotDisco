@@ -89,6 +89,13 @@ class RosBridge:
         self._log = log
         self.up = False
         self.status = "starting"
+        # The server's hooks into the panel expressions (rd_manager/panel_show.py). They are set HERE, not with the rest
+        # of the state in _subscribe: that runs seconds later on the bridge's own thread, and setting them to None there
+        # wiped what the server had handed over, so no tick, cross, question mark or battery ever came up by itself and
+        # the heart's turn was never kept (found 2026-12-04, when the battery picture stayed dark).
+        self.panel_event = None                        # called with an expression's name (and its arguments): one of its own moments
+        self.panel_yield = None                        # called with (who, seconds): somebody else has the panels
+        self.panel_wants = None                        # is this expression switched on? (name) -> bool
         self.lock = threading.Lock()
         self.pose = None
         self.pose_t = 0.0
@@ -342,11 +349,9 @@ class RosBridge:
         # ---- what the panel expressions go by (rd_manager/panel_show.py): the wheels' command as asked for and as it
         # leaves the stop zone, the stop zone's verdict, every drive and arm task ending, and the face's own heart
         from .panel_show import ActionWatch
-        self.panel_event = None                        # the server's: called with "tick" | "cross" | "question"
-        self.panel_yield = None                        # the server's: called with (who, seconds)
+        # panel_event, panel_yield and panel_wants are set in __init__: the server hands them over at once, long before this runs
         self.wheel_cmd = self.raw_cmd = (0.0, 0.0, 0.0)          # (forward m/s, turn rad/s, when)
         self.collision = (0, 0.0)                      # (nav2 CollisionMonitorState action_type: 1 = stop, when)
-        self.panel_wants = None                        # the server's: is this expression switched on? (name) -> bool
         self._stop_poly = None                         # the monitor's stop polygon from its parameter file, read on first use
         self._stop_zone = (None, 0.0)                  # (lidar points inside it, when counted)
         self._stop_seen = 0.0                          # when it last held enough points to stop for
@@ -666,8 +671,11 @@ class RosBridge:
     def _voice_set(self, key: str, value: str):
         self.voice[key] = value
         self.voice[key + "_t"] = time.time()          # so a page can tell a new reply from the previous one
-        if key == "reply" and self.panel_event and value.strip().lower().startswith(("sorry, i didn't catch", "i don't know")):
-            self.panel_event("question")              # it did not understand: the panels' question mark
+        if key == "reply" and self.panel_event:
+            from .panel_show import reply_expression
+            goes_with = reply_expression(value)       # not understood: the question mark; its battery: the battery
+            if goes_with:
+                self.panel_event(goes_with[0], **goes_with[1])
 
     def _on_action_status(self, action: str, msg) -> None:
         what = self._action_watch.feed(action, [(bytes(s.goal_info.goal_id.uuid), int(s.status)) for s in msg.status_list])

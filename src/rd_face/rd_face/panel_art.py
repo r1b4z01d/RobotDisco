@@ -26,7 +26,7 @@ EXPRESSIONS = {
     "question":  dict(label="Question mark", seconds=3.0, what="a question mark", auto="it did not understand what was said"),
     "listening": dict(label="Listening", seconds=4.0, what="a soft pulsing ring", auto="after its name, while it waits for the rest"),
     "thinking":  dict(label="Thinking", seconds=4.0, what="an arc chasing round", auto="while it works out an answer"),
-    "battery":   dict(label="Battery", seconds=5.0, what="the battery, filled to its charge", auto="for 5 s a minute at 15 % and under"),
+    "battery":   dict(label="Battery", seconds=5.0, what="the battery, filled to its charge", auto="for 5 s a minute at 15 % and under, and when it answers a question about its battery"),
     "arrows":    dict(label="Arrows", seconds=4.0, what="chevrons running the way each side moves", auto="while the wheels turn"),
     "zzz":       dict(label="Zzz", seconds=8.0, what="drifting Z's", auto="after 10 minutes with nothing going on"),
     "stop":      dict(label="Stop", seconds=4.0, what="an amber warning triangle", auto="something is inside the stop polygon, and after HALT"),

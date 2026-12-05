@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -69,6 +70,19 @@ def choose(sig: dict, enabled: dict, now: float) -> Optional[tuple]:
         return ("disco", {})
     if on("zzz") and (sig.get("idle_for") or 0.0) >= ZZZ_AFTER:
         return ("zzz", {})
+    return None
+
+
+def reply_expression(reply: str) -> Optional[tuple]:
+    """The expression that goes with something the voice assistant says: (name, arguments), or None for most of it.
+    Not understood: the question mark. Its battery (rd_voice's "My battery is at 28 percent, ..."): the battery, at
+    the level it names."""
+    said = (reply or "").strip().lower()
+    if said.startswith(("sorry", "i'm sorry", "i am sorry", "i don't know", "i do not know", "i'm not sure", "i didn't catch")):
+        return ("question", {})                       # the language model words it its own way every time
+    if said.startswith("my battery is at"):
+        m = re.search(r"(\d+(?:\.\d+)?)\s*percent", said)
+        return ("battery", {"level": min(1.0, float(m.group(1)) / 100.0)} if m else {})
     return None
 
 

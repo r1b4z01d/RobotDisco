@@ -38,6 +38,15 @@ def test_choose_takes_the_most_pressing():
     assert choose(busy, {}, 0.0) is None
 
 
+def test_what_it_says_picks_the_expression():
+    from rd_manager.panel_show import reply_expression
+    assert reply_expression("Sorry, I didn't catch that.") == ("question", {}) and reply_expression("I don't know that one.") == ("question", {})
+    assert reply_expression('I\'m sorry, I don\'t know what "flibber" means.') == ("question", {}) and reply_expression("I'm not sure about that.") == ("question", {})
+    assert reply_expression("My battery is at 28 percent, 35.5 volts, drawing 4.5 amps.") == ("battery", {"level": 0.28})
+    assert reply_expression("My battery is at 35.5 volts.") == ("battery", {})          # no percentage known: the picture as it is
+    assert reply_expression("It's 8:45 PM.") is None and reply_expression("") is None and reply_expression(None) is None
+
+
 def test_arrows_follow_each_side_of_the_robot():
     # the panels are named as seen facing the robot: "Left" is on the robot's right side, where the robot's front is
     # to the picture's right; "Right" is on its left side, front to the picture's left
@@ -302,3 +311,14 @@ def test_lidar_points_are_counted_in_the_robots_frame():
     down = scan_points(left, amin, inc, 0.05, 12.0, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
     assert up[-1][1] == pytest.approx(0.3) and down[-1][1] == pytest.approx(-0.3) and down[-1][0] == pytest.approx(up[-1][0], abs=1e-6)
     assert count_inside(np.zeros((0, 2)), poly) == 0 and count_inside(pts, []) == 0
+
+
+def test_the_bridge_keeps_the_hooks_the_server_hands_it():
+    """The server sets the bridge's panel hooks as soon as it has made it; the bridge's own set-up runs seconds later
+    on its thread. That set-up once reset them to None, and nothing came up on the panels by itself."""
+    import inspect
+    from rd_manager.ros_bridge import RosBridge
+    b = RosBridge(log=lambda *a: None)
+    assert b.panel_event is None and b.panel_yield is None and b.panel_wants is None       # there from the start
+    later = inspect.getsource(RosBridge._subscribe)
+    assert not any(f"self.{hook} =" in later for hook in ("panel_event", "panel_yield", "panel_wants"))
