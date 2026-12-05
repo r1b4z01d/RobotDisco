@@ -45,6 +45,7 @@ from rd_interfaces.action import Wave
 from rd_interfaces.srv import ArmPower
 
 from . import gestures, motions
+from .hand_protocol import flex_abduct_to_offsets
 from .moveit_client import JOINT_NAMES, MoveItClient, trajectory_msg
 from .retrace import Trail, hand_at, path_length, way_home
 
@@ -84,6 +85,7 @@ class WaveServer(Node):
         self.mirror = self.create_client(SetBool, "/mirror/enable", callback_group=self.cb)       # rd_arm/mirror.py
         self._mirror_on = False
         self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 5)
+        self.offsets_pub = self.create_publisher(Float32MultiArray, "/hand/offsets", 5)
         self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
         # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
         # stream's: no gesture, and above all no finger command into somebody's grasp. Only gestures and waves ask this
@@ -344,9 +346,15 @@ class WaveServer(Node):
         handle.publish_feedback(fb)
 
     # ---- the tail's gestures (rd_arm/gestures.py)
-    def _curls(self, curls):
+    def _curls(self, shape):
+        """A hand shape of a gesture: four curls go out as curls; with the fingers' sideways swings as well (eight
+        numbers) it goes out as servo angles, which is the only way the hand node takes a swing."""
         self._hand_set = True
-        self.curls_pub.publish(Float32MultiArray(data=[float(v) for v in curls]))
+        shape = [float(v) for v in shape]
+        if len(shape) == 8:
+            self.offsets_pub.publish(Float32MultiArray(data=flex_abduct_to_offsets(shape[:4], shape[4:])))
+        else:
+            self.curls_pub.publish(Float32MultiArray(data=shape))
 
     def _hand_answers(self, wait: float = 1.5) -> bool:
         """Is the hand there to move its fingers? (the hand node's state says "disconnected" when it is not)"""

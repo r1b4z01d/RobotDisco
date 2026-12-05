@@ -44,7 +44,12 @@ import numpy as np
 
 RATE = 50.0
 OPEN, FIST = (0.0, 0.0, 0.0, 0.0), (1.0, 1.0, 1.0, 1.0)
-THUMB_OUT, INDEX_OUT = (1.0, 1.0, 1.0, 0.0), (0.0, 1.0, 1.0, 1.0)
+# A hand shape is four curls, or eight numbers: the four curls and then each finger's sideways swing, -1 to 1 (the
+# mechanism's 20 degrees each way). For the thumbs up and the high five the thumb is swung out to the side (Bryan,
+# 2026-12-05: straight, it stands in front of the palm).
+THUMB_SIDE = 1.0                         # the thumb's swing away from the fingers, as far as it goes
+OPEN_THUMB_OUT = OPEN + (0.0, 0.0, 0.0, THUMB_SIDE)
+THUMB_OUT, INDEX_OUT = (1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, THUMB_SIDE), (0.0, 1.0, 1.0, 1.0)
 COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0), OPEN)      # zero to four fingers up
 
 POSES = {
@@ -59,7 +64,7 @@ POSES = {
 POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the level hand straight ahead: the hand turns with it
 
 # A step:
-#   ("hand", curls)                     the fingers, now
+#   ("hand", shape)                     the fingers, now (four curls, or eight with the sideways swings)
 #   ("go", pose, speed)                 to a pose (name or joints), the fastest joint at most `speed` rad/s
 #   ("hold", seconds)
 #   ("sway", amplitude[6], period, cycles)   swing about where it is, a sine eased in and out
@@ -82,7 +87,7 @@ GESTURES = {
                       steps=[("hand", FIST), ("go", "fist_out", MOVE), ("touch", 10.0), ("hand", OPEN), ("nudge", (0.0, 0.08, 0.0, 0.0, 0.0, 0.0), 0.8), ("hold", 0.6)]),       # 7 cm back
     # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
     "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it bounces back",
-                      steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, -0.25, 0.0, 0.0), 0.8), ("hold", 0.3)]),     # the fingertips 7 cm back
+                      steps=[("hand", OPEN_THUMB_OUT), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, -0.25, 0.0, 0.0), 0.8), ("hold", 0.3)]),     # the fingertips 7 cm back
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, eight times",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
     "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to four",

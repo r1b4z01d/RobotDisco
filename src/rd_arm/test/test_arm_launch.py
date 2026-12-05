@@ -280,7 +280,9 @@ class TestArm(unittest.TestCase):
         samples the hand spent inside the keep-out box or near the body)."""
         from rd_arm import gestures
         phases, curls, low, bad = [], [], [9.9], [0]
+        self.servo_angles = []          # shapes with a sideways swing go to the hand as servo angles
         sub = self.node.create_subscription(Float32MultiArray, '/hand/curls', lambda m: curls.append(tuple(round(float(v), 2) for v in m.data)), 10)
+        sub2 = self.node.create_subscription(Float32MultiArray, '/hand/offsets', lambda m: self.servo_angles.append([round(float(v), 1) for v in m.data]), 10)
         fut = self.wave.send_goal_async(Wave.Goal(motion=motion, return_to='start', speed_scale=1.0, wiggle_fingers=True),
                                         feedback_callback=lambda fb: phases.append(fb.feedback.phase))
         self.wait_for(fut.done, 20, 'gesture goal response')
@@ -299,6 +301,7 @@ class TestArm(unittest.TestCase):
             return res.done()
         self.wait_for(track, timeout, f'{motion} to finish')
         self.node.destroy_subscription(sub)
+        self.node.destroy_subscription(sub2)
         r = res.result()
         self.assertEqual(r.status, GoalStatus.STATUS_SUCCEEDED, r.result.message)
         return r.result.message, phases, curls, low[0], bad[0]
@@ -316,7 +319,11 @@ class TestArm(unittest.TestCase):
         msg, phases, curls, low, bad = self._gesture('thumbs_up')
         self.assertIn('thumbs_up', msg)
         self.assertIn('returned to start', msg)
-        self.assertEqual(curls[0], (1.0, 1.0, 1.0, 0.0))
+        from rd_arm import gestures
+        from rd_arm.hand_protocol import flex_abduct_to_offsets
+        # the fist with the thumb straight and swung out to the side: servo angles, the thumb's two both turned the same way
+        self.assertEqual(self.servo_angles[0], [round(v, 1) for v in flex_abduct_to_offsets((1, 1, 1, 0), (0, 0, 0, gestures.THUMB_SIDE))])
+        self.assertEqual(self.servo_angles[0][6] + self.servo_angles[0][7], 40.0 * gestures.THUMB_SIDE)
         self.assertEqual(curls[-1], (0.0, 0.0, 0.0, 0.0))
         self.assertEqual([p for i, p in enumerate(phases) if i == 0 or phases[i - 1] != p], ['planning', 'moving', 'returning'])
         self.assertGreater(low, 0.9, 'the hand came down towards the body')

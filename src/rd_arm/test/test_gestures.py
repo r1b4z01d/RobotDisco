@@ -170,3 +170,17 @@ def test_the_hand_sits_turned_on_the_flange():
     xacro = open(os.path.join(os.path.dirname(__file__), "..", "..", "rd_description", "urdf", "robot.urdf.xacro")).read()
     m = re.search(r'<xacro:amazing_hand parent="ur_tool0">\s*<origin xyz="0 0 0" rpy="0 0 ([\d.]+)"/>', xacro)
     assert m and float(m.group(1)) == pytest.approx(G.HAND_YAW, abs=1e-5)
+
+
+def test_the_thumb_is_swung_out_for_thumbs_up_and_high_five():
+    """Bryan, 2026-12-05: "the thumb needs to move to the side for thumbs up and high five". Those two shapes carry
+    the fingers' sideways swings (eight numbers); the others stay four curls, and every gesture ends on the plain
+    open hand."""
+    assert G.THUMB_OUT == (1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, G.THUMB_SIDE) and abs(G.THUMB_SIDE) == 1.0
+    assert G.compile("thumbs_up")["pre_hand"] == G.THUMB_OUT
+    assert G.compile("high_five")["pre_hand"] == G.OPEN + (0.0, 0.0, 0.0, G.THUMB_SIDE)
+    for name in G.names():
+        c = G.compile(name)
+        shapes = [c["pre_hand"]] + [h for seg in c["segments"] for _, h in seg["hand"]]
+        assert all(len(h) in (4, 8) for h in shapes), name
+        assert all(len(h) == 4 for h in shapes) or name in ("thumbs_up", "high_five"), name
