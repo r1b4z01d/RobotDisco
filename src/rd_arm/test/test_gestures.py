@@ -184,3 +184,31 @@ def test_the_thumb_is_swung_out_for_thumbs_up_and_high_five():
         shapes = [c["pre_hand"]] + [h for seg in c["segments"] for _, h in seg["hand"]]
         assert all(len(h) in (4, 8) for h in shapes), name
         assert all(len(h) == 4 for h in shapes) or name in ("thumbs_up", "high_five"), name
+
+
+def test_groove_and_raise_the_roof_keep_time_with_the_music():
+    """Bryan, 2026-12-05: Groove and Raise the roof "should follow the bpm". A sway takes a whole number of beats
+    (counting a tempo's half and double as the same music), never asks more of the arm than a sway without music
+    does, and stays where the gesture is allowed to be."""
+    for name in ("groove", "raise_roof"):
+        plain = G.compile(name)
+        assert plain["beat"] is None and G.compile(name, 0.0)["segments"] == plain["segments"]
+        assert G.compile(name, 500.0)["beat"] is None                       # not a tempo: the gesture as it is
+        for bpm in (60, 75, 90, 100, 110, 120, 128, 137, 150, 160, 174):
+            c = G.compile(name, bpm)
+            beats = c["beat"] / (60.0 / bpm)
+            assert abs(math.log2(beats) - round(math.log2(beats))) < 1e-9, (name, bpm, c["beat"])      # 1/2, 1, 2, 4 beats
+            assert 0.9 <= c["beat"] < 1.95, (name, bpm, c["beat"])
+            q = np.array([p for seg in c["segments"] for p in seg["q"]])
+            speed = np.abs(np.diff(q, axis=0)) * G.RATE
+            assert speed.max() <= G.PUMP + 1e-6
+            assert (np.abs(np.diff(speed, axis=0)) * G.RATE).max() <= G.SWAY_ACCEL * 1.6, (name, bpm)     # the eased start and end add a little
+            assert abs(G.seconds(c) - G.seconds(plain)) < 1.2                                            # about as long as without music
+            for p in q[::5]:
+                r = G.check(p)
+                assert r["in_keepout"] == 0 and r["near_body"] == 0, (name, bpm, r)
+        assert G.compile(name, 75)["segments"] == G.compile(name, 150)["segments"]                        # the half and the double
+    # the other gestures do not sway and take no notice
+    assert G.compile("palm_up", 120)["segments"] == G.compile("palm_up")["segments"] and G.compile("palm_up", 120)["beat"] is None
+    amp, period, cycles = G.beat_sway((0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8, 120)
+    assert period == 1.0 and cycles == 10 and 0.6 <= amp[4] / 0.22 <= 1.0

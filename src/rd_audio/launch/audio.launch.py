@@ -14,4 +14,7 @@ def generate_launch_description():
              parameters=[{'engine': PythonExpression(["'fake' if '", sim, "' == 'true' else '", LaunchConfiguration('engine'), "'"]),
                           'player': PythonExpression(["'none' if '", sim, "' == 'true' else 'paplay'"]),
                           'sink_watchdog': PythonExpression(["'", sim, "' != 'true'"])}]),
+        # the music's tempo on /audio/bpm, for the tail's swaying gestures (rd_audio/tempo.py)
+        Node(package='rd_audio', executable='tempo', name='tempo', output='screen',
+             parameters=[{'capture': PythonExpression(["'none' if '", sim, "' == 'true' else 'parecord'"])}]),
     ])

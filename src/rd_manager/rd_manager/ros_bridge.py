@@ -245,6 +245,9 @@ class RosBridge:
         # value until somebody set one, and the page disables a slider with no value (the robot, 2026-11-10)
         self.volume = None
         n.create_subscription(Float32, "/audio/volume", lambda m: setattr(self, "volume", float(m.data)), 10, callback_group=self.cb)
+        # the music's tempo as rd_audio hears it (once a second, 0 = no steady beat): what the tail's sways keep time with
+        self.tempo = (0.0, 0.0)                        # (beats per minute, when heard)
+        n.create_subscription(Float32, "/audio/bpm", lambda m: setattr(self, "tempo", (float(m.data), time.monotonic())), 10, callback_group=self.cb)
         # and its mute: the header button showed only mutes made from this page, not the voice assistant's or the desktop's
         self.muted = False
         n.create_subscription(Bool, "/audio/muted", lambda m: setattr(self, "muted", bool(m.data)), 10, callback_group=self.cb)

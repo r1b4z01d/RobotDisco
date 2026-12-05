@@ -24,6 +24,7 @@ def generate_test_description():
     return launch.LaunchDescription([
         Node(package='rd_audio', executable='say_server', name='say_server', output='screen',
              parameters=[{'engine': 'fake', 'player': 'none', 'sink_watchdog': False, 'sink': ''}]),
+        Node(package='rd_audio', executable='tempo', name='tempo', output='screen', parameters=[{'capture': 'none'}]),
         launch_testing.actions.ReadyToTest()]), {}
 
 
@@ -97,6 +98,17 @@ class TestSay(unittest.TestCase):
         while time.monotonic() < end and not any(s for _, s in self.speaking):
             rclpy.spin_once(self.node, timeout_sec=0.1)
         self.assertTrue(any(s for _, s in self.speaking))
+
+    def test_4_tempo(self):
+        """The tempo listener runs beside the Say server; with nothing to listen to (the rig) it says "no beat": 0."""
+        from std_msgs.msg import Float32
+        got = []
+        sub = self.node.create_subscription(Float32, '/audio/bpm', lambda m: got.append(m.data), 10)
+        end = time.monotonic() + 15
+        while time.monotonic() < end and len(got) < 2:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+        self.node.destroy_subscription(sub)
+        self.assertEqual(got[:2], [0.0, 0.0])
 
 
 @launch_testing.post_shutdown_test()

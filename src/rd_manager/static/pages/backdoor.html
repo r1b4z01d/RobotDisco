@@ -281,7 +281,8 @@ async function exprLoad() {
   $("expr-face-state").textContent = d.face.running ? "" : "the face is not running: switches are kept for when it starts";
   $("expr-panels-state").textContent = d.panels.configured ? "" : "no LED panels configured";
   const last = d.tail.last;                     // how the last gesture asked for here went: the arm's own words when it did not go
-  $("expr-tail-state").textContent = !last ? "" : last.ok == null ? `${last.motion}…` : last.ok ? "" : `${last.motion}: ${last.message}`;
+  const music = d.tail.bpm ? `music at ${Math.round(d.tail.bpm)} BPM: Groove and Raise the roof keep time` : "";      // the tempo rd_audio hears
+  $("expr-tail-state").textContent = last && last.ok == null ? `${last.motion}…` : last && !last.ok ? `${last.motion}: ${last.message}` : music;
 }
 async function exprEnable(group, name, box) {
   const d = await post("/api/expressions/enable", { group, name, on: box.checked });

@@ -7,6 +7,7 @@
     fist_bump     a fist held out until somebody bumps it, then the fingers burst open
     high_five     the open hand held up until somebody slaps it
     groove        the raised hand sways from side to side
+Groove and Raise the roof sway in time with the music when a tempo is known (beat_sway).
     count         a fist, and a finger more at a time ("count:2" stops at two; the hand has four fingers)
 
 A gesture is a list of steps (GESTURES) between a few arm poses (POSES). compile() turns it into what the wave server
@@ -73,10 +74,17 @@ POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the 
 #   ("touch", seconds)                  wait until somebody touches the hand, at most this long; what follows is only
 #                                       done if somebody did
 MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (the recorded wave: 0.45) and in a sway
+# In time with the music (Bryan, 2026-12-05: Groove and Raise the roof "should follow the bpm"). compile() is given
+# the tempo (rd_audio's /audio/bpm) and a sway takes a whole number of beats, as short as the arm can do it: no joint
+# faster than PUMP or harder than SWAY_ACCEL (what the sways ask without music), the swing made smaller for that
+# down to SWAY_LEAST of its size, and past that twice as many beats to a swing. A tempo that is the music's half or
+# double gives the same sway. With no tempo a sway keeps its own period.
+SWAY_ACCEL, SWAY_LEAST = 6.0, 0.6        # rad/s2, and the least share of a sway's size
+BPM_RANGE = (40.0, 240.0)
 GESTURES = {
     "palm_up": dict(label="Palm up", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for five seconds",
                     steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("hold", 5.0)]),
-    "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up over the robot, pushed up and down four times",
+    "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up over the robot, pushed up and down, in time with the music when it has a steady beat",
                        steps=[("hand", OPEN), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4), ("hold", 0.3)]),      # 10 cm up and down
     # no lift in it: up there the arm is nearly straight, and 3 cm of height is half a radian of elbow
     "thumbs_up": dict(label="Thumbs up", glyph="\U0001F44D", what="a fist with the thumb up, held for three seconds",
@@ -88,7 +96,7 @@ GESTURES = {
     # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
     "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it bounces back",
                       steps=[("hand", OPEN_THUMB_OUT), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, -0.25, 0.0, 0.0), 0.8), ("hold", 0.3)]),     # the fingertips 7 cm back
-    "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, eight times",
+    "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, in time with the music when it has a steady beat",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
     "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to four",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
@@ -211,6 +219,24 @@ def _move(q0, q1, speed: float, accel: float = 1.5) -> list:
     return out
 
 
+def beat_sway(amplitude, period: float, cycles: float, bpm) -> tuple:
+    """A sway in time with the music: (amplitude, period, cycles) for a tempo in beats per minute; as given for no
+    tempo (None, 0) or one outside BPM_RANGE."""
+    peak = max(abs(float(a)) for a in amplitude)
+    if not bpm or not BPM_RANGE[0] <= float(bpm) <= BPM_RANGE[1] or peak <= 0.0:
+        return list(amplitude), float(period), float(cycles)
+
+    def share(t: float) -> float:            # how much of the swing fits in a period of t seconds
+        return min(1.0, PUMP * t / (2 * math.pi * peak), SWAY_ACCEL * t * t / (4 * math.pi ** 2 * peak))
+    t = 60.0 / float(bpm)
+    while share(t / 2) >= SWAY_LEAST:
+        t /= 2
+    while share(t) < SWAY_LEAST:
+        t *= 2
+    k = share(t)
+    return [float(a) * k for a in amplitude], t, float(max(2, round(period * cycles / t)))
+
+
 def _sway(q0, amplitude, period: float, cycles: float) -> list:
     """A sine about q0, the first and last quarter periods eased so it starts and ends at rest in q0."""
     n = int(round(period * cycles * RATE))
@@ -234,10 +260,11 @@ def _nudge(q0, offset, seconds: float) -> list:
     return out
 
 
-def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
+def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says what it does
     """A gesture ready to run: {name, label, pre_hand, start, segments: [{q: [[6]..] at RATE, hand: [(t, curls)],
-    touch: seconds or 0, needs_touch: bool}], mirror: the fingers are the camera's while it plays}. ValueError for an
-    unknown gesture or a bad argument."""
+    touch: seconds or 0, needs_touch: bool}], mirror: the fingers are the camera's while it plays, beat: the seconds
+    one sway takes when it was timed to the music (`bpm`, see beat_sway), else None}. ValueError for an unknown
+    gesture or a bad argument."""
     name, arg = split(motion)
     if name not in GESTURES:
         raise ValueError(f"no gesture {name!r} (there are: {', '.join(GESTURES)})")
@@ -272,6 +299,7 @@ def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
     seg = None
     q = None
     after_touch = False
+    beat = None
     for step in steps:
         kind = step[0]
         if kind == "hand" and start is None:
@@ -294,7 +322,10 @@ def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
             seg["q"] += [list(q)] * int(round(float(step[1]) * RATE))
         elif kind == "sway":
             amp = [(b - a) / 2 for a, b in zip(POSES["roof_low"], POSES["roof_high"])] if step[1] == "roof" else step[1]
-            seg["q"] += _sway(q, amp, float(step[2]), float(step[3]))
+            amp, period, cycles = beat_sway(amp, float(step[2]), float(step[3]), bpm)
+            if bpm and BPM_RANGE[0] <= float(bpm) <= BPM_RANGE[1]:
+                beat = period
+            seg["q"] += _sway(q, amp, period, cycles)
         elif kind == "nudge":
             seg["q"] += _nudge(q, step[1], float(step[2]))
         elif kind == "touch":
@@ -307,7 +338,7 @@ def compile(motion: str) -> dict:      # noqa: A001 - the name says what it does
     if seg is not None and (len(seg["q"]) > 1 or seg["hand"] or not after_touch):
         segments.append(seg)
     g = GESTURES[name]
-    return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments, "mirror": name == "mirror"}
+    return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments, "mirror": name == "mirror", "beat": beat}
 
 
 def seconds(compiled: dict) -> float:

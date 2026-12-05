@@ -367,6 +367,16 @@ class TestArm(unittest.TestCase):
             self.assertFalse(res.result().result.success)
             self.assertIn('motion:', res.result().result.message)
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.01)
+        # 5. music: with a tempo on /audio/bpm (rd_audio's listener) the groove's sways take whole beats of it
+        from std_msgs.msg import Float32
+        bpm = self.node.create_publisher(Float32, '/audio/bpm', 5)
+        timer = self.node.create_timer(0.2, lambda: bpm.publish(Float32(data=120.0)))
+        self.spin(1.0)
+        msg, phases, curls, low, bad = self._gesture('groove')
+        self.node.destroy_timer(timer)
+        self.assertIn("a sway every 1.00 s to the music's 120 BPM", msg)
+        self.assertEqual(bad, 0)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.05, 'not back where it started')
 
     def test_8_mirror(self):
         """The mirror: the arm holds the hand up, and the fingers follow the hand the camera's tracker sees (a stand-in

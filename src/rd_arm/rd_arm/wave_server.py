@@ -37,7 +37,7 @@ from moveit_msgs.srv import GetStateValidity
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
-from std_msgs.msg import Bool, Float32MultiArray, String
+from std_msgs.msg import Bool, Float32, Float32MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -86,6 +86,9 @@ class WaveServer(Node):
         self._mirror_on = False
         self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 5)
         self.offsets_pub = self.create_publisher(Float32MultiArray, "/hand/offsets", 5)
+        # the music's tempo (rd_audio/tempo.py, once a second; 0 = no steady beat): the swaying gestures keep time with it
+        self._tempo = (0.0, 0.0)
+        self.create_subscription(Float32, "/audio/bpm", lambda m: setattr(self, "_tempo", (float(m.data), time.monotonic())), 5, callback_group=self.cb)
         self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
         # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
         # stream's: no gesture, and above all no finger command into somebody's grasp. Only gestures and waves ask this
@@ -476,7 +479,8 @@ class WaveServer(Node):
         g = m = None
         try:
             if gestures.known(goal.motion):
-                g = gestures.compile(goal.motion)
+                bpm, heard = self._tempo
+                g = gestures.compile(goal.motion, bpm if time.monotonic() - heard < 3.0 else None)
             else:
                 m = motions.load_motion(goal.motion or "wave")
         except (FileNotFoundError, ValueError) as e:
@@ -535,7 +539,7 @@ class WaveServer(Node):
             if not ok:
                 return False, "cancelled" if cancelled() else msg
             self._curls(gestures.OPEN)
-            q, capped, said = [], 0, g["name"] + (f", {touch}" if touch else "")
+            q, capped, said = [], 0, g["name"] + (f", {touch}" if touch else "") + (f", a sway every {g['beat']:.2f} s to the music's {bpm:.0f} BPM" if g["beat"] else "")
         else:
             q, capped = motions.cap_steps(m["q"], float(self.get_parameter("max_dq").value))
             points = motions.resample(q, m["rate"], goal.speed_scale or 1.0)

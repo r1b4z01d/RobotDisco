@@ -809,6 +809,11 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
 
     tail_last: dict = {}             # how the last arm gesture asked for here went: {motion, ok, message, t}, t None while it runs
 
+    def _music_bpm():
+        """The tempo of the music the robot hears now (rd_audio's /audio/bpm), or None: no steady beat, or no word of it."""
+        bpm, heard = getattr(B, "tempo", (0.0, 0.0))
+        return round(bpm, 1) if bpm > 0 and time.monotonic() - heard < 3.0 else None
+
     @app.post("/api/arm/wave")
     def api_arm_wave(body: dict = Body(default={})):
         """{motion: "wave" (a recording) or one of the tail's gestures (rd_arm/gestures.py: "thumbs_up", "point:-45", ...),
@@ -1399,7 +1404,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             signals = None
         return {"face": {"running": running, "rows": face},
                 "panels": {"configured": bool(panels_url), "showing": st["showing"], "signals": signals, "rows": panels},
-                "tail": {"rows": tail, "last": dict(tail_last) or None}}
+                "tail": {"rows": tail, "last": dict(tail_last) or None, "bpm": _music_bpm()}}
 
     @app.get("/api/panels/expressions/{name}.png")
     def api_panel_expression_png(name: str, scale: int = 2):
