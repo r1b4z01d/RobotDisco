@@ -95,6 +95,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         bridge.start()
     B = bridge
     halt_hooks: list = []
+    started_at = time.time()
     runner = RouteRunner(follow=lambda poses: B.follow_waypoints(poses) if B else (False, "no ROS"),
                          run_action=lambda act: _route_action(B, act), cancel=lambda: B and B.halt(),
                          prepare=lambda act: B and B.prepare_policy(str(act.spec.get("vla", ""))),
@@ -398,6 +399,26 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         return cam_jpg("face")
 
     # ------------------------------------------------------------------ doing things
+    @app.get("/api/debug/threads")
+    def api_debug_threads(frames: int = 6):
+        """Which of the manager's threads is using the processor: [{name, cpu_s (since it started), stack (innermost
+        last)}], the busiest first. Ask twice a few seconds apart and compare cpu_s."""
+        import sys
+        import traceback
+        ticks = os.sysconf("SC_CLK_TCK")
+        stacks = sys._current_frames()
+        out = []
+        for th in threading.enumerate():
+            try:
+                f = open(f"/proc/self/task/{th.native_id}/stat").read().rsplit(")", 1)[1].split()
+                cpu = (int(f[11]) + int(f[12])) / ticks
+            except (OSError, IndexError, ValueError):
+                cpu = None
+            fr = stacks.get(th.ident)
+            stack = [f"{Path(s.filename).name}:{s.lineno} {s.name}" for s in traceback.extract_stack(fr)[-max(1, min(30, frames)):]] if fr else []
+            out.append({"name": th.name, "native_id": th.native_id, "cpu_s": cpu, "stack": stack})
+        return {"threads": sorted(out, key=lambda t: -(t["cpu_s"] or 0.0)), "uptime_s": round(time.time() - started_at, 1)}
+
     @app.post("/api/halt")
     def api_halt(body: dict = Body(default={})):
         did = B.halt() if B else ["no ROS bridge"]
@@ -1937,6 +1958,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     show = PanelShow(panels_url, Path(data_dir) / "panel_expressions.json", signals=(B.panel_signals if B and hasattr(B, "panel_signals") else None), log=print)
     if B and hasattr(B, "panel_signals"):
         B.panel_event, B.panel_yield = show.event, show.yield_to
+        B.panel_wants = lambda name: bool(show.enabled.get(name))
     show.start()
     halt_hooks.append(lambda: show.event("stop"))
 

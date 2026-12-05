@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from rd_manager.panel_show import ActionWatch, PanelShow, arrow_ways, choose
+from rd_manager.panel_show import ActionWatch, PanelShow, arrow_ways, choose, count_inside, scan_points, stop_polygon
 
 ALL_ON = {n: True for n in ("tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco")}
 END = bytes([4, 0, 0, 0, 0, 0, 0])
@@ -27,6 +27,8 @@ def test_choose_takes_the_most_pressing():
     assert choose({"voice": "listening"}, ALL_ON, 0.0) == ("listening", {})
     assert choose({"wheels": (0.1, -0.1)}, ALL_ON, 0.0) == ("arrows", {"wheels": (0.1, -0.1)})
     assert choose({"wheels": (0.01, 0.0)}, ALL_ON, 0.0) is None                       # creeping: not a move
+    assert choose({"wheels": (0.0, 0.0), "moving": True}, ALL_ON, 0.0)[0] == "arrows"      # a pause in the command: they stay
+    assert choose({"wheels": (0.2, 0.2), "moving": False}, ALL_ON, 0.0) is None
     # the low battery shows five seconds of every minute, and only when low
     assert choose({"battery": 0.1}, ALL_ON, 123.0) == ("battery", {"level": 0.1}) and choose({"battery": 0.1}, ALL_ON, 130.0) is None
     assert choose({"battery": 0.5}, ALL_ON, 123.0) is None
@@ -39,11 +41,30 @@ def test_choose_takes_the_most_pressing():
 def test_arrows_follow_each_side_of_the_robot():
     names = ["Right", "Left"]                         # the robot's front is to the picture's right on the right panel
     fwd, back = arrow_ways(names, (0.3, 0.3)), arrow_ways(names, (-0.3, -0.3))
-    assert fwd[0] > 0 > fwd[1] and back[0] < 0 < back[1]
+    assert fwd == [1.0, -1.0] and back == [-1.0, 1.0]
     spin_left = arrow_ways(names, (-0.1, 0.1))        # turning left on the spot: the left side goes back, the right forward
-    assert spin_left[0] > 0 and spin_left[1] > 0
-    assert arrow_ways(names, (0.0, 0.2)) == [pytest.approx(0.2 / 0.3), 0.0]
-    assert abs(arrow_ways(names, (0.03, 0.03))[0]) == 0.25 and abs(arrow_ways(names, (2.0, 2.0))[0]) == 1.0
+    assert spin_left == [1.0, 1.0]
+    assert arrow_ways(names, (0.0, 0.03)) == [pytest.approx(0.5), 0.0]          # a slow side is dim, a still one dark
+
+
+def test_arrows_glide_whatever_the_wheels_do():
+    """The command of a real drive wanders and reverses; the chevrons run on at one speed and a side fades through a
+    reversal instead of flipping."""
+    from rd_face import panel_art
+    from rd_manager.panel_show import ArrowMotion
+    m, t, shifts, lefts = ArrowMotion(), 100.0, [], []
+    for n in range(120):                               # 8 s at 15 frames a second
+        cmd = (0.2 + 0.1 * ((n * 7) % 5 - 2) / 2, 0.25) if n < 60 else (-0.2, 0.25)       # jittery, then the left side reverses
+        (left, right), shift = m.step(cmd, t)
+        shifts.append(shift)
+        lefts.append(left)
+        t += 1 / 15
+    steps = [b - a for a, b in zip(shifts, shifts[1:])]
+    assert max(steps) - min(steps) < 1e-6 and steps[0] == pytest.approx(panel_art.ARROW_SPEED / 15)
+    assert 0.1 < lefts[59] < 0.3 and lefts[-1] == pytest.approx(-0.2, abs=0.01)
+    assert max(abs(b - a) for a, b in zip(lefts[1:], lefts[2:])) < 0.12, "no jump from one frame to the next"
+    assert any(abs(v) < 0.03 for v in lefts[60:75]), "it passes through nothing on the way round"
+    assert ArrowMotion().step((0.3, 0.3), 5.0) == ((0.0, 0.0), 0.0)             # it fades in from dark
 
 
 def test_action_watch_reports_ends_once_and_not_a_drives_own_legs():
@@ -220,3 +241,43 @@ def test_no_panels_is_no_error(tmp_path):
     show = PanelShow("", tmp_path / "p.json")
     show.start()
     assert show.trigger("tick") is False and show.event("tick") is False and show.state()["showing"] is None
+
+
+def test_the_stop_polygon_is_the_collision_monitors_own():
+    """The robot's own parameter file: the polygon, its frame, how many points stop it, and the scans it reads."""
+    from pathlib import Path
+    cfg = Path(__file__).resolve().parents[2] / "rd_base" / "config" / "collision_monitor.yaml"
+    p = stop_polygon(cfg)
+    assert p["frame"] == "base_footprint" and p["min_points"] == 4 and len(p["points"]) >= 3
+    assert p["scans"] == ["/rp_s1_lidar/scan_filtered", "/rp_s2e_lidar/scan_filtered"]
+    xs = [x for x, _ in p["points"]]
+    assert 0.4 < max(xs) < 0.7 and min(xs) < 0, "it reaches past the nose and covers the tail"
+    assert stop_polygon("/nonexistent.yaml") is None
+
+
+def test_lidar_points_are_counted_in_the_robots_frame():
+    import math
+
+    import numpy as np
+    poly = [[0.3, 0.32], [0.5, 0.0], [0.3, -0.32], [-0.35, -0.32], [-0.35, 0.32]]
+    # a lidar 0.2 m ahead of the robot's middle, looking forward: five returns 0.25 m dead ahead (0.45 m from the middle:
+    # inside the nose), the rest far away; one return is no return at all
+    n = 90
+    ranges = [5.0] * n
+    for i in range(43, 48):
+        ranges[i] = 0.25
+    ranges[10] = float("inf")
+    amin, inc = -math.pi / 2, math.pi / (n - 1)
+    pts = scan_points(ranges, amin, inc, 0.05, 12.0, (0.2, 0.0, 0.1), (0.0, 0.0, 0.0, 1.0))
+    assert len(pts) == n - 1 and count_inside(pts, poly) == 5
+    # the same lidar turned to look backwards sees them behind the robot: outside (the tail ends at -0.35)... at 0.25 m
+    back = scan_points(ranges, amin, inc, 0.05, 12.0, (0.2, 0.0, 0.1), (0.0, 0.0, 1.0, 0.0))
+    near = back[np.hypot(back[:, 0], back[:, 1]) < 1.0]
+    assert count_inside(back, poly) == 5 and len(near) == 5 and np.allclose(near[:, 0], -0.05, atol=0.01)
+    # mounted upside down (a half turn about its own x axis): left and right change places, ahead stays ahead
+    left = [5.0] * n
+    left[n - 1] = 0.3                                  # a return at +90 degrees: 0.3 m to the lidar's left
+    up = scan_points(left, amin, inc, 0.05, 12.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    down = scan_points(left, amin, inc, 0.05, 12.0, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+    assert up[-1][1] == pytest.approx(0.3) and down[-1][1] == pytest.approx(-0.3) and down[-1][0] == pytest.approx(up[-1][0], abs=1e-6)
+    assert count_inside(np.zeros((0, 2)), poly) == 0 and count_inside(pts, []) == 0

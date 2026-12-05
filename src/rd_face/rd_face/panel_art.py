@@ -29,7 +29,7 @@ EXPRESSIONS = {
     "battery":   dict(label="Battery", seconds=5.0, what="the battery, filled to its charge", auto="for 5 s a minute at 15 % and under"),
     "arrows":    dict(label="Arrows", seconds=4.0, what="chevrons running the way each side moves", auto="while the wheels turn"),
     "zzz":       dict(label="Zzz", seconds=8.0, what="drifting Z's", auto="after 10 minutes with nothing going on"),
-    "stop":      dict(label="Stop", seconds=4.0, what="an amber warning triangle", auto="the stop zone holds it back, and after HALT"),
+    "stop":      dict(label="Stop", seconds=4.0, what="an amber warning triangle", auto="something is inside the stop polygon, and after HALT"),
     "disco":     dict(label="Disco ball", seconds=8.0, what="a turning mirror ball", auto="while music plays"),
 }
 NAMES = tuple(EXPRESSIONS)
@@ -144,16 +144,21 @@ def _battery(X, Y, t, level: Optional[float] = None, **_):
     return img
 
 
-def _arrows(X, Y, t, way: float = 1.0, **_):
-    """Chevrons running to the picture's right (way > 0) or left (< 0), faster for a larger |way|; 0 = a dark panel."""
+ARROW_SPEED = 14.0           # LEDs a second: about one a frame, so the chevrons glide
+
+
+def _arrows(X, Y, t, way: float = 1.0, shift: Optional[float] = None, **_):
+    """Chevrons running to the picture's right (way > 0) or left (< 0), as bright as |way| (0 = a dark panel). They
+    have moved `shift` LEDs along; left out, that is ARROW_SPEED times t. The speed is always the same: the player
+    counts `shift` up itself, so a change of `way` never makes them jump."""
     img = np.zeros(X.shape + (3,), np.float32)
-    if abs(way) < 1e-6:
+    if abs(way) < 1e-3:
         return img
     s = 1.0 if way > 0 else -1.0
     period = 11.0
-    phase = np.mod(X * s + np.abs(Y) * 0.75 - t * (9.0 + 14.0 * min(1.0, abs(way))), period)
+    phase = np.mod(X * s + np.abs(Y) * 0.75 - (t * ARROW_SPEED if shift is None else shift), period)
     band = np.clip(1.5 - np.abs(phase - period / 2.0) + 0.5, 0.0, 1.0)
-    _paint(img, band * (np.abs(Y) <= 13.0), AMBER)
+    _paint(img, band * (np.abs(Y) <= 13.0), AMBER, min(1.0, abs(way)))
     return img
 
 
@@ -209,9 +214,11 @@ _DRAW = {"tick": _tick, "cross": _cross, "question": _question, "listening": _li
          "battery": _battery, "arrows": _arrows, "zzz": _zzz, "stop": _stop, "disco": _disco}
 
 
-def frame(name: str, width: int, height: int, boxes, t: float, level: Optional[float] = None, ways: Optional[Sequence[float]] = None) -> bytes:
+def frame(name: str, width: int, height: int, boxes, t: float, level: Optional[float] = None, ways: Optional[Sequence[float]] = None,
+          shift: Optional[float] = None) -> bytes:
     """One frame of the expression. level: the battery's charge 0..1. ways: for the arrows, one number per box, which
-    way that panel's chevrons run across the picture (+ to the right, - to the left, 0 none)."""
+    way that panel's chevrons run across the picture (+ to the right, - to the left) and how bright (0 none .. 1);
+    shift: how far they have run, in LEDs (left out: by t)."""
     if name == "heart":
         return heart_frame(width, height, boxes, 1.0)
     draw = _DRAW[name]
@@ -219,7 +226,7 @@ def frame(name: str, width: int, height: int, boxes, t: float, level: Optional[f
     for n, (x0, y0, x1, y1) in enumerate(boxes):
         X, Y = _grid(x1 - x0, y1 - y0)
         way = 1.0 if ways is None else (float(ways[n]) if n < len(ways) else 0.0)
-        out[y0:y1, x0:x1] = draw(X, Y, float(t), level=level, way=way)
+        out[y0:y1, x0:x1] = draw(X, Y, float(t), level=level, way=way, shift=shift)
     return np.clip(out, 0.0, 255.0).astype(np.uint8).tobytes()
 
 

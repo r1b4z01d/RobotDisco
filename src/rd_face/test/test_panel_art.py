@@ -61,6 +61,11 @@ def test_arrows_run_each_panels_own_way():
     assert mid.size and off.size and mid[0] != off[0]
     assert not np.array_equal(right, centre_of_brightness(1.0, 0.2)), "they move"
     assert lit(panel_art.frame("arrows", W, H, BOXES, 0.0, ways=[0.0, 0.0])) == 0
+    # how far they have run is the caller's to say: the same shift is the same picture whatever the time
+    a, b = panel_art.frame("arrows", W, H, BOXES, 0.0, ways=[1.0, -1.0], shift=7.0), panel_art.frame("arrows", W, H, BOXES, 3.3, ways=[1.0, -1.0], shift=7.0)
+    assert a == b and a == panel_art.frame("arrows", W, H, BOXES, 7.0 / panel_art.ARROW_SPEED, ways=[1.0, -1.0])
+    dim = np.frombuffer(panel_art.frame("arrows", W, H, BOXES, 0.0, ways=[0.3, 0.0]), np.uint8)
+    assert 0 < dim.max() < 100, "a slow side is dim"
 
 
 def test_png():

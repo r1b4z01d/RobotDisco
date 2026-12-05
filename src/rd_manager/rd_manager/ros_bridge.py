@@ -15,6 +15,7 @@ from __future__ import annotations
 import collections
 import json
 import math
+import os
 from collections import deque
 import threading
 import time
@@ -345,9 +346,16 @@ class RosBridge:
         self.panel_yield = None                        # the server's: called with (who, seconds)
         self.wheel_cmd = self.raw_cmd = (0.0, 0.0, 0.0)          # (forward m/s, turn rad/s, when)
         self.collision = (0, 0.0)                      # (nav2 CollisionMonitorState action_type: 1 = stop, when)
+        self.panel_wants = None                        # the server's: is this expression switched on? (name) -> bool
+        self._stop_poly = None                         # the monitor's stop polygon from its parameter file, read on first use
+        self._stop_zone = (None, 0.0)                  # (lidar points inside it, when counted)
+        self._stop_seen = 0.0                          # when it last held enough points to stop for
+        self._scan_seen: dict = {}                     # scan name -> when its last message came
+        self._scan_mounts: dict = {}                   # scan frame -> (translation, quaternion) in the polygon's frame
         self.wheel_half = 0.2                          # m from the robot's middle to a wheel: only which way each side moves is used
         self._action_watch = ActionWatch()
         self._last_active = time.time()
+        self._wheels_moved = 0.0                       # when a wheel was last told to turn
         try:
             from action_msgs.msg import GoalStatusArray
             from geometry_msgs.msg import TwistStamped
@@ -666,9 +674,56 @@ class RosBridge:
         if what and self.panel_event:
             self.panel_event(what)
 
+    def stop_zone(self) -> Optional[int]:
+        """How many lidar points are inside the collision monitor's stop polygon now: its polygon (from its parameter
+        file; as it publishes it once it has), its scans, counted in the polygon's own frame, so with or without a
+        map. None: not to be told (no polygon, or no scan in the last two seconds). Asking keeps the scans
+        subscribed; the count is made at most ten times a second."""
+        from .panel_show import count_inside, scan_points, stop_polygon
+        now = time.time()
+        if now - self._stop_zone[1] < 0.1:
+            return self._stop_zone[0]
+        if self._stop_poly is None:
+            try:
+                from ament_index_python.packages import get_package_share_directory
+                self._stop_poly = stop_polygon(os.path.join(get_package_share_directory("rd_base"), "config", "collision_monitor.yaml")) or {}
+            except Exception:  # noqa: BLE001
+                self._stop_poly = {}
+        poly = self._stop_poly
+        live = self.polys.get("stop")                              # the monitor's own word, when it has spoken
+        frame, points = (live.header.frame_id, [[p.x, p.y] for p in live.polygon.points]) if live is not None and len(live.polygon.points) >= 3 \
+            else (poly.get("frame"), poly.get("points"))
+        names = [n for n, t in SCAN_TOPICS.items() if t in (poly.get("scans") or [])]
+        count = None
+        if points and names:
+            self.touch(*names)
+            for n in names:
+                m = self.latest.get(n)
+                if m is None:
+                    continue
+                if self._scan_seen.get(n, (None, 0.0))[0] is not m:
+                    self._scan_seen[n] = (m, now)
+                if now - self._scan_seen[n][1] > 2.0:              # the lidar has gone quiet: its last scan says nothing about now
+                    continue
+                try:
+                    mount = self._scan_mounts.get((frame, m.header.frame_id))
+                    if mount is None:
+                        tf = self.buf.lookup_transform(frame, m.header.frame_id, self.rclpy.time.Time())
+                        t, q = tf.transform.translation, tf.transform.rotation
+                        mount = self._scan_mounts[(frame, m.header.frame_id)] = ((t.x, t.y, t.z), (q.x, q.y, q.z, q.w))
+                    pts = scan_points(m.ranges, m.angle_min, m.angle_increment, m.range_min, m.range_max, *mount)
+                except Exception:  # noqa: BLE001 - no transform yet
+                    continue
+                count = (count or 0) + count_inside(pts, points)
+        self._stop_zone = (count, now)
+        return count
+
     def panel_signals(self) -> dict:
         """The robot's state as the panel expressions read it (panel_show.choose)."""
         now = time.time()
+        zone = self.stop_zone() if (self.panel_wants is None or self.panel_wants("stop")) else None
+        if zone is not None and zone >= int((self._stop_poly or {}).get("min_points", 4)):
+            self._stop_seen = now
         v, w, t = self.wheel_cmd
         wheels = (v - w * self.wheel_half, v + w * self.wheel_half) if now - t < 0.4 else (0.0, 0.0)
         rv, rw, rt = self.raw_cmd
@@ -684,7 +739,13 @@ class RosBridge:
                 or self._task_handle is not None or bool((self.people or {}).get("live")) or bool(getattr(self, "freedrive", False)))
         if busy:
             self._last_active = now
-        return {"blocked": asked and self.collision[0] == 1, "voice": voice, "wheels": wheels, "battery": pct, "music": music,
+        # the stop sign: the stop polygon holds enough lidar points to stop for (held a second, so a count at the
+        # edge does not flicker), or the monitor itself says it is stopping a command
+        blocked = now - self._stop_seen < 1.0 or (asked and self.collision[0] == 1)
+        if any(abs(x) > 0.02 for x in wheels):
+            self._wheels_moved = now
+        # "moving" outlasts a pause of the command by 0.7 s: the arrows stay through a stop-and-go instead of blinking
+        return {"blocked": blocked, "stop_zone": zone, "voice": voice, "wheels": wheels, "moving": now - self._wheels_moved < 0.7, "battery": pct, "music": music,
                 "idle_for": now - self._last_active}
 
     def voice_text(self, text: str) -> dict:

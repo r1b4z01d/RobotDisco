@@ -39,7 +39,9 @@ MOVING = 0.02                # m/s at a wheel
 
 def choose(sig: dict, enabled: dict, now: float) -> Optional[tuple]:
     """(name, arguments) of the lasting expression the robot's state asks for, the most pressing first, or None.
-    sig: blocked, voice, wheels (left, right m/s), battery (0..1), music, idle_for (s); any may be missing."""
+    sig: blocked (something is inside the collision monitor's stop polygon), voice, wheels (left, right m/s), moving
+    (the wheels are turning or were a moment ago; left out: by wheels), battery (0..1), music, idle_for (s); any may be
+    missing."""
     def on(name):
         return bool(enabled.get(name))
     if on("stop") and sig.get("blocked"):
@@ -49,7 +51,7 @@ def choose(sig: dict, enabled: dict, now: float) -> Optional[tuple]:
     if on("thinking") and sig.get("voice") == "thinking":
         return ("thinking", {})
     left, right = sig.get("wheels") or (0.0, 0.0)
-    if on("arrows") and (abs(left) > MOVING or abs(right) > MOVING):
+    if on("arrows") and sig.get("moving", abs(left) > MOVING or abs(right) > MOVING):
         return ("arrows", {"wheels": (left, right)})
     level = sig.get("battery")
     if on("battery") and level is not None and level <= BATTERY_LOW and now % 60.0 < 5.0:
@@ -61,18 +63,94 @@ def choose(sig: dict, enabled: dict, now: float) -> Optional[tuple]:
     return None
 
 
-def arrow_ways(names, wheels, top_speed: float = 0.3) -> list:
-    """For the arrows, which way each panel's chevrons run across its picture: the way that side of the robot is
-    moving. Seen from outside, the robot's front is to the right on the right-hand panel and to the left on the
-    left-hand one. names: the panels' names in the order of their boxes; wheels: (left, right) in m/s."""
+def arrow_ways(names, wheels, full: float = 0.06) -> list:
+    """For the arrows, which way each panel's chevrons run across its picture and how bright (-1 .. 1): the way that
+    side of the robot is moving, at full brightness from `full` m/s. Seen from outside, the robot's front is to the
+    right on the right-hand panel and to the left on the left-hand one. names: the panels' names in the order of
+    their boxes; wheels: (left, right) in m/s."""
     left, right = wheels
     out = []
     for n in names:
         is_left = "left" in str(n).lower()
         v = left if is_left else right
-        way = 0.0 if abs(v) <= MOVING else max(0.25, min(1.0, abs(v) / top_speed)) * (1.0 if v > 0 else -1.0)
+        way = max(-1.0, min(1.0, v / full))
         out.append(-way if is_left else way)
     return out
+
+
+class ArrowMotion:
+    """Keeps the arrows steady while the wheels' command wanders: each side's speed is smoothed (so a side that
+    reverses fades out and comes back the other way instead of flipping), and how far the chevrons have run is
+    counted up here at one speed, so nothing the wheels do makes them jump."""
+
+    def __init__(self, smooth: float = 0.25):
+        self.smooth, self.v, self.shift, self.t = smooth, [0.0, 0.0], 0.0, None
+
+    def step(self, wheels, now: float) -> tuple:
+        """((left, right) smoothed m/s, LEDs run so far)."""
+        import math
+        dt = 0.0 if self.t is None else max(0.0, min(0.25, now - self.t))
+        self.t = now
+        k = 1.0 - math.exp(-dt / self.smooth) if dt > 0 else 0.0
+        self.v = [vf + (float(v) - vf) * k for vf, v in zip(self.v, wheels)]
+        self.shift += panel_art.ARROW_SPEED * dt
+        return (self.v[0], self.v[1]), self.shift
+
+
+def stop_polygon(config_file) -> Optional[dict]:
+    """The collision monitor's stop polygon from its own parameter file (rd_base/config/collision_monitor.yaml):
+    {frame, points [[x, y], ...], min_points, scans [topics]}, or None when the file does not hold one. The monitor
+    publishes the polygon only while the robot is being driven, so a standing robot has to read it here."""
+    try:
+        import yaml
+        with open(config_file) as f:
+            p = (yaml.safe_load(f) or {})["collision_monitor"]["ros__parameters"]
+        for name in p.get("polygons", []):
+            poly = p.get(name) or {}
+            if poly.get("action_type") == "stop" and poly.get("type") == "polygon" and poly.get("enabled", True):
+                pts = poly["points"]
+                pts = json.loads(pts) if isinstance(pts, str) else [[pts[i], pts[i + 1]] for i in range(0, len(pts), 2)]
+                scans = [p[s]["topic"] for s in p.get("observation_sources", []) if (p.get(s) or {}).get("type") == "scan" and p[s].get("enabled", True)]
+                return {"frame": str(p.get("base_frame_id", "base_footprint")), "points": [[float(x), float(y)] for x, y in pts],
+                        "min_points": int(poly.get("min_points", 4)), "scans": scans}
+    except Exception:  # noqa: BLE001 - no file, or not the monitor's
+        pass
+    return None
+
+
+def scan_points(ranges, angle_min: float, angle_increment: float, range_min: float, range_max: float, translation, quaternion):
+    """A laser scan's valid returns as (N, 2) x, y in another frame: `translation` (x, y, z) and `quaternion`
+    (x, y, z, w) are the scan's frame in that one. The whole rotation is applied, not the yaw alone: one of the
+    robot's lidars is mounted upside down."""
+    import numpy as np
+    r = np.asarray(ranges, dtype=float)
+    ang = angle_min + np.arange(len(r)) * angle_increment
+    ok = np.isfinite(r) & (r >= range_min) & (r <= (range_max or 1e9))
+    r, ang = r[ok], ang[ok]
+    px, py = r * np.cos(ang), r * np.sin(ang)
+    x, y, z, w = quaternion
+    # the first two rows of the rotation matrix, applied to (px, py, 0)
+    ox = (1 - 2 * (y * y + z * z)) * px + 2 * (x * y - z * w) * py + translation[0]
+    oy = 2 * (x * y + z * w) * px + (1 - 2 * (x * x + z * z)) * py + translation[1]
+    return np.stack([ox, oy], 1)
+
+
+def count_inside(pts, poly) -> int:
+    """How many of the (N, 2) points are inside the polygon [[x, y], ...] (even-odd rule)."""
+    import numpy as np
+    if pts is None or len(pts) == 0 or len(poly) < 3:
+        return 0
+    x, y = pts[:, 0], pts[:, 1]
+    inside = np.zeros(len(pts), dtype=bool)
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        cond = (y1 > y) != (y2 > y)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xi = (x2 - x1) * (y - y1) / (y2 - y1 + 1e-12) + x1
+        inside ^= cond & (x < xi)
+    return int(inside.sum())
 
 
 class ActionWatch:
@@ -225,6 +303,7 @@ class PanelShow:
     def _run(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         started, last, last_sent = 0.0, None, 0.0
+        arrows = ArrowMotion()
         try:
             while not self._stop.is_set():
                 now = time.monotonic()
@@ -240,10 +319,12 @@ class PanelShow:
                 if name != self.showing:
                     started = shot_start if shot_start is not None else now
                     self.showing = name
+                    arrows = ArrowMotion()
                 w, h, boxes, names = lay
                 kw = {}
                 if name == "arrows":
-                    kw["ways"] = arrow_ways(names, args["wheels"]) if "wheels" in args else None
+                    wheels, kw["shift"] = arrows.step(args.get("wheels", (0.2, 0.2)), now)
+                    kw["ways"] = arrow_ways(names, wheels)
                 if name == "battery":
                     kw["level"] = args.get("level")
                 try:

@@ -420,3 +420,12 @@ def test_expressions(client, tmp_path):
     trig = lambda **b: client.post("/api/expressions/trigger", json=b)       # noqa: E731
     assert trig(group="panels", name="tick").status_code == 503 and trig(group="face", name="grin").status_code == 503
     assert trig(group="tail", name="wave").status_code == 503 and trig(group="panels", name="nope").status_code == 404
+
+
+def test_debug_threads(client):
+    """Which thread is busy: every thread with its processor time and where it is."""
+    d = client.get("/api/debug/threads").json()
+    assert d["uptime_s"] >= 0 and len(d["threads"]) >= 1
+    assert all({"name", "cpu_s", "stack"} <= set(t) for t in d["threads"]) and any(t["stack"] for t in d["threads"])
+    cpu = [t["cpu_s"] for t in d["threads"] if t["cpu_s"] is not None]
+    assert cpu == sorted(cpu, reverse=True)
