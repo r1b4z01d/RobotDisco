@@ -51,11 +51,13 @@
 <div class="card" id="sec-arm">
   <div class="row"><b>UR5e</b> <span id="arm-status" class="mono muted">…</span></div>
   <div class="row">
+    <label><input type="checkbox" id="stream" onchange="post('/api/arm/stream', {on: this.checked})"> streaming (forward position, 50 Hz)</label>
+    <span id="stream-state" class="mono muted"></span>
+  </div>
+  <div class="row">
     <button onclick="power(1)" class="primary">Power on</button><button onclick="power(3)">Unlock protective stop</button>
     <button onclick="power(2)" class="danger">Power off</button><button onclick="power(0)">Status</button>
     <button onclick="post('/api/arm/home', {})">Go home</button><button onclick="post('/api/arm/stow', {})" title="the travel pose: the whole arm over the base, for driving">Stow (travel pose)</button><button onclick="post('/api/arm/wave', {})">Wave</button>
-    <label><input type="checkbox" id="stream" onchange="post('/api/arm/stream', {on: this.checked})"> streaming (forward position, 50 Hz)</label>
-    <span id="stream-state" class="mono muted"></span>
   </div>
   <table id="joints" class="mono muted"></table>
 </div>
