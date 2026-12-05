@@ -148,9 +148,7 @@
     <button class="primary" onclick="haSave()">Save</button>
     <button onclick="if (confirm('Remove the saved token? The robot can then no longer switch anything.')) haSave(true)">Forget token</button>
   </div>
-  <details style="margin:6px 0"><summary class="muted" style="cursor:pointer">Custom Names:</summary>
-    <div class="row"><textarea id="ha-aliases" class="mono" rows="4" cols="60" spellcheck="false" placeholder="reading lamp = light.den_lamp&#10;the tree = switch.outlet_3"></textarea></div>
-  </details>
+  <div class="row" style="align-items:flex-start"><span class="muted">Custom Names:</span><textarea id="ha-aliases" class="mono" rows="4" cols="60" spellcheck="false" placeholder="reading lamp = light.den_lamp&#10;the tree = switch.outlet_3"></textarea></div>
 </div>
 <div class="card" id="sec-voice"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
   <span id="ask-echo" class="mono muted"></span></div>
