@@ -68,7 +68,8 @@ GESTURES = {
                   steps=[("hand", INDEX_OUT), ("go", "point", MOVE), ("hold", 3.0), ("hand", OPEN)]),
     "fist_bump": dict(label="Fist bump", glyph="\U0001F91C", what="holds a fist out for ten seconds; bump it and the fingers burst open",
                       steps=[("hand", FIST), ("go", "fist_out", MOVE), ("touch", 10.0), ("hand", OPEN), ("nudge", (0.0, 0.08, 0.0, 0.0, 0.0, 0.0), 0.8), ("hold", 0.6)]),       # 7 cm back
-    "high_five": dict(label="High five", glyph="\U0001F590", what="holds the open hand up for ten seconds; slap it and it bounces back",
+    # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
+    "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it bounces back",
                       steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, 0.0, 0.25, 0.0), 0.8), ("hold", 0.3)]),      # the fingertips 7 cm back
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, eight times",
                    steps=[("hand", OPEN), ("go", "hand_up_back", MOVE), ("sway", (0.0, 0.0, 0.0, 0.28, 0.0, 0.0), 1.2, 8), ("hold", 0.2)]),      # the fingertips 8 cm each way

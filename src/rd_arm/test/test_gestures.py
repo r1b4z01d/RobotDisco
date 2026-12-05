@@ -103,3 +103,13 @@ def test_the_page_gets_every_gesture():
     assert [g["name"] for g in d] == G.names() == ["palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
     assert all(g["label"] and g["glyph"] and g["what"] for g in d)
     assert G.known("point:30") and G.known("count") and not G.known("wave") and G.split("point:-45") == ("point", "-45")
+
+
+def test_every_thumbnail_is_an_emoji():
+    """The page shows a gesture's glyph as its picture. Characters that are text first (U+1F590, the raised hand with
+    fingers splayed, was one) come out as an outline in a browser: every glyph is one that is an emoji by default."""
+    import unicodedata
+    text_first = {0x1F590, 0x261D, 0x270C, 0x270D}          # hands that need a variation selector to be emoji
+    for g in G.describe():
+        assert len(g["glyph"]) == 1 and ord(g["glyph"]) not in text_first, g["name"]
+        assert unicodedata.category(g["glyph"]) == "So", g["name"]
