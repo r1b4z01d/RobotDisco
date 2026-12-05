@@ -35,7 +35,9 @@
   table.expr td { padding: 3px 14px 3px 0; vertical-align: middle; } table.expr tr.showing td { background: #26303d; }
   table.expr .thumb { width: 66px; text-align: center; } table.expr .thumb img { height: 54px; image-rendering: pixelated; border: 1px solid #2a2e36; border-radius: 3px; display: block; margin: auto; }
   table.expr .thumb svg { width: 64px; height: 46px; display: block; margin: auto; background: #000; border: 1px solid #2a2e36; border-radius: 3px; color: #7fd4ff; }
-  table.expr .thumb .glyph { font-size: 22px; } table.expr .thumb .glyph.mono { font-size: 11px; } table.expr .nm { min-width: 110px; } table.expr button { min-width: 34px; }
+  table.expr .thumb .glyph { font-size: 22px; } table.expr .thumb .glyph.mono { font-size: 11px; }
+  table.expr button.pic { min-width: 0; padding: 2px; background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; display: block; margin: auto; }
+  table.expr button.pic:hover { border-color: #4f8cff; } table.expr button.pic:active { transform: scale(0.94); } table.expr button.pic.primary { border-color: #4f8cff; background: #1c2a44; } table.expr .nm { min-width: 110px; } table.expr button { min-width: 34px; }
   #door-form td { padding: 4px 12px 4px 0; } #door-form input[type=number] { width: 80px; }
 </style>
 <link rel="stylesheet" href="/static/hand.css?v=1"></head>
@@ -235,7 +237,8 @@ async function helloSet(on) {
   if (d && d.ok) { helloShow(d); $("hello-state").textContent = d.message; } else helloRefresh();
 }
 // Expressions: what the robot can express, in three lists (/api/expressions): the face's wink and mouth gestures, the LED
-// panels' pictures and the tail's wave. Each row: a small picture, its name, a switch for doing it by itself, a trigger.
+// panels' pictures and the tail's wave. Each row: a small picture that plays it when clicked, its name and a switch for
+// doing it by itself; what it is and when it comes up show on hovering the row.
 // The lists are built once; the switches and "showing now" are read again every five seconds.
 const exprFace = (pts, wink) => {            // the face in small: its two eyes and the mouth's line, the mouth drawn nearer the
   // eyes and a little larger than on the screen so that its shape can be read at this size
@@ -245,12 +248,13 @@ const exprFace = (pts, wink) => {            // the face in small: its two eyes 
   return `<svg viewBox="40 110 1000 720">${eye(267, false)}${eye(813, !!wink)}<polyline points="${mouth}" fill="none" stroke="currentColor" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 };
 function exprRow(group, r) {
-  const thumb = group === "face" ? exprFace(r.points, r.name === "wink")
+  const pic = group === "face" ? exprFace(r.points, r.name === "wink")
     : group === "panels" ? (r.thumb ? `<img src="/api/panels/expressions/${r.name}.png?scale=2" alt="">` : `<span class="glyph mono">.ılılı.</span>`)
     : `<span class="glyph">👋</span>`;
-  const sw = r.enabled == null ? "" : `<label title="by itself: ${r.auto}"><input type="checkbox" id="expr-on-${group}-${r.name}"${r.enabled ? " checked" : ""} onchange="exprEnable('${group}', '${r.name}', this)"> on</label>`;
-  const go = `<button id="expr-go-${group}-${r.name}" onclick="exprTrigger('${group}', '${r.name}', this)" title="${r.toggle ? "on / off" : group === "tail" ? "do it now: the arm moves" : "do it now"}">${r.toggle ? "⏯" : "▶"}</button>`;
-  return `<tr id="expr-row-${group}-${r.name}" title="${r.what || ""}"><td class="thumb">${thumb}</td><td class="nm">${r.label}</td><td>${sw}</td><td>${go}</td><td class="muted">${r.auto || r.what || ""}</td></tr>`;
+  // the description shows on hovering the row; a click on the picture plays it
+  const about = [r.what, r.auto ? "By itself: " + r.auto : "", r.toggle ? "Click the picture: on / off" : group === "tail" ? "Click the picture: the arm moves" : "Click the picture to play it"].filter(Boolean).join(". ");
+  const sw = r.enabled == null ? "" : `<label><input type="checkbox" id="expr-on-${group}-${r.name}"${r.enabled ? " checked" : ""} onchange="exprEnable('${group}', '${r.name}', this)"> on</label>`;
+  return `<tr id="expr-row-${group}-${r.name}" title="${about}"><td class="thumb"><button class="pic" id="expr-go-${group}-${r.name}" onclick="exprTrigger('${group}', '${r.name}', this)">${pic}</button></td><td class="nm">${r.label}</td><td>${sw}</td></tr>`;
 }
 let exprBuilt = false;
 async function exprLoad() {
