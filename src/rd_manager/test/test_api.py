@@ -436,3 +436,17 @@ def test_debug_threads(client):
     assert all({"name", "cpu_s", "stack"} <= set(t) for t in d["threads"]) and any(t["stack"] for t in d["threads"])
     cpu = [t["cpu_s"] for t in d["threads"] if t["cpu_s"] is not None]
     assert cpu == sorted(cpu, reverse=True)
+
+
+def test_recover_hand_is_on_the_hand_page(client):
+    """The hand's power-cycle (for a hand that has dropped off the network) was only on the teleop page: the Backdoor's
+    Hand section has it too, behind the same question, and asks the arm's /hand/power_cycle through the manager."""
+    page = client.get("/static/pages/backdoor.html").text
+    script = client.get("/static/hand.js").text
+    assert 'id="btn-hand-recover"' in page and page.index('id="btn-hand-recover"') > page.index('id="sec-hand"')
+    assert '"/api/hand/recover"' in script and "confirm(" in script.split("btn-hand-recover")[1][:300]
+    assert 'data-cmd="recover_hand"' in client.get("/static/pages/robot/index.html").text          # and still on the teleop page
+    assert client.post("/api/hand/recover").status_code == 503                               # no ROS in this test: nothing to ask
+    from rd_manager import ros_bridge
+    import inspect
+    assert '"/hand/power_cycle"' in inspect.getsource(ros_bridge.RosBridge._subscribe)

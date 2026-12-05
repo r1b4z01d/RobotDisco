@@ -379,6 +379,7 @@ class RosBridge:
         n.create_subscription(String, "/teleop/log", lambda m: self.teleop_note(m.data), 50, callback_group=self.cb)
         self.hand_open = n.create_client(Trigger, "/hand/open", callback_group=self.cb)
         self.hand_close = n.create_client(Trigger, "/hand/close", callback_group=self.cb)
+        self.hand_power = n.create_client(Trigger, "/hand/power_cycle", callback_group=self.cb)     # rd_arm/freedrive.py: the tool supply off and on
         self.wink_client = n.create_client(Trigger, "/face/wink", callback_group=self.cb)
         self.slam_clients: dict = {}
         self.param_client = None

@@ -104,6 +104,18 @@ async function loadHandView() {
 }
 $("#hand-host").addEventListener("change", () => { localStorage.setItem("handHost", handHost()); handStatus(); });
 $("#btn-hand-probe").onclick = handStatus;
+$("#btn-hand-recover").onclick = async () => {          // the same as the teleop page's 🖐🔄
+  if (!confirm("Power-cycle the hand? Its supply on the tool connector goes off for two seconds.")) return;
+  const b = $("#btn-hand-recover"), st = $("#hand-status");
+  b.disabled = true; st.textContent = "◐ power-cycling the tool connector…"; st.className = "mono warn";
+  try {
+    const r = await post("/api/hand/recover", {});
+    handLog(`recover: ${r.message}`);
+    st.textContent = (r.success ? "◐ " : "○ ") + r.message;
+    if (r.success) for (const wait of [4000, 8000, 14000]) setTimeout(handStatus, wait);      // it needs a few seconds to rejoin
+  } catch (e) { err(e); }
+  b.disabled = false;
+};
 document.querySelectorAll(".hand-wrap [data-pose]").forEach((b) => b.addEventListener("click", () => handPose(b.dataset.pose)));
 $("#btn-hand-send").onclick = async () => {
   const line = $("#hand-raw").value.trim(); if (!line) return;

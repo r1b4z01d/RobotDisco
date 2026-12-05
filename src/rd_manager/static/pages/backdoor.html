@@ -75,6 +75,7 @@
     <span id="hand-status" class="mono muted">—</span>
     <input id="hand-host" class="mono hand-host" placeholder="192.168.11.117" title="the hand's IP (Enter to apply; blank = the manager's default)">
     <button id="btn-hand-probe" title="send Q and expect K:<uptime>">probe</button>
+    <button id="btn-hand-recover" title="recover the hand: power-cycle its supply on the arm's tool connector (off for two seconds, back at 12 V). For a hand that has dropped off the network">🖐🔄 recover</button>
     <a id="hand-console" class="muted" href="#" target="_blank" title="the hand's own WebSerial console">↗</a>
   </div>
   <div class="hand-wrap">
@@ -402,4 +403,4 @@ odoRefresh(); setInterval(odoRefresh, 700);
 doorRefresh(true); setInterval(() => doorRefresh(), 2000);
 haRefresh();
 </script>
-<script src="/static/hand.js?v=2"></script></main></body></html>
+<script src="/static/hand.js?v=3"></script></main></body></html>

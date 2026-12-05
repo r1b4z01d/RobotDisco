@@ -929,7 +929,11 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             return B.call_trigger(B.hand_open)
         if action == "close":
             return B.call_trigger(B.hand_close)
-        raise HTTPException(404, "open|close")
+        if action == "recover":
+            # the hand's supply on the tool connector off for two seconds and on again (at 12 V, rd_arm/freedrive.py):
+            # what brings back a hand that has dropped off the network. The teleop page has the same button.
+            return B.call_trigger(B.hand_power)
+        raise HTTPException(404, "open|close|recover")
 
     # ------------------------------------------------------------------ routes (the editor pages)
     def route_files() -> list:
