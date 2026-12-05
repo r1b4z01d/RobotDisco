@@ -27,8 +27,14 @@ arm with MoveIt), collision-checked there, and chosen as the ones furthest forwa
 The planner sees the hand as a box (rd_description/urdf/amazing_hand.xacro); the same box is checked here
 (hand_points), and the tests go through every sample of every gesture.
 
-The hand: four curls [index, middle, pinky, thumb], 0 open to 1 closed (rd_arm/hand_protocol.py). The palm faces the
-tool's +x, the fingers run along +z, and the open thumb points up and out of the palm (from the hand's MuJoCo model).
+The hand: four curls [index, middle, pinky, thumb], 0 open to 1 closed (rd_arm/hand_protocol.py). In its own frame the
+palm faces +x, the fingers run along +z, and the open thumb points up and out of the palm (from the hand's MuJoCo
+model). On the flange the hand sits turned HAND_YAW about the tool's axis. That was not known until the gestures'
+first run on the arm (Bryan, 2026-12-05): palm up came out palm down, the high five's palm not to the front, the thumb
+not up. The half turn is from that; the 45 degrees more are from the travel and home poses, which both hold the wrist
+at -45 degrees and both come out square only with it (travel: the palm straight to the rear, the fingers up; home:
+the palm straight to the right), and the recorded wave agrees (its palm is 12 degrees from where this puts it).
+tool_pose() gives the hand's frame, so everything here speaks of the hand as it really is.
 """
 from __future__ import annotations
 
@@ -42,12 +48,12 @@ THUMB_OUT, INDEX_OUT = (1.0, 1.0, 1.0, 0.0), (0.0, 1.0, 1.0, 1.0)
 COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0), OPEN)      # zero to four fingers up
 
 POSES = {
-    "palm_up":      [2.000, -1.760, -0.380, -1.002, 1.142, -1.571],     # hand flat over the middle of the body, palm up, fingers forward
-    "roof_low":     [2.299, -1.175, -1.322, -0.645, 0.843, -1.571],     # the same 12 cm further back (behind the lidar) and lower: 9 cm over the top
-    "roof_high":    [2.299, -1.362, -0.859, -0.920, 0.843, -1.571],     # ... and 10 cm higher
-    "hand_up":      [4.389, -1.444, 0.548, -0.675, 1.571, -1.248],      # hand upright over the body, palm to the front
-    "thumb_up":     [4.494, -1.431, 0.299, 0.008, 2.160, 0.356],        # the open thumb pointing straight up
-    "fist_out":     [2.000, -1.828, -0.229, -1.084, 1.142, 0.0],        # hand level over the middle of the body, fingers (knuckles) to the front
+    "palm_up":      [2.000, -1.760, -0.380, -1.002, 1.142, 0.785],     # hand flat over the middle of the body, palm up, fingers forward
+    "roof_low":     [2.299, -1.175, -1.322, -0.645, 0.843, 0.785],     # the same 12 cm further back (behind the lidar) and lower: 9 cm over the top
+    "roof_high":    [2.299, -1.362, -0.859, -0.920, 0.843, 0.785],     # ... and 10 cm higher
+    "hand_up":      [4.389, -1.444, 0.548, -0.675, 1.571, 1.108],      # hand upright over the body, palm to the front
+    "thumb_up":     [4.494, -1.431, 0.299, 0.008, 2.160, 2.712],        # the open thumb pointing straight up
+    "fist_out":     [2.000, -1.758, -0.229, -1.154, 1.142, 0.0],        # hand level over the middle of the body, fingers (knuckles) to the front, the palm up and to the left
     "point_out":    [1.232, -1.362, -0.241, -1.538, 1.910, 0.0],        # the same over the rear deck: what turns round the column to point
 }
 POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the level hand straight ahead: the hand turns with it
@@ -97,7 +103,8 @@ ARM_YAW = math.pi / 2 + math.pi          # ... and the DH frame is the URDF base
 KEEPOUT = (((-0.235, 0.29), (-0.231, 0.231), (0.0, 0.83)),          # the chassis, with the camera on its front
            ((0.058, 0.222), (-0.082, 0.082), (0.83, 0.95)))         # the top lidar
 FOOTPRINT = ((-0.6, 0.45), (-0.32, 0.32))
-HAND_BOX = ((-0.03, 0.08), (-0.06, 0.05), (0.0, 0.2))           # the hand in the tool's frame: palm side +x, fingers +z
+HAND_YAW = math.radians(225.0)                                   # the hand on the flange: turned this much about the tool's axis (rd_description: the same mount)
+HAND_BOX = ((-0.03, 0.08), (-0.06, 0.05), (0.0, 0.2))           # the hand in its own frame: palm side +x, fingers +z
 # the body itself and what stands on it, with nothing added (chassis 0.41 x 0.40 x 0.8 m, the camera in front, the
 # lidar on top): what the hand keeps BODY_CLEARANCE from
 BODY = (((-0.205, 0.26), (-0.201, 0.201), (-0.16, 0.80)), ((0.088, 0.192), (-0.052, 0.052), (0.80, 0.92)))
@@ -117,9 +124,11 @@ def _frames(q) -> list:
 
 
 def tool_pose(q) -> tuple:
-    """The tool flange in base_link: (position, rotation whose columns are the palm's normal, the hand's side, the fingers)."""
+    """The hand on the tool flange, in base_link: (position, rotation whose columns are the palm's normal, the hand's
+    side, the fingers)."""
     t = _frames(q)[-1]
-    return t[:3, 3].copy(), t[:3, :3].copy()
+    c, s = math.cos(HAND_YAW), math.sin(HAND_YAW)
+    return t[:3, 3].copy(), t[:3, :3] @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
 def hand_points(q) -> np.ndarray:

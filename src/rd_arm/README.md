@@ -77,7 +77,10 @@ chassis (with the camera on its front) and the lidar on top, each as it really i
 was one box 0.7 x 0.7 m reaching 1.43 m ("nothing passes above the chassis"), which also stood in for the hand,
 because the planner could not see the hand at all. The hand now has a collision box of its own in the URDF
 (`rd_description/urdf/amazing_hand.xacro`), so every planned move (home, stow, the wave, a gesture) keeps the hand
-off the robot too. **Anything else put on top of the robot needs a box in `keepout.yaml`.** Teleop and policy runs
+off the robot too. The hand sits on the flange turned 225 degrees about the tool's axis (found at the gestures' first
+run on the arm, 2026-12-05: palm up came out palm down); `gestures.py` `HAND_YAW` and the hand's mount in
+`rd_description/urdf/robot.urdf.xacro` carry that angle and a test holds them together.
+**Anything else put on top of the robot needs a box in `keepout.yaml`.** Teleop and policy runs
 stream to the arm without the planner: neither box holds them back.
 
 No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to

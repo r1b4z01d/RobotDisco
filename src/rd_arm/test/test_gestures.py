@@ -1,5 +1,7 @@
 """The tail's gestures (rd_arm/gestures.py), without ROS: where every sample of every gesture puts the arm and hand."""
 import math
+import os
+import re
 
 import numpy as np
 import pytest
@@ -154,3 +156,17 @@ def test_every_thumbnail_is_an_emoji():
     for g in G.describe():
         assert len(g["glyph"]) == 1 and ord(g["glyph"]) not in text_first, g["name"]
         assert unicodedata.category(g["glyph"]) == "So", g["name"]
+
+
+def test_the_hand_sits_turned_on_the_flange():
+    """Found at the gestures' first run on the arm (2026-12-05): palm up came out palm down. The hand is turned
+    225 degrees about the tool's axis; with that the travel pose holds the palm square to the rear, the home pose
+    square to the right, and the planner's model carries the same angle."""
+    travel = [math.pi, -math.pi / 2, 0.0, 0.0, math.pi / 2, -0.787094]
+    r = G.tool_pose(travel)[1]
+    assert r[0, 0] < -0.999 and r[2, 2] > 0.999                              # the palm to the rear, the fingers up
+    home = [4.010228, -1.322734, -0.822906, -1.143980, 2.198752, -0.787094]
+    assert G.tool_pose(home)[1][1, 0] < -0.99                                 # the palm to the right
+    xacro = open(os.path.join(os.path.dirname(__file__), "..", "..", "rd_description", "urdf", "robot.urdf.xacro")).read()
+    m = re.search(r'<xacro:amazing_hand parent="ur_tool0">\s*<origin xyz="0 0 0" rpy="0 0 ([\d.]+)"/>', xacro)
+    assert m and float(m.group(1)) == pytest.approx(G.HAND_YAW, abs=1e-5)

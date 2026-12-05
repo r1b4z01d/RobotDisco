@@ -41,8 +41,10 @@
 
     <!-- AmazingHand on the UR flange (static visual at the open pose; see amazing_hand.xacro) -->
     <xacro:include filename="amazing_hand.xacro" />
+    <!-- The hand sits on the flange turned 225 degrees about the tool's axis (found on the arm, 2026-12-05: see
+         rd_arm/gestures.py HAND_YAW, which must be the same angle). -->
     <xacro:amazing_hand parent="ur_tool0">
-        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <origin xyz="0 0 0" rpy="0 0 3.926991"/>
     </xacro:amazing_hand>
 
     <!-- The UR driver's hardware interface (rd_arm's controller manager only). Mock hardware in sim_mode. -->
