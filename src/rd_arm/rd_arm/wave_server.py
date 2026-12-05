@@ -5,6 +5,11 @@
   2. moving     the recorded samples go to the controller as one trajectory at speed_scale, finger wiggle on
   3. returning  MoveIt plans back to `return_to` (vla_home | start | none)
 
+A motion is a recording (rd_arm/motions.py) or one of the tail's gestures (rd_arm/gestures.py: "thumbs_up",
+"point:-45", ...). A gesture is played the same way, with three things more: every tenth of its samples is put to
+MoveIt's collision check before the arm leaves, the fingers are set as it goes, and it may wait for a touch on the
+hand (phase "waiting"), which it reads from the arm's force sensor.
+
 Preconditions: joint states, the arm RUNNING (ArmPower STATUS; auto_power_up calls POWER_ON), move_group
 and the controller up. Cancel stops the running trajectory. v1's ur_motion.py did the same over servoJ with
 hand-tuned staged ramps; the planner replaces the staging.
@@ -26,16 +31,20 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
+from geometry_msgs.msg import WrenchStamped
+from moveit_msgs.msg import RobotState
+from moveit_msgs.srv import GetStateValidity
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Float32MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from rd_interfaces.action import Wave
 from rd_interfaces.srv import ArmPower
 
-from . import motions
+from . import gestures, motions
 from .moveit_client import JOINT_NAMES, MoveItClient, trajectory_msg
 from .retrace import Trail, hand_at, path_length, way_home
 
@@ -61,11 +70,25 @@ class WaveServer(Node):
         self.declare_parameter("retrace_nearer_only", True)  # no waypoint with the hand further from home than the one before
         self.declare_parameter("plan_tries", 4)             # plans to choose from when it has to plan
         self.declare_parameter("poses_file", "")
+        # a touch on the hand (fist bump, high five): the force at the flange leaving what it was at rest by this much
+        self.declare_parameter("wrench_topic", "/ur5e/force_torque_sensor_broadcaster/wrench")
+        # At rest on the robot the force's 30 ms mean wanders 0.4 N and a single sample 1.5 N (measured 2026-12-04, 500 Hz)
+        self.declare_parameter("touch_force", 4.0)          # N
+        self.declare_parameter("touch_settle", 0.6)         # s after the arm stops before the force at rest is taken
         self.cb = ReentrantCallbackGroup()
         self.moveit = MoveItClient(self, self.get_parameter("controller").value, self.cb)
         self.power = self.create_client(ArmPower, "/arm/power", callback_group=self.cb)
         self.wiggle = self.create_client(SetBool, "/hand/wiggle", callback_group=self.cb)
         self.scene = self.create_client(ApplyPlanningScene, "/apply_planning_scene", callback_group=self.cb)
+        self.validity = self.create_client(GetStateValidity, "/check_state_validity", callback_group=self.cb)
+        self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 5)
+        self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
+        # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
+        # stream's: no gesture, and above all no finger command into somebody's grasp. Only gestures and waves ask this
+        # (_run): the planned moves home and to the travel pose are asked for straight after a stream ends, when this
+        # state may be a moment old, and they wait for the controller themselves (_execute).
+        self._stream_on = False
+        self.create_subscription(String, "/arm/stream_state", lambda m: setattr(self, "_stream_on", m.data.startswith("on")), 5, callback_group=self.cb)
         self._q = None
         self.create_subscription(JointState, "/joint_states", self.on_joints, 10, callback_group=self.cb)
         self._lock = threading.Lock()
@@ -85,7 +108,7 @@ class WaveServer(Node):
         # a gesture swings the arm out past the footprint: never while the base is under way
         self._base_moved = 0.0
         self.create_subscription(Odometry, "/diff_cont/odom", self.on_odom, 5, callback_group=self.cb)
-        self.get_logger().info(f"motions: {sorted(motions.list_motions())}; poses: {sorted(self.poses)}")
+        self.get_logger().info(f"motions: {sorted(motions.list_motions())}; gestures: {gestures.names()}; poses: {sorted(self.poses)}")
 
     # ---- state
     def on_joints(self, m: JointState):
@@ -204,31 +227,46 @@ class WaveServer(Node):
             time.sleep(wait)
         return ok, msg
 
-    def plan_direct(self, target, q, vel):
+    def plan_direct(self, target, q, vel, hand: bool = False):
         """The best of a few plans to `target`. A sampling planner's paths differ from call to call: the one that swings
         the arm out wide has far more joint travel than the one that folds it across, and one that starts by taking the
         hand lower or further out than it is goes through whatever the hand was over. So a plan is judged first by how
         far it takes the hand down or out from where it starts, then by its joint travel; one that does neither and is
-        within a quarter of the straight joint move is taken at once."""
+        within a quarter of the straight joint move is taken at once.
+
+        hand: also look where the path takes the hand, which the planner does not see (the URDF has it as a picture
+        only). A plan that brings it within 8 cm of the body is thrown away; one that takes it through the keep-out box
+        is the last choice."""
         start = hand_at(q)
         reach0 = float(np.hypot(start[0], start[1]))
-        best, best_cost, direct = None, (float("inf"), float("inf")), motions.joint_distance(q, target)
+        best, best_cost, direct = None, (float("inf"), float("inf"), float("inf")), motions.joint_distance(q, target)
+        refused = 0
         for i in range(max(1, int(self.get_parameter("plan_tries").value))):
             traj = self.moveit.plan_to_joints(target, q_start=q, velocity_scale=vel, accel_scale=vel)
             if traj is None:
                 continue
             pts = [list(p.positions) for p in traj.joint_trajectory.points]
+            nick = 0
+            if hand:
+                seen = [gestures.check(p) for p in pts[::max(1, len(pts) // 60)] + [pts[-1]]]
+                if any(c["near_body"] for c in seen[:-1]):
+                    refused += 1
+                    continue
+                nick = sum(c["in_keepout"] > 0 for c in seen)
             hands = np.array([hand_at(p) for p in pts[::max(1, len(pts) // 40)]])
             down = max(0.0, float(start[2] - hands[:, 2].min()) - 0.03)
             out = max(0.0, float(np.hypot(hands[:, 0], hands[:, 1]).max()) - reach0 - 0.03)
-            cost = (round(down + out, 2), path_length(pts))
+            cost = (nick, round(down + out, 2), path_length(pts))
             if cost < best_cost:
                 best, best_cost = traj, cost
-            if cost[0] == 0.0 and cost[1] <= 1.25 * direct + 0.05:
+            if cost[0] == 0 and cost[1] == 0.0 and cost[2] <= 1.25 * direct + 0.05:
                 break
         if best is not None:
-            self.get_logger().info(f"planned move: {best_cost[1]:.2f} rad of joint travel for a {direct:.2f} rad move"
-                                   + (f"; it takes the hand {best_cost[0] * 100:.0f} cm down or out on the way" if best_cost[0] else ""))
+            self.get_logger().info(f"planned move: {best_cost[2]:.2f} rad of joint travel for a {direct:.2f} rad move"
+                                   + (f"; it takes the hand {best_cost[1] * 100:.0f} cm down or out on the way" if best_cost[1] else "")
+                                   + ("; the hand passes through the keep-out box, clear of the body" if best_cost[0] else ""))
+        elif refused:
+            self.moveit.message = "collision: every plan took the hand too near the body"
         return best
 
     def _trajectory(self, way) -> JointTrajectory:
@@ -276,6 +314,9 @@ class WaveServer(Node):
             ok, msg = False, f"error: {type(e).__name__}: {e}"
         finally:
             self._set_wiggle(False)
+            if self._hand_set:
+                self._curls(gestures.OPEN)
+                self._hand_set = False
             with self._lock:
                 self._active = None
         result.success = ok
@@ -298,10 +339,106 @@ class WaveServer(Node):
         fb = Wave.Feedback(phase=phase, progress=float(progress))
         handle.publish_feedback(fb)
 
+    # ---- the tail's gestures (rd_arm/gestures.py)
+    def _curls(self, curls):
+        self._hand_set = True
+        self.curls_pub.publish(Float32MultiArray(data=[float(v) for v in curls]))
+
+    def _gesture_blocked(self, g) -> str:
+        """'' when MoveIt finds nothing in the gesture's way (every tenth sample and each segment's last), else what."""
+        if not self.validity.wait_for_service(timeout_sec=3.0):
+            return "no /check_state_validity service (move_group)"
+        for n, seg in enumerate(g["segments"]):
+            for q in seg["q"][::10] + [seg["q"][-1]]:
+                req = GetStateValidity.Request(group_name="ur_manipulator")
+                req.robot_state = RobotState(joint_state=JointState(name=list(JOINT_NAMES), position=[float(v) for v in q]))
+                res = self.validity.call(req)
+                if not res.valid:
+                    hit = ", ".join(sorted({f"{c.contact_body_1} and {c.contact_body_2}" for c in res.contacts})) or "a joint limit"
+                    return f"{g['name']} would hit: {hit}"
+        return ""
+
+    def _wait_touch(self, seconds: float, cancelled, handle, frac: float) -> tuple[bool, str]:
+        """Wait until the force at the flange leaves what it is at rest by touch_force: (touched, note)."""
+        g = lambda n: self.get_parameter(n).value      # noqa: E731
+        seen = []
+
+        def on_wrench(m: WrenchStamped):
+            f = m.wrench.force
+            seen.append((time.monotonic(), (f.x, f.y, f.z)))
+            del seen[:-400]
+        sub = self.create_subscription(WrenchStamped, str(g("wrench_topic")), on_wrench,
+                                       QoSProfile(depth=50, reliability=ReliabilityPolicy.BEST_EFFORT), callback_group=self.cb)
+        try:
+            t0 = time.monotonic()
+            settle = float(g("touch_settle"))
+            rest = None
+            while time.monotonic() - t0 < seconds:
+                if cancelled():
+                    return False, "cancelled"
+                now = time.monotonic()
+                self._feedback(handle, "waiting", frac)
+                if rest is None and now - t0 >= settle + 0.4:
+                    at_rest = [f for t, f in list(seen) if t >= t0 + settle]
+                    if not at_rest and now - t0 > 3.0:
+                        break                                             # no force sensor: the hand is just held out
+                    if len(at_rest) >= 5:
+                        rest = np.mean(np.array(at_rest), axis=0)
+                elif rest is not None:
+                    last = [f for t, f in list(seen) if t >= now - 0.03]         # a 30 ms mean: one noisy sample is not a touch
+                    if len(last) >= 2 and float(np.linalg.norm(np.mean(np.array(last), axis=0) - rest)) > float(g("touch_force")):
+                        return True, "touched"
+                time.sleep(0.01)
+            if rest is None:
+                while time.monotonic() - t0 < seconds and not cancelled():
+                    time.sleep(0.05)
+                return False, "no force sensor to feel a touch with"
+            return False, "nobody touched it"
+        finally:
+            self.destroy_subscription(sub)
+
+    def _play_gesture(self, handle, g, cancelled) -> tuple[bool, str, str]:
+        """The gesture's segments, the arm already at its first pose: (ok, message, note for the result)."""
+        total = max(gestures.seconds(g), 1e-3)
+        done, note, touched = 0.0, "", True
+        max_dq = float(self.get_parameter("max_dq").value)
+        for seg in g["segments"]:
+            if seg["needs_touch"] and not touched:
+                break
+            q, _ = motions.cap_steps(seg["q"], max_dq)
+            length = (len(q) - 1) / gestures.RATE
+            if len(q) > 1:
+                timers = [threading.Timer(t, self._curls, args=(c,)) for t, c in seg["hand"]]
+                for t in timers:
+                    t.start()
+
+                def on_progress(fb, done=done):
+                    t = fb.feedback.actual.time_from_start
+                    self._feedback(handle, "moving", 0.1 + 0.8 * min(1.0, (done + t.sec + t.nanosec * 1e-9) / total))
+                ok, msg = self.moveit.execute(trajectory_msg([(i / gestures.RATE, s) for i, s in enumerate(q)]), cancelled=cancelled, progress=on_progress)
+                if not ok:
+                    for t in timers:
+                        t.cancel()
+                    return False, msg, note
+            else:
+                for _, c in seg["hand"]:
+                    self._curls(c)
+            done += length
+            if seg["touch"]:
+                touched, note = self._wait_touch(seg["touch"], cancelled, handle, 0.1 + 0.8 * done / total)
+                if note == "cancelled":
+                    return False, "cancelled", note
+                done += seg["touch"]
+        return True, "done", note
+
     def _run(self, handle, goal) -> tuple[bool, str]:
         cancelled = lambda: handle.is_cancel_requested  # noqa: E731 - a property on the goal handle
+        g = m = None
         try:
-            m = motions.load_motion(goal.motion or "wave")
+            if gestures.known(goal.motion):
+                g = gestures.compile(goal.motion)
+            else:
+                m = motions.load_motion(goal.motion or "wave")
         except (FileNotFoundError, ValueError) as e:
             return False, f"motion: {e}"
         if time.monotonic() - self._base_moved < 1.5:
@@ -309,6 +446,8 @@ class WaveServer(Node):
         q0 = self.current_q()
         if q0 is None:
             return False, "arm_not_ready: no joint states"
+        if self._stream_on:
+            return False, "arm_busy: the arm is being driven by teleop or a policy"
         ok, note = self.arm_ready()
         if not ok:
             return False, note
@@ -322,36 +461,53 @@ class WaveServer(Node):
             here = self.current_q() or q0
             if motions.joint_distance(here, q_target) < tol:
                 return True, "already there"
-            traj = self.moveit.plan_to_joints(q_target, q_start=here, velocity_scale=vel, accel_scale=vel, cancelled=cancelled)
+            # a gesture's poses stand over the robot's own deck: the most direct of a few plans (plan_direct), not the
+            # first, which in the rig swung the arm half a metre out past the footprint on its way there
+            traj = self.plan_direct(q_target, here, vel, hand=True) if g is not None else \
+                self.moveit.plan_to_joints(q_target, q_start=here, velocity_scale=vel, accel_scale=vel, cancelled=cancelled)
             if traj is None:
                 return False, f"collision: {self.moveit.message}" if "failed" in self.moveit.message else self.moveit.message
             return self.moveit.execute(traj.joint_trajectory, cancelled=cancelled)
 
+        if g is not None:
+            blocked = self._gesture_blocked(g)
+            if blocked:
+                return False, f"collision: {blocked}"
+            if g["pre_hand"] is not None:
+                self._curls(g["pre_hand"])
         # 1. approach
-        ok, msg = plan_and_go(m["q"][0], "planning", 0.0)
+        ok, msg = plan_and_go(g["start"] if g is not None else m["q"][0], "planning", 0.0)
         if not ok:
             return False, "cancelled" if cancelled() else msg
-        # 2. the recording
+        # 2. the gesture, or the recording
         self._feedback(handle, "moving", 0.1)
-        q, capped = motions.cap_steps(m["q"], float(self.get_parameter("max_dq").value))
-        points = motions.resample(q, m["rate"], goal.speed_scale or 1.0)
-        total = points[-1][0] if points else 0.0
-        if goal.wiggle_fingers:
-            self._set_wiggle(True)
-        def on_progress(fb):
-            t = fb.feedback.actual.time_from_start
-            self._feedback(handle, "moving", 0.1 + 0.8 * min(1.0, (t.sec + t.nanosec * 1e-9) / max(total, 1e-3)))
-        ok, msg = self.moveit.execute(trajectory_msg(points), cancelled=cancelled, progress=on_progress)
-        self._set_wiggle(False)
-        if not ok:
-            return False, "cancelled" if cancelled() else msg
+        if g is not None:
+            ok, msg, touch = self._play_gesture(handle, g, cancelled)
+            if not ok:
+                return False, "cancelled" if cancelled() else msg
+            self._curls(gestures.OPEN)
+            q, capped, said = [], 0, g["name"] + (f", {touch}" if touch else "")
+        else:
+            q, capped = motions.cap_steps(m["q"], float(self.get_parameter("max_dq").value))
+            points = motions.resample(q, m["rate"], goal.speed_scale or 1.0)
+            total = points[-1][0] if points else 0.0
+            if goal.wiggle_fingers:
+                self._set_wiggle(True)
+            def on_progress(fb):
+                t = fb.feedback.actual.time_from_start
+                self._feedback(handle, "moving", 0.1 + 0.8 * min(1.0, (t.sec + t.nanosec * 1e-9) / max(total, 1e-3)))
+            ok, msg = self.moveit.execute(trajectory_msg(points), cancelled=cancelled, progress=on_progress)
+            self._set_wiggle(False)
+            if not ok:
+                return False, "cancelled" if cancelled() else msg
+            said = f"{len(q)} samples at {goal.speed_scale or 1.0:g}x{', ' + str(capped) + ' capped' if capped else ''}"
         # 3. return
         where = (goal.return_to or "home").lower()
         travel = self.poses.get("travel")
         if where == "home" and travel is not None and motions.joint_distance(q0, travel) < 0.05:
             where = "start"            # it was stowed for driving: back there, not out to home behind the robot
         if where == "none":
-            return True, f"done ({len(q)} samples{', ' + str(capped) + ' capped' if capped else ''}; no return)"
+            return True, f"done ({said}; no return)"
         target = q0 if where == "start" else self.poses.get("vla_home" if where == "home" else where)
         if target is None:
             return False, f"unknown return pose {where!r}"
@@ -359,7 +515,7 @@ class WaveServer(Node):
         if not ok:
             return False, "cancelled" if cancelled() else msg
         self._feedback(handle, "returning", 1.0)
-        return True, f"done ({len(q)} samples at {goal.speed_scale or 1.0:g}x{', ' + str(capped) + ' capped' if capped else ''}; returned to {where}{'; ' + note if note else ''})"
+        return True, f"done ({said}; returned to {where}{'; ' + note if note else ''})"
 
 
 def main():

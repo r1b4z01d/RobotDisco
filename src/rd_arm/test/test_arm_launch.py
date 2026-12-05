@@ -267,6 +267,92 @@ class TestArm(unittest.TestCase):
         r = self.call(go_home, Trigger.Request(), timeout=90)          # asked at once: the state is out before the service answers
         self.assertTrue(r.success, r.message)
 
+    def _gesture(self, motion, on_waiting=None, timeout=120):
+        """Play one of the tail's gestures; returns (result message, phases, the fingers it set, the hand's lowest point,
+        samples the hand spent inside the keep-out box or near the body)."""
+        from rd_arm import gestures
+        phases, curls, low, bad = [], [], [9.9], [0]
+        sub = self.node.create_subscription(Float32MultiArray, '/hand/curls', lambda m: curls.append(tuple(round(float(v), 2) for v in m.data)), 10)
+        fut = self.wave.send_goal_async(Wave.Goal(motion=motion, return_to='start', speed_scale=1.0, wiggle_fingers=True),
+                                        feedback_callback=lambda fb: phases.append(fb.feedback.phase))
+        self.wait_for(fut.done, 20, 'gesture goal response')
+        handle = fut.result()
+        self.assertTrue(handle.accepted)
+        res = handle.get_result_async()
+        told = [False]
+
+        def track():
+            c = gestures.check(self.joints())
+            low[0] = min(low[0], c['hand_low'])
+            bad[0] += c['near_body'] > 0
+            if on_waiting and not told[0] and 'waiting' in phases:
+                told[0] = True
+                on_waiting()
+            return res.done()
+        self.wait_for(track, timeout, f'{motion} to finish')
+        self.node.destroy_subscription(sub)
+        r = res.result()
+        self.assertEqual(r.status, GoalStatus.STATUS_SUCCEEDED, r.result.message)
+        return r.result.message, phases, curls, low[0], bad[0]
+
+    def test_7_gestures(self):
+        """The tail's gestures (rd_arm/gestures.py) through the Wave action: MoveIt plans there and back, the fingers
+        are set on the way, the hand never comes near the body, and a touch is felt on the force sensor."""
+        from geometry_msgs.msg import WrenchStamped
+        self.assertTrue(self.wave.wait_for_server(timeout_sec=60))
+        go_travel = self.node.create_client(Trigger, '/arm/go_travel')
+        r = self.call(go_travel, Trigger.Request(), timeout=90)
+        self.assertTrue(r.success, r.message)
+        start = self.joints()
+        # 1. thumbs up: a fist with the thumb out before the arm leaves, open again at the end, and back where it was
+        msg, phases, curls, low, bad = self._gesture('thumbs_up')
+        self.assertIn('thumbs_up', msg)
+        self.assertIn('returned to start', msg)
+        self.assertEqual(curls[0], (1.0, 1.0, 1.0, 0.0))
+        self.assertEqual(curls[-1], (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual([p for i, p in enumerate(phases) if i == 0 or phases[i - 1] != p], ['planning', 'moving', 'returning'])
+        self.assertGreater(low, 0.9, 'the hand came down towards the body')
+        self.assertEqual(bad, 0)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), start)), 0.05, 'not back at the travel pose')
+        # 2. counting to two: the fingers one after the other
+        msg, phases, curls, low, bad = self._gesture('count:2')
+        seen = [c for i, c in enumerate(curls) if i == 0 or curls[i - 1] != c]
+        self.assertEqual(seen, [(1.0, 1.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0)])
+        # 3. a fist bump: it waits; a push on the force sensor and the fingers burst open
+        wrench = self.node.create_publisher(WrenchStamped, '/ur5e/force_torque_sensor_broadcaster/wrench', 10)
+        pushed = []
+
+        def push():
+            pushed.append(time.monotonic() + 1.6)             # after the sensor's reading at rest has been taken
+
+        def burst():
+            if pushed and time.monotonic() > pushed[0]:
+                pushed[0] = float('inf')
+                for _ in range(400):                          # a burst: the sensor's own (zero) samples are among them
+                    m = WrenchStamped()
+                    m.wrench.force.x = 25.0
+                    wrench.publish(m)
+            return False
+        timer = self.node.create_timer(0.02, burst)
+        t0 = time.monotonic()
+        msg, phases, curls, low, bad = self._gesture('fist_bump', on_waiting=push)
+        self.node.destroy_timer(timer)
+        self.assertIn('waiting', phases)
+        self.assertIn('touched', msg)
+        self.assertLess(time.monotonic() - t0, 18.0, 'it waited the whole ten seconds: the touch was not felt')
+        self.assertEqual(curls[0], (1.0, 1.0, 1.0, 1.0))
+        self.assertEqual(bad, 0)
+        # 4. nobody there: an unknown gesture and a bad argument are refused in words, and nothing moves
+        q0 = self.joints()
+        for motion in ('count:9', 'point:left'):
+            fut = self.wave.send_goal_async(Wave.Goal(motion=motion, return_to='start', speed_scale=1.0))
+            self.wait_for(fut.done, 20, 'goal response')
+            res = fut.result().get_result_async()
+            self.wait_for(res.done, 20, 'the refusal')
+            self.assertFalse(res.result().result.success)
+            self.assertIn('motion:', res.result().result.message)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.01)
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

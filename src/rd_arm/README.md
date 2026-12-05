@@ -22,6 +22,7 @@ ros2 service call /arm/stream std_srvs/srv/SetBool "{data: true}"  # then /arm/t
 | `config/keepout.yaml` | the box over the chassis the Wave server adds to the planning scene (v1's rule: nothing passes above the body) | `ur_motion.py` stage orders |
 | `rd_arm/arm_power.py` | `ArmPower` service: dashboard power-up / protective-stop + fault recovery / power-off, then the driver's `resend_robot_program`. It does not set the tool voltage: PolyScope keeps the hand's 12 V (`robot.yaml arm.tool_voltage` is 12, never 24) | `ur_power.py`, `ur_dashboard.py`, eval_hw's startup |
 | `rd_arm/wave_server.py` | `Wave` action: MoveIt plan to the recording's first sample, the samples as one trajectory at `speed_scale` with the finger wiggle, MoveIt plan back to `home` / `start` / `none` | `ur_motion.py` (servoJ) |
+| `rd_arm/gestures.py` | the tail's gestures (palm up, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses over the rear deck; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`) | new |
 | `rd_arm/hand_node.py` + `hand_link.py` + `hand_protocol.py` | the hand over UDP with the liveness probe; `/hand/curls`, `/hand/offsets`, `/hand/state`, open / close / wiggle services | `amazing_hand_client.py`, `hand_wiggle.py` |
 | `rd_arm/stream.py` | 50 Hz streaming on `forward_position_controller`: IK once per new target (`/compute_ik`), per-tick step cap, branch-flip rejection; `/arm/stream` switches controllers | `rtde_arm.py`'s servoJ thread |
 | `rd_arm/motions.py`, `motions/wave.json`, `config/poses.yaml` | recorded motions (`$RD_MOTIONS_DIR` for the robot's own) and named poses; `vla_home` is the robot's recorded home (v1's `home_pose.json`, 2026-10-11) | `~/.robot_face/motions`, `VLA/outputs/home_pose.json` |
@@ -44,6 +45,32 @@ closed and reported back, the wave with MoveIt-planned moves to the transport po
 Hardware only (phase 8): the real dashboard and PolyScope's remote-control mode, headless mode's program
 resend, the tool voltage, speed scaling, servo smoothness against v1's servoJ (the plan's gate), the keepout
 box against the CAD, cuMotion's trajectories on the scaled JTC (validated on the rig's JTC, below).
+
+### Gestures
+
+```
+ros2 action send_goal /wave rd_interfaces/action/Wave "{motion: thumbs_up, return_to: start}" --feedback
+ros2 action send_goal /wave rd_interfaces/action/Wave "{motion: 'point:-45', return_to: start}"      # 45 degrees to its right
+```
+
+A gesture (`rd_arm/gestures.py`) is played like the recorded wave: MoveIt plans to its first pose, its samples go to
+the controller as one trajectory, MoveIt plans back. Three things are added:
+
+- **Checked before the arm leaves.** Every tenth sample goes to MoveIt's collision check. The way there and back is
+  the most direct of a few plans, and because the planner does not see the hand (the URDF has it as a picture only),
+  each plan is also checked with the hand as a box: one that brings it within 8 cm of the body is thrown away.
+- **The fingers.** `/hand/curls` is set before the arm leaves and at the times the gesture names; the hand is opened
+  again when it ends, however it ends.
+- **A touch.** The fist bump and the high five hold the hand out for ten seconds (phase `waiting`) and feel for a
+  touch: the force at the flange leaving its value at rest by `touch_force` (4 N; at rest it wanders 0.4 N). Touched,
+  the hand gives way backwards; not touched, the arm just goes back.
+
+All the poses stand over the rear deck near the travel pose, the hand 1.0 to 1.3 m above `base_link`, inside the
+footprint and out of the chassis keep-out box. That box reaches 1.43 m, so no gesture is over the body itself, and the
+arm could not reach far over it anyway (the hand gets to about 15 cm past the body's rear edge at that height).
+Pointing turns the level hand round the arm's column and at some bearings reaches up to 18 cm outside the footprint.
+No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to
+it. The hand's fingers are four: counting goes to four.
 
 ### Going home
 

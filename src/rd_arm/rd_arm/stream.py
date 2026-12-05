@@ -136,6 +136,7 @@ class Stream(Node):
         res.message = ("streaming on" if self.on else "streaming off") if r.ok else (
             "the arm is in freedrive: switch freedrive off first" if loaded.get("freedrive_mode_controller") == "active" else "controller switch failed")
         self.get_logger().info(res.message)
+        self.publish_state()           # at once, not at the next second: the wave server refuses gestures while this says "on"
         return res
 
     # ---- targets

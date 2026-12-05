@@ -393,7 +393,9 @@ def test_expressions(client, tmp_path):
     assert on["sound"] is True and on["tree"] is False and on["disco"] is False and all(on[n] for n in names if n not in ("sound", "tree", "disco"))
     assert {r["name"] for r in panels if r.get("radio") == "music"} == {"sound", "tree", "disco"}
     assert all(r["auto"] for r in panels if r["enabled"] is not None)
-    assert [r["name"] for r in tail] == ["wave"] and tail[0]["enabled"] is True
+    # the tail: the wave (with its switch) and the arm's gestures, which only go on a click
+    assert [r["name"] for r in tail] == ["wave", "palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count"]
+    assert tail[0]["enabled"] is True and all(r["enabled"] is None and r["glyph"] and r["what"] for r in tail[1:]) and d["tail"]["last"] is None
     # a thumbnail for every picture: a PNG of one panel, 32 x 48 LEDs (Sound's is a drawing of equaliser bars: the
     # effect itself is the WLED's own)
     for n in names:

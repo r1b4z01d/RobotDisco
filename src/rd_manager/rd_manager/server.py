@@ -807,12 +807,25 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """{locked: true} freezes each policy camera at the exposure and white balance it has now; false = auto again."""
         return exposure_mod.set_locked(rd_config.get("sensors.usb_cameras", {}) or {}, bool(body.get("locked")))
 
+    tail_last: dict = {}             # how the last arm gesture asked for here went: {motion, ok, message, t}, t None while it runs
+
     @app.post("/api/arm/wave")
     def api_arm_wave(body: dict = Body(default={})):
+        """{motion: "wave" (a recording) or one of the tail's gestures (rd_arm/gestures.py: "thumbs_up", "point:-45", ...),
+        return_to, speed_scale}. It moves the arm; how it went is in /api/expressions (tail.last)."""
         if not B:
             raise HTTPException(503, "no ROS")
-        threading.Thread(target=B.wave, args=(str(body.get("motion", "wave")), str(body.get("return_to", "home")), float(body.get("speed_scale", 1.0))), daemon=True).start()
-        return {"ok": True, "message": "waving"}
+        motion = str(body.get("motion", "wave"))
+
+        def run():
+            tail_last.update(motion=motion, ok=None, message="under way", t=None)
+            try:
+                r = B.wave(motion, str(body.get("return_to", "home")), float(body.get("speed_scale", 1.0)))
+            except Exception as e:  # noqa: BLE001
+                r = {"ok": False, "message": f"{type(e).__name__}: {e}"}
+            tail_last.update(motion=motion, ok=bool(r.get("ok")), message=str(r.get("message", "")), t=time.time())
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "message": "waving" if motion == "wave" else f"{motion}: started"}
 
     @app.post("/api/policy/run")
     def api_policy_run(body: dict = Body(...)):
@@ -1315,6 +1328,13 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         return {"ok": True, "name": name, "listeners": B.face_pubs["gesture"].get_subscription_count()}
 
     # ---- the Backdoor page's Expressions: face, panels and tail, each a row with a switch and a trigger
+    def _gestures() -> list:
+        try:
+            from rd_arm import gestures
+            return gestures.describe()
+        except Exception:  # noqa: BLE001 - no rd_arm here (a console without the arm's package)
+            return []
+
     from .panel_show import MUSIC
     MUSIC_AUTO = "while music plays, when it is the one of the three picked"
     FACE_DEFAULTS = {"greeting_enabled": True, "wink_enabled": True, "wave_enabled": True, "wled_enabled": True, "mouth_gestures_off": ""}
@@ -1366,13 +1386,16 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         panels += [{"name": n, "label": e["label"], "enabled": bool(st["enabled"].get(n)), "auto": MUSIC_AUTO if n in MUSIC else e["auto"], "what": e["what"], "thumb": True,
                     **({"radio": "music"} if n in MUSIC else {})} for n, e in panel_art.EXPRESSIONS.items()]
         tail = [{"name": "wave", "label": "Wave", "enabled": bool(vals["wave_enabled"]), "auto": "with the hello, for someone it knows by name",
-                 "what": "the arm waves and goes back home"}]
+                 "what": "the arm waves and goes back home", "glyph": "\U0001F44B"}]
+        # the tail's gestures (rd_arm/gestures.py): on a click only, none of them by itself yet
+        tail += [{"name": g["name"], "label": g["label"], "enabled": None, "auto": "", "what": g["what"], "glyph": g["glyph"]} for g in _gestures()]
         try:
             signals = show.signals() if show.signals else None       # what the panels go by, for "why is it showing that"
         except Exception:  # noqa: BLE001
             signals = None
         return {"face": {"running": running, "rows": face},
-                "panels": {"configured": bool(panels_url), "showing": st["showing"], "signals": signals, "rows": panels}, "tail": {"rows": tail}}
+                "panels": {"configured": bool(panels_url), "showing": st["showing"], "signals": signals, "rows": panels},
+                "tail": {"rows": tail, "last": dict(tail_last) or None}}
 
     @app.get("/api/panels/expressions/{name}.png")
     def api_panel_expression_png(name: str, scale: int = 2):
@@ -1436,6 +1459,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             return {"ok": True, "started": show.trigger(name, **extra)}
         if group == "tail" and name == "wave":
             return api_arm_wave({})
+        if group == "tail" and name in {g["name"] for g in _gestures()}:
+            return api_arm_wave({"motion": name})
         raise HTTPException(404, f"nothing to trigger for {group} / {name}")
 
     @app.post("/api/people/{pid}/{action}")
