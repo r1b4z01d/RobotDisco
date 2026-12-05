@@ -31,7 +31,8 @@
   pre { background: #0f1115; padding: 8px; border-radius: 6px; max-height: 160px; overflow: auto; }
   table { border-collapse: collapse; } td { padding: 2px 10px 2px 0; }
   #joints td { text-align: center; padding: 2px 8px; }
-  .expr-group { margin-top: 26px; } .row + .expr-group { margin-top: 8px; } .expr-group h4 { margin: 0 0 6px; font-size: 14px; }
+  .expr-cols { display: flex; flex-wrap: wrap; gap: 10px 44px; align-items: flex-start; margin-top: 8px; }   /* a column a list; they wrap under each other on a narrow screen */
+  .expr-group h4 { margin: 0 0 6px; font-size: 14px; }
   table.expr td { padding: 3px 14px 3px 0; vertical-align: middle; } table.expr tr.showing td { background: #26303d; }
   table.expr .thumb { width: 66px; text-align: center; } table.expr .thumb img { height: 54px; image-rendering: pixelated; border: 1px solid #2a2e36; border-radius: 3px; display: block; margin: auto; }
   table.expr .thumb svg { width: 64px; height: 46px; display: block; margin: auto; background: #000; border: 1px solid #2a2e36; border-radius: 3px; color: #7fd4ff; }
@@ -130,9 +131,11 @@
 </div>
 <div class="card" id="sec-expressions">
   <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span></div>
-  <div class="expr-group"><h4>Face <span id="expr-face-state" class="mono muted"></span></h4><table class="expr" id="expr-face"></table></div>
-  <div class="expr-group"><h4>Panels <span id="expr-panels-state" class="mono muted"></span></h4><table class="expr" id="expr-panels"></table></div>
-  <div class="expr-group"><h4>Tail</h4><table class="expr" id="expr-tail"></table></div>
+  <div class="expr-cols">
+    <div class="expr-group"><h4>Face <span id="expr-face-state" class="mono muted"></span></h4><table class="expr" id="expr-face"></table></div>
+    <div class="expr-group"><h4>Panels <span id="expr-panels-state" class="mono muted"></span></h4><table class="expr" id="expr-panels"></table></div>
+    <div class="expr-group"><h4>Tail</h4><table class="expr" id="expr-tail"></table></div>
+  </div>
 </div>
 <div class="card" id="sec-odometry">
   <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
