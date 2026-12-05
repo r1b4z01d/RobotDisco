@@ -224,6 +224,33 @@ class TestFace(unittest.TestCase):
         self.assertEqual(self.said, [], 'a face without a name was greeted')
         self.assertEqual(self.waves, [])
 
+    def test_6_hello_switched_off(self):
+        """greeting_enabled set on the running face (the Backdoor page's hello switch): someone it knows by name,
+        seen for the first time, gets no hello, no wave and no heart; switched on again, the next one does."""
+        from rcl_interfaces.msg import Parameter, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        put = self.node.create_client(SetParameters, '/face/set_parameters')
+        self.assertTrue(put.wait_for_service(timeout_sec=10))
+
+        def switch(on):
+            fut = put.call_async(SetParameters.Request(parameters=[Parameter(name='greeting_enabled', value=ParameterValue(type=1, bool_value=on))]))
+            rclpy.spin_until_future_complete(self.node, fut, timeout_sec=5.0)
+            self.assertTrue(fut.result().results[0].successful)
+        self.spin(8.0)                            # the last face is gone long enough to count as a new arrival
+        switch(False)
+        self.said.clear(); self.waves.clear(); self.heart.clear()
+        for _ in range(40):
+            self.person.publish(String(data=json.dumps({'id': 'person_2', 'name': 'Ada', 'score': 0.9})))
+            self.spin(0.1)
+        self.assertEqual((self.said, self.waves, self.heart), ([], [], []), 'greeted with the hello switched off')
+        self.spin(8.0)
+        switch(True)
+        for _ in range(10):
+            self.person.publish(String(data=json.dumps({'id': 'person_3', 'name': 'Grace', 'score': 0.9})))
+            self.spin(0.1)
+        self.wait_for(lambda: self.said, 10, 'a hello once it is switched on again')
+        self.assertEqual(self.said[0], 'hello Grace')
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

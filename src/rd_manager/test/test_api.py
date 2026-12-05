@@ -23,6 +23,7 @@ def _app(tmp_path, monkeypatch, supervisor_url, **kw):
     (tmp_path / "outputs" / "datasets").mkdir(parents=True)
     monkeypatch.delenv("RD_EVALS_DIR", raising=False)
     monkeypatch.setenv("RD_DOOR_CONFIG", str(tmp_path / "door_pass.yaml"))       # the door pass's settings file, not the robot's
+    monkeypatch.setenv("RD_FACE_SETTINGS", str(tmp_path / "face_settings.yaml"))  # the face's switches, likewise
     return build_app(ros=False, sim=False, data_dir=str(tmp_path), robot_url="http://robot:8092", supervisor_url=supervisor_url,
                      maps_dir=tmp_path / "maps", landmarks_dir=tmp_path / "landmarks", routes_dir=tmp_path / "routes", **kw)
 
@@ -363,3 +364,16 @@ def test_face_gestures(client):
     assert client.post("/api/face/gesture", json={"name": "Slack Jawed"}).status_code == 503       # a real one: no ROS to send it
     page = client.get("/static/pages/backdoor.html").text
     assert 'id="sec-expressions"' in page and "/api/face/gesture" in page and "/api/panels/heart" in page
+
+
+def test_hello_switch(client, tmp_path):
+    """The Backdoor page's hello switch: kept in the face's settings file; with no ROS there is no face to set it on."""
+    assert client.get("/api/face/greeting").json() == {"on": None, "saved": None}
+    r = client.post("/api/face/greeting", json={"on": False})
+    assert r.status_code == 200 and r.json() == {"ok": True, "on": None, "saved": False, "message": "saved; the face is not running: in use when it starts"}
+    assert "greeting_enabled: false" in (tmp_path / "face_settings.yaml").read_text()
+    assert client.get("/api/face/greeting").json() == {"on": None, "saved": False}
+    assert client.post("/api/face/greeting", json={"on": True}).json()["saved"] is True
+    assert client.post("/api/face/greeting", json={"on": "yes"}).status_code == 400
+    page = client.get("/static/pages/backdoor.html").text
+    assert 'id="hello"' in page and "/api/face/greeting" in page

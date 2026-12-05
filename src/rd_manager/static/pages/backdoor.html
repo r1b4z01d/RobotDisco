@@ -170,6 +170,9 @@
   <span id="ask-echo" class="mono muted"></span></div>
 <div class="row"><b>Say</b> <input id="say" placeholder="something to say" size="40"><button onclick="post('/api/say', {text: $('say').value})">Say</button>
   <span id="speaking" class="mono muted"></span></div>
+<div class="row"><b>Hello</b>
+  <label title="the face greets the people it knows by name: hello, a wave, a heart on the panels, and a wink when it has seen them within the hour. Off: none of that. Kept across restarts."><input type="checkbox" id="hello" onchange="helloSet(this.checked)"> say hello to the people it knows</label>
+  <span id="hello-state" class="mono muted"></span></div>
 </div>
 </div><!-- /sections -->
 </div><!-- /shell -->
@@ -217,6 +220,20 @@ async function haSave(forget) {
   const d = await post("/api/homeassistant", { url: $("ha-url").value, token: forget ? "" : $("ha-token").value, forget_token: !!forget, aliases: $("ha-aliases").value });
   if (d.url === undefined) return haState({ ok: false, message: d.detail || "not saved" });
   $("ha-token").value = ""; haFilled = false; haShow(d); haState(d.check, d.voice);
+}
+// Hello: the face's greeting, on / off (/api/face/greeting): set on the running face at once and kept for the next start
+function helloShow(d) {
+  $("hello").disabled = d.on == null; $("hello").checked = d.on == null ? !!d.saved : !!d.on;
+  $("hello-state").textContent = d.on == null ? "the face is not running" : "";
+}
+async function helloRefresh() {
+  const r = await fetch("/api/face/greeting").catch(() => null);
+  if (!r || !r.ok) { $("hello").disabled = true; $("hello-state").textContent = r && r.status === 404 ? "the manager service has to be restarted once before this switch works (Services tab)" : "manager unreachable"; return; }
+  helloShow(await r.json());
+}
+async function helloSet(on) {
+  const d = await post("/api/face/greeting", { on });
+  if (d && d.ok) { helloShow(d); $("hello-state").textContent = d.message; } else helloRefresh();
 }
 // Expressions: a button for each mouth gesture the face knows (/api/face/gestures), beside the wink
 async function exprLoad() {
@@ -335,6 +352,7 @@ function sectionWanted() {
 window.addEventListener('hashchange', () => showSection(location.hash.slice(1)));
 showSection(sectionWanted());
 exprLoad();                     // asked once, ahead of the polling below
+helloRefresh(); setInterval(helloRefresh, 10000);
 refresh(); setInterval(refresh, 1000);
 odoRefresh(); setInterval(odoRefresh, 700);
 doorRefresh(true); setInterval(() => doorRefresh(), 2000);

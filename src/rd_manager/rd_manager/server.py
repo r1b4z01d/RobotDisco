@@ -1239,6 +1239,37 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             raise HTTPException(404, "no thumb")
         return FileResponse(p["thumb"], media_type="image/jpeg")
 
+    @app.get("/api/face/greeting")
+    def api_face_greeting():
+        """Whether the face says hello to the people it knows: {on: the running face's switch (null = not running),
+        saved: what a restart comes up with (null = face.yaml's own value)}."""
+        from rd_face import face_settings
+        try:
+            on = B.face_switch("greeting_enabled") if B else None
+        except Exception:  # noqa: BLE001 - the face is going down or coming up
+            on = None
+        return {"on": on, "saved": face_settings.load().get("greeting_enabled")}
+
+    @app.post("/api/face/greeting")
+    def api_face_greeting_set(body: dict = Body(...)):
+        """{on: bool}: kept for the next start and set on the running face at once."""
+        from rd_face import face_settings
+        on = body.get("on")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "on: true or false")
+        try:
+            face_settings.save({"greeting_enabled": on})
+        except OSError as e:
+            raise HTTPException(500, f"the settings file could not be written: {e}")
+        live = None
+        if B:
+            try:
+                live = B.face_switch("greeting_enabled", on)
+            except Exception:  # noqa: BLE001
+                live = None
+        return {"ok": True, "on": live, "saved": on,
+                "message": ("says hello" if on else "says no hello") if live is not None else "saved; the face is not running: in use when it starts"}
+
     @app.get("/api/face/gestures")
     def api_face_gestures():
         """The mouth gestures the face can make (rd_face/mouth_gestures.py), and whether a face is there to make them."""

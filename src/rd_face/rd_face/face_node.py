@@ -494,6 +494,9 @@ class FaceNode(Node):
 
     def greeting_step(self, now):
         p = self.p
+        if not p("greeting_enabled"):               # switched off meanwhile (the Backdoor page): a hello that was due is dropped
+            self.greeting_due = self.generic_greeted_at = None
+            return
         name = self.person_name()
         pid = self.current_person.person_id if (self.current_person is not None and self.current_person.known) else None
         if self.greeting_due is not None:

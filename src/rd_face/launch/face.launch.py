@@ -11,12 +11,14 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     share = get_package_share_directory('rd_face')
+    from rd_face import face_settings
+    switches = face_settings.load()          # what the Backdoor page has switched (the hello): over face.yaml
     sim = LaunchConfiguration('sim_mode')
     return LaunchDescription([
         DeclareLaunchArgument('sim_mode', default_value='false'),
         DeclareLaunchArgument('image_topic', default_value=PythonExpression(["'/cameras/scene/image' if '", sim, "' == 'true' else '/camera/camera/color/image_raw'"])),
         Node(package='rd_face', executable='face', name='face', output='screen',
-             parameters=[os.path.join(share, 'config', 'face.yaml'),
+             parameters=[os.path.join(share, 'config', 'face.yaml'), *([switches] if switches else []),
                          {'image_topic': LaunchConfiguration('image_topic'),
                           'renderer': PythonExpression(["'headless' if '", sim, "' == 'true' else 'gl'"]),
                           'face_id_enabled': PythonExpression(["'", sim, "' != 'true'"]),

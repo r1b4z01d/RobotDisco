@@ -991,6 +991,24 @@ class RosBridge:
         r = self.stream_client.call(SetBool.Request(data=bool(on)))
         return {"success": r.success, "message": r.message}
 
+    def face_switch(self, name: str, on: bool | None = None) -> bool | None:
+        """An on / off parameter of the face node (rd_face/face_settings.py): read it, or with `on` set it first.
+        None = the face is not running."""
+        from rcl_interfaces.msg import Parameter, ParameterValue
+        from rcl_interfaces.srv import GetParameters, SetParameters
+        if getattr(self, "_face_clients", None) is None:
+            self._face_clients = (self.node.create_client(GetParameters, "/face/get_parameters", callback_group=self.cb),
+                                  self.node.create_client(SetParameters, "/face/set_parameters", callback_group=self.cb))
+        get, put = self._face_clients
+        if not get.wait_for_service(timeout_sec=1.0):
+            return None
+        if on is not None:
+            r = put.call(SetParameters.Request(parameters=[Parameter(name=name, value=ParameterValue(type=1, bool_value=bool(on)))]))
+            if not (r.results and r.results[0].successful):
+                raise RuntimeError(f"the face did not take {name}")
+        r = get.call(GetParameters.Request(names=[name]))
+        return bool(r.values[0].bool_value) if r.values and r.values[0].type == 1 else None
+
     def door_pass(self, on: bool | None = None) -> dict:
         """The door pass of rd_nav (doorways taken straight on): read it, or with `on` switch it for the session.
         {running, on}: running false = the landmark server is not there."""
