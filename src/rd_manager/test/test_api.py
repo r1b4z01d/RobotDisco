@@ -523,3 +523,17 @@ def test_one_halt_in_the_header(client):
     for r in (client.post("/api/halt"), client.post("/api/halt", json={})):
         assert r.status_code == 200 and r.json()["ok"] is False and "did not answer" in r.json()["error"]
     assert "nothing was stopped" in script
+
+
+def test_health_indicator(client):
+    """The header's health indicator and its list take the place of the banner with the raw error. Without ROS there
+    is no robot to ask: the supervisor's units are the list. The bar that is left is the arm guard's override."""
+    h = client.get("/api/health").json()
+    assert h["ros"] is False and h["guard"] == {"running": False, "locked": False}
+    assert [i["key"] for i in h["items"]] == ["services"] and h["level"] in ("ok", "warn", "bad")
+    index, script = client.get("/").text, client.get("/app.js").text
+    assert 'id="hdr-health"' in index and 'id="health-pop"' in index and 'id="arm-guard-stow"' not in index
+    assert 'class="guard-bar override"' in index                                  # the bar: only the override, in red
+    assert '"/api/health"' in script and "pollArmGuard" not in script
+    for do in ("stow", "override", "end_override"):
+        assert f"  {do}: async" in script, do

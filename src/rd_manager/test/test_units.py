@@ -386,3 +386,50 @@ def test_wled_brightness_is_kept_across_its_restarts(tmp_path):
     assert again.keep_brightness() is None                                       # not answering yet: tried again later
     fake.down = False
     assert again.keep_brightness() == 40
+
+
+# ---- the header's health indicator (rd_manager/health.py)
+def test_health_summary_in_plain_words():
+    from rd_manager.health import summarize
+    units = [{"name": n, "state": s} for n, s in (("rd_arm", "RUNNING"), ("rd_nav", "RUNNING"), ("rd_slam", "STOPPED"), ("plexamp", "STOPPED"))]
+    good = dict(arm_status={"robot_mode": "RUNNING", "safety_status": "NORMAL", "program_running": True, "message": "ok"}, joints=True,
+                guard={"running": True, "known": True, "locked": False, "override_s": 0, "note": ""}, hand={"alive": True},
+                battery={"present": True, "percentage": 0.62, "voltage": 38.1, "current": -2.0, "temperature": 30.0},
+                cameras=[{"name": "scene", "label": "Scene", "alive": True}], has_pose=True, services={"reachable": True, "services": units},
+                gps={"receiver": True, "fix": "none", "visible": 3})
+    h = summarize(**good)
+    assert h["level"] == "ok" and h["headline"] == "All good" and h["problems"] == 0
+    by = {i["key"]: i for i in h["items"]}
+    assert list(by) == ["drive", "arm", "hand", "battery", "cameras", "map", "services", "gps"]
+    assert by["gps"]["level"] == "off" and "normal indoors" in by["gps"]["text"]           # no fix indoors is not a problem
+    assert by["services"]["level"] == "ok" and "plexamp, rd_slam" in by["services"]["text"]    # stopped until wanted: not a fault
+    assert by["battery"]["text"] == "62%."
+    # the arm's control box off (2026-12-05): the raw exception is the detail, the text is plain, the way out is beside it
+    raw = 'arm position unknown ("ur_upper_arm_link" passed to lookupTransform argument source_frame does not exi)'
+    h = summarize(**{**good, "arm_status": {"success": False, "message": "timed out", "robot_mode": "", "safety_status": ""}, "joints": False,
+                     "guard": {"running": True, "known": False, "locked": True, "override_s": 0, "note": raw}, "hand": {"alive": False, "error": "no answer to the liveness probe"}})
+    by = {i["key"]: i for i in h["items"]}
+    assert h["level"] == "bad" and h["headline"] == "Base locked +2" and h["problems"] == 3
+    assert by["drive"]["text"].startswith("Locked: the arm's position is not known") and by["drive"]["detail"] == raw and "lookupTransform" not in by["drive"]["text"]
+    assert by["drive"]["actions"] == [{"label": "Drive anyway (10 min)", "do": "override"}]
+    assert by["arm"]["level"] == "bad" and "does not answer" in by["arm"]["text"] and by["arm"]["actions"][0]["do"] == "open:backdoor#arm"
+    assert by["hand"]["level"] == "bad" and by["hand"]["actions"][0]["do"] == "open:backdoor#hand"
+    # the arm out over the side: amber, with Stow beside it
+    by = {i["key"]: i for i in summarize(**{**good, "guard": {"running": True, "known": True, "locked": True, "part": "hand", "by_m": 0.12, "override_s": 0}})["items"]}
+    assert by["drive"]["level"] == "warn" and "the hand is 12 cm outside the base" in by["drive"]["text"] and by["drive"]["actions"][0] == {"label": "Stow arm", "do": "stow"}
+    # the override is a fault, whatever else is fine
+    h = summarize(**{**good, "guard": {"running": True, "known": True, "locked": False, "override_s": 425}})
+    assert h["level"] == "bad" and h["headline"] == "Arm guard overridden" and "7:05" in h["items"][0]["text"] and h["items"][0]["actions"] == [{"label": "End override", "do": "end_override"}]
+    # others: a protective stop, a low battery, a dead camera, a failed unit, mapping
+    by = {i["key"]: i for i in summarize(**{**good, "arm_status": {"robot_mode": "RUNNING", "safety_status": "PROTECTIVE_STOP"},
+                                             "battery": {"present": True, "percentage": 7.0, "current": 1.5}, "mapping": True,
+                                             "cameras": [{"name": "scene", "label": "Scene", "alive": True}, {"name": "side", "label": "Side", "alive": False, "topic": "/cameras/side/image"}],
+                                             "services": {"reachable": True, "services": units + [{"name": "rd_voice", "state": "FATAL"}]}})["items"]}
+    assert by["arm"]["level"] == "bad" and by["arm"]["text"].startswith("Protective stop")
+    assert by["battery"]["level"] == "bad" and "7%" in by["battery"]["text"] and "Charging" in by["battery"]["text"]
+    assert by["cameras"]["level"] == "warn" and by["cameras"]["text"] == "No pictures from: Side."
+    assert by["services"]["level"] == "bad" and by["services"]["text"] == "Failed: rd_voice."
+    assert by["map"]["level"] == "warn" and "Mapping" in by["map"]["text"]
+    # nothing to ask (the rig without ROS): no list of faults
+    assert summarize() == {"level": "off", "headline": "No robot", "problems": 0, "items": []}
+    assert summarize(arm_status={}, has_pose=None)["items"] == []                    # nothing heard from the arm yet: not "offline"

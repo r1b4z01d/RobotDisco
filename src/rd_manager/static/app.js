@@ -1236,34 +1236,79 @@ async function voiceEchoPoll() {
   if (Date.now() > voiceEcho.until) { clearInterval(voiceEcho.timer); voiceEcho.timer = null; return; }
   try { voiceEchoRender(await api("/api/voice")); } catch (e) { /* keep the last echo */ }
 }
-// ---- the arm guard: the base is locked while the arm or the hand is outside the footprint; the bar says so, on every tab
-async function pollArmGuard() {
-  if (document.hidden) return;
-  let g; try { g = await (await fetch("/api/arm/guard")).json(); } catch (e) { return; }
-  const bar = $("#arm-guard-bar"), over = (g.override_s || 0) > 0;
-  bar.hidden = !(g.running && (g.locked || over));
-  if (bar.hidden) return;
-  bar.classList.toggle("override", over);
-  $("#arm-guard-text").textContent = over
-    ? `Driving with the arm outside the footprint is allowed for ${Math.floor(g.override_s / 60)}:${String(g.override_s % 60).padStart(2, "0")} more.`
-    : g.known ? `Base locked: the ${g.part || "arm"} is ${Math.round((g.by_m || 0) * 100)} cm outside the footprint. A Go stows the arm first; the drive pad and the gamepad wait for it.`
-      : `Base locked: ${g.note || "the arm's position is not known"}.`;
-  $("#arm-guard-stow").hidden = over || !g.known;
-  $("#arm-guard-override").textContent = over ? "End override" : "Drive anyway (10 min)";
-  $("#arm-guard-override").dataset.on = over ? "0" : "1";
+// ---- the robot's health: one indicator in the header (green, amber, red) and the checklist behind it, in plain words
+// with the way to fix each thing beside it and the raw message one click further (/api/health, rd_manager/health.py).
+// A locked base used to be a bar with the raw error across every view; the bar is kept for the one state that has to
+// stay loud, the arm guard overridden.
+const health = { data: null, sig: "", open: false };
+const HEALTH_DO = {
+  stow: async () => { const r = await post("/api/arm/stow", {}); r.success ? ok(`arm: ${r.message}`) : err(`the arm was not stowed: ${r.message}`); },
+  override: async () => {
+    if (!confirm("Drive with the arm outside the footprint for ten minutes?\nThe planner does not know the arm is there: it can hit a wall.")) return;
+    const r = await post("/api/arm/drive_override", { on: true }); r.success ? ok(r.message) : err(r.message);
+  },
+  end_override: async () => { const r = await post("/api/arm/drive_override", { on: false }); r.success ? ok(r.message) : err(r.message); },
+};
+function healthOpenView(target) {                 // "backdoor#arm": the view, and the section of its page
+  const [view, section] = target.split("#");
+  if (view === "backdoor" && section) {
+    const fr = $("#backdoor-frame");
+    if (fr.getAttribute("src")) { try { fr.contentWindow.location.hash = "#" + section; } catch (e) { fr.src = "/backdoor/#" + section; } } else fr.src = "/backdoor/#" + section;
+  }
+  showView(view);
 }
-$("#arm-guard-stow").addEventListener("click", async (ev) => {
-  ev.target.disabled = true;
-  try { const r = await post("/api/arm/stow", {}); r.success ? ok(`arm: ${r.message}`) : err(`the arm was not stowed: ${r.message}`); } catch (e) { err(e); }
-  ev.target.disabled = false; pollArmGuard();
-});
-$("#arm-guard-override").addEventListener("click", async (ev) => {
-  const on = ev.target.dataset.on !== "0";
-  if (on && !confirm("Drive with the arm outside the footprint for ten minutes?\nThe planner does not know the arm is there: it can hit a wall.")) return;
-  try { const r = await post("/api/arm/drive_override", { on }); r.success ? ok(r.message) : err(r.message); } catch (e) { err(e); }
-  pollArmGuard();
-});
-setInterval(pollArmGuard, 2000); pollArmGuard();
+async function healthAct(act, btn) {
+  btn.disabled = true;
+  try {
+    if (act.do.startsWith("open:")) { healthToggle(false); healthOpenView(act.do.slice(5)); }
+    else if (HEALTH_DO[act.do]) await HEALTH_DO[act.do]();
+  } catch (e) { err(e); }
+  btn.disabled = false; pollHealth();
+}
+function healthRender(h) {
+  health.data = h;
+  const chip = $("#hdr-health");
+  chip.hidden = false; chip.className = "health-chip " + h.level;
+  $("#hdr-health-text").textContent = h.headline;
+  // the bar: only while the arm guard is overridden
+  const g = h.guard || {}, over = (g.override_s || 0) > 0, bar = $("#arm-guard-bar");
+  bar.hidden = !(g.running && over);
+  if (!bar.hidden) $("#arm-guard-text").textContent = `Arm guard overridden: the base can drive with the arm outside its footprint for ${Math.floor(g.override_s / 60)}:${String(g.override_s % 60).padStart(2, "0")} more. The planner does not know the arm is there.`;
+  if (!health.open) return;
+  const pop = $("#health-pop"), opened = new Set([...pop.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  const sig = JSON.stringify(h.items);
+  if (sig === health.sig) return;                  // nothing changed: an open detail and the focus stay as they are
+  health.sig = sig;
+  pop.replaceChildren(...(h.items.length ? h.items : [{ key: "none", name: "Robot", level: "off", text: "This console has no robot connected (no ROS).", detail: "", actions: [] }]).map((it) => {
+    const row = el("div", { class: "row " + it.level }, el("span", { class: "dot", title: { ok: "healthy", warn: "needs attention", bad: "fault", off: "off or not in use" }[it.level] }),
+      el("span", { class: "name" }, it.name), el("span", { class: "text" }, it.text));
+    if (it.actions.length) row.append(el("div", { class: "more" }, ...it.actions.map((a) => el("button", { class: "btn", onclick: (ev) => healthAct(a, ev.currentTarget) }, a.label))));
+    if (it.detail) { const d = el("details", { "data-key": it.key }, el("summary", {}, "Raw message"), el("pre", {}, it.detail)); d.open = opened.has(it.key); row.append(d); }
+    return row;
+  }));
+}
+function healthToggle(on) {
+  const pop = $("#health-pop"), chip = $("#hdr-health");
+  health.open = on == null ? !health.open : on;
+  pop.hidden = !health.open; chip.setAttribute("aria-expanded", String(health.open));
+  if (!health.open) return;
+  const r = chip.getBoundingClientRect();
+  pop.style.top = Math.round(r.bottom + 8) + "px";
+  pop.style.left = Math.max(12, Math.min(Math.round(r.left), window.innerWidth - Math.min(520, window.innerWidth - 24) - 12)) + "px";
+  health.sig = ""; if (health.data) healthRender(health.data);
+}
+async function pollHealth() {
+  if (document.hidden) return;
+  let h;
+  try { const r = await fetch("/api/health"); if (!r.ok) throw new Error("HTTP " + r.status); h = await r.json(); }
+  catch (e) { h = { level: "bad", headline: "Console not answering", items: [{ key: "console", name: "Console", level: "bad", text: "The robot's console does not answer: the robot is off, or this computer is off its network.", detail: String(e), actions: [] }], guard: {} }; }
+  healthRender(h);
+}
+$("#hdr-health").addEventListener("click", (ev) => { ev.stopPropagation(); healthToggle(); });
+document.addEventListener("click", (ev) => { if (health.open && !$("#health-pop").contains(ev.target)) healthToggle(false); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && health.open) healthToggle(false); });
+$("#arm-guard-override").addEventListener("click", async () => { try { await HEALTH_DO.end_override(); } catch (e) { err(e); } pollHealth(); });
+setInterval(pollHealth, 3000); pollHealth();
 
 // ---- the way in to the Backdoor (the dev tools page): a click on the "Robot Disco V5" title
 document.querySelector(".brand").addEventListener("click", () => showView("backdoor"));

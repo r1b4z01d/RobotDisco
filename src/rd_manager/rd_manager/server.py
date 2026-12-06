@@ -533,6 +533,40 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """Whether the arm is over the footprint and the base may drive (rd_base/arm_guard.py)."""
         return B.arm_guard_state() if B else {"running": False, "locked": False}
 
+    # ---- the header's health indicator and its checklist (rd_manager/health.py): one poll for the page, built from
+    # what the manager already knows. The two parts that cost a call (supervisor, the hand's probe) are asked at
+    # most every few seconds, however many consoles are open.
+    health_cache = {"sv": (0.0, None), "hand": (0.0, None)}
+
+    def _health_part(fn):
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001  a part that cannot be asked is left out of the list
+            return None
+
+    def _health_cached(key: str, fn, every: float):
+        t, val = health_cache[key]
+        if time.time() - t > every:
+            val = _health_part(fn)
+            health_cache[key] = (time.time(), val)
+        return val
+
+    @app.get("/api/health")
+    def api_health():
+        """{level: ok | warn | bad | off, headline, problems, items: [{key, name, level, text, detail, actions}], guard}:
+        the robot's state in plain words, for the header's indicator. `guard` is the arm guard as /api/arm/guard gives it."""
+        from .health import summarize
+        guard = _health_part(B.arm_guard_state) if B else None
+        out = summarize(
+            arm_status=(B.arm_status if B else None), joints=bool(B and any(k.startswith("ur_") for k in B.joints)), guard=guard,
+            hand=_health_cached("hand", api_hand, 8.0) if B else None,
+            battery=_health_part(api_battery) if B else None,
+            cameras=_health_part(lambda: api_cameras()["cameras"]) if B else None,
+            has_pose=(pose() is not None) if B else None, mapping=bool(state["mapping"]),
+            services=_health_cached("sv", sv.services, 5.0) if sv else None,
+            gps=_health_part(api_gps) if B else None)
+        return {**out, "guard": guard or {"running": False, "locked": False}, "ros": ros_up()}
+
     @app.post("/api/arm/stow")
     def api_arm_stow():
         """The arm to its travel pose, over the footprint: what a drive needs."""

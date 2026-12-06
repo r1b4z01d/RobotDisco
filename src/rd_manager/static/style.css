@@ -352,6 +352,31 @@ nav.views .nav-btn { white-space: nowrap; }
 .halt-btn.sent { background: var(--ok); border-color: var(--ok); }
 .halt-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .mapedit-bar { padding-left: 112px; }        /* the editor's bar starts right of HALT */
+/* the header's health indicator: one colour and a few words, the checklist under it on a click.
+   green = healthy, amber = needs attention, red = a fault, grey = off or not in use */
+.health-chip { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; max-width: 260px; padding: 4px 11px; font-size: 12px; font-weight: 600; color: var(--fg);
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.health-chip[hidden] { display: none; }
+.health-chip span { overflow: hidden; text-overflow: ellipsis; }
+.health-chip i, .health-pop .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #6b6b74; }
+.health-chip.ok i, .health-pop .ok .dot { background: #2fbf5b; }
+.health-chip.warn i, .health-pop .warn .dot { background: #ffb347; }
+.health-chip.bad i, .health-pop .bad .dot { background: #ff5c5c; }
+.health-chip.warn { border-color: #7a5a1c; } .health-chip.bad { border-color: #8a2a2a; background: #2a1414; }
+.health-chip:hover, .health-chip[aria-expanded=true] { border-color: var(--accent); }
+.health-pop { position: fixed; z-index: 65; width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 6px 0; }
+.health-pop[hidden] { display: none; }
+.health-pop .row { display: grid; grid-template-columns: 9px 78px 1fr; gap: 4px 10px; align-items: baseline; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.health-pop .row:first-child { border-top: 0; }
+.health-pop .dot { align-self: start; margin-top: 5px; }
+.health-pop .name { font-weight: 600; }
+.health-pop .off .name, .health-pop .off .text, .health-pop .ok .text { color: var(--muted); }
+.health-pop .more { grid-column: 3; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.health-pop .more .btn { padding: 4px 10px; font-size: 12px; }
+.health-pop details { grid-column: 3; font-size: 12px; color: var(--muted); }
+.health-pop details summary { cursor: pointer; width: max-content; }
+.health-pop details pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font: 11px/1.4 var(--mono); color: var(--fg); background: var(--bg); border-radius: 6px; padding: 6px 8px; }
 .guard-bar { display: flex; align-items: center; gap: 10px; padding: 5px 16px; font-size: 13px; background: #3a2c08; color: #f3d48a; border-bottom: 1px solid #6b5211; }
 .guard-bar[hidden] { display: none; }
 .guard-bar.override { background: #4a1414; color: #ffc9c9; border-bottom-color: #8a2a2a; }
