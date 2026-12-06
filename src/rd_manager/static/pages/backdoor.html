@@ -4,6 +4,14 @@
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #14161a; color: #e6e6e6; }
   main { padding: 16px; max-width: 1100px; }
+  /* switches: no box, the words are the switch, underlined while it is on (the box is still there for the keyboard, unseen) */
+  label.tog { position: relative; cursor: pointer; user-select: none; }
+  label.tog input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+  label.tog span { color: #9aa3ad; }
+  label.tog:hover span { color: #fff; }
+  label.tog input:checked + span { color: #e6e6e6; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  label.tog input:focus-visible + span { outline: 1px dotted #2f6fed; outline-offset: 3px; }
+  label.tog input:disabled + span { opacity: .5; cursor: default; }
   /* the menu down the left: one section of the page at a time */
   .shell { display: flex; gap: 14px; align-items: flex-start; }
   #menu { flex: 0 0 150px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
@@ -136,7 +144,7 @@
       <label title="How long Groove and Raise the roof go on when clicked. Default: about 10 and 6 seconds.">run length
         <select id="expr-run" onchange="exprRun(this)"><option value="">default</option><option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
       <span id="expr-beat" class="mono muted"></span>
-      <label><input type="checkbox" id="expr-beat-on" onchange="exprBeat(this)"> beat tracker</label>
+      <label class="tog"><input type="checkbox" id="expr-beat-on" onchange="exprBeat(this)"><span>beat tracker</span></label>
     </span></div>
   <div class="expr-cols">
     <div class="expr-group"><h4>Face <span id="expr-face-state" class="mono muted"></span></h4><table class="expr" id="expr-face"></table></div>
@@ -262,10 +270,11 @@ function exprRow(group, r) {
     : group === "panels" ? (r.thumb ? `<img src="/api/panels/expressions/${r.name}.png?scale=2" alt="">` : `<span class="glyph mono">.ılılı.</span>`)
     : `<span class="glyph">${r.glyph || "👋"}</span>`;
   // the description shows on hovering the row; a click on the picture plays it
-  const about = [r.what, r.auto ? "By itself: " + r.auto : "", r.toggle ? "Click the picture: on / off" : group === "tail" ? "Click the picture: the arm moves" : "Click the picture to play it"].filter(Boolean).join(". ");
-  // a switch for what it does by itself; the ones that go with music are one choice, so theirs is a radio button
-  const sw = r.enabled == null ? "" : `<label><input type="${r.radio ? "radio" : "checkbox"}"${r.radio ? ` name="expr-radio-${r.radio}"` : ""} id="expr-on-${group}-${r.name}"${r.enabled ? " checked" : ""} onchange="exprEnable('${group}', '${r.name}', this)" aria-label="${r.label || r.name}: does it by itself"></label>`;
-  return `<tr id="expr-row-${group}-${r.name}" title="${about}"><td class="thumb"><button class="pic" id="expr-go-${group}-${r.name}" onclick="exprTrigger('${group}', '${r.name}', this)">${pic}</button></td><td class="nm">${r.label}</td><td>${sw}</td></tr>`;
+  const about = [r.what, r.auto ? "By itself: " + r.auto : "", r.toggle ? "Click the picture: on / off" : group === "tail" ? "Click the picture: the arm moves" : "Click the picture to play it", r.enabled == null ? "" : "Click the name: by itself, on / off (underlined: on)"].filter(Boolean).join(". ");
+  // the name is the switch for what it does by itself: click it, and it is underlined while that is on (no box to
+  // see: label.tog). The ones that go with music are one choice, so theirs is a radio button underneath
+  const nm = r.enabled == null ? r.label : `<label class="tog"><input type="${r.radio ? "radio" : "checkbox"}"${r.radio ? ` name="expr-radio-${r.radio}"` : ""} id="expr-on-${group}-${r.name}"${r.enabled ? " checked" : ""} onchange="exprEnable('${group}', '${r.name}', this)" aria-label="${r.label || r.name}: does it by itself"><span>${r.label}</span></label>`;
+  return `<tr id="expr-row-${group}-${r.name}" title="${about}"><td class="thumb"><button class="pic" id="expr-go-${group}-${r.name}" onclick="exprTrigger('${group}', '${r.name}', this)">${pic}</button></td><td class="nm">${nm}</td></tr>`;
 }
 let exprBuilt = false;
 const exprByName = (a, b) => (a.label || a.name).localeCompare(b.label || b.name, undefined, { sensitivity: "base" });      // every list in alphabetical order

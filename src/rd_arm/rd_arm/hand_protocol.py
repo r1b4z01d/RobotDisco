@@ -84,6 +84,21 @@ def curls_spread_to_offsets(curls, spread) -> list[float]:
     return out
 
 
+def shape_to_offsets(shape) -> list[float]:
+    """A gesture's hand shape (rd_arm/gestures.py) with a sideways part -> 8 per-servo offsets (deg): eight numbers
+    are the four curls and each finger's sideways swing (-1 to 1); twelve add how far each finger goes on from there
+    towards the firmware's widest spread (0 to 1, SPREAD_POSE)."""
+    shape = [float(v) for v in shape]
+    if len(shape) not in (8, 12):
+        raise ValueError(f"a hand shape with a sideways part is 8 or 12 numbers, got {len(shape)}")
+    out = flex_abduct_to_offsets(shape[:4], shape[4:8])
+    for i, f in enumerate(FINGER_ORDER):
+        s = clamp01(shape[8 + i]) if len(shape) == 12 else 0.0
+        for servo in FINGER_TO_SERVO[f]:
+            out[servo] += s * (SPREAD_POSE[servo] - out[servo])
+    return out
+
+
 def flex_abduct_to_offsets(flex, abduct) -> list[float]:
     """Per-finger flex [0,1] and abduction [-1,1] -> 8 per-servo offsets (deg). v1's amazing_hand_client.
 

@@ -394,7 +394,7 @@ def test_expressions(client, tmp_path):
     assert {r["name"] for r in panels if r.get("radio") == "music"} == {"sound", "tree", "disco"}
     assert all(r["auto"] for r in panels if r["enabled"] is not None)
     # the tail: the wave (with its switch) and the arm's gestures, which only go on a click
-    assert [r["name"] for r in tail] == ["wave", "palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
+    assert [r["name"] for r in tail] == ["wave", "receive", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
     assert tail[0]["enabled"] is True and all(r["enabled"] is None and r["glyph"] and r["what"] for r in tail[1:]) and d["tail"]["last"] is None
     # the beat tracker: on to start with, nothing heard of it here; its switch is kept
     assert d["beat"] == {"enabled": True, "running": False, "bpm": None, "listening": ""}

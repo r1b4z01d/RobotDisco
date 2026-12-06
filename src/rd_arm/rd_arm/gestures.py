@@ -1,6 +1,6 @@
 """The tail's gestures: what the arm and hand do to say something. ROS-free; the wave server plays them.
 
-    palm_up       the hand held out flat, palm up
+    receive       the hand held out flat, palm up; it closes on what is put in it
     raise_roof    palm up, pushed up and down
     thumbs_up     a fist with the thumb up
     point         the index finger out, pointing a bearing ("point:-45" = 45 degrees to its right; forward without)
@@ -52,6 +52,10 @@ OPEN, FIST = (0.0, 0.0, 0.0, 0.0), (1.0, 1.0, 1.0, 1.0)
 # spread gesture (hand_protocol.SPREAD_SIGN). It was +1 at first, a guess.
 THUMB_SIDE = -1.0
 OPEN_THUMB_OUT = OPEN + (0.0, 0.0, 0.0, THUMB_SIDE)
+# Twelve numbers: after those eight, how far each finger goes on towards the widest the hand's firmware spreads it
+# (0 to 1; hand_protocol.SPREAD_POSE, 47 degrees). Raise the roof: the thumb all the way out, the hand flat (Bryan,
+# 2026-12-05).
+OPEN_THUMB_FLAT = OPEN + (0.0, 0.0, 0.0, 0.0) + (0.0, 0.0, 0.0, 1.0)
 THUMB_OUT, INDEX_OUT = (1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, THUMB_SIDE), (0.0, 1.0, 1.0, 1.0)
 COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0))      # zero to three fingers up: the thumb stays in (Bryan, 2026-12-05: "only do 1-3")
 
@@ -61,7 +65,10 @@ POSES = {
     "roof_high":    [2.299, -1.362, -0.859, -0.920, 0.843, 0.785],     # ... and 10 cm higher
     "hand_up":      [4.389, -1.444, 0.548, -0.675, 1.571, 1.108],      # hand upright over the body, palm to the front
     "thumb_up":     [4.494, -1.431, 0.299, 0.008, 2.160, 2.712],        # the open thumb pointing straight up
-    "fist_out":     [2.000, -1.758, -0.229, -1.154, 1.142, 0.0],        # hand level over the middle of the body, fingers (knuckles) to the front, the palm up and to the left
+    "five_low":     [4.389, -1.592, 0.924, -0.903, 1.571, 1.108],      # hand_up 6 cm lower: the high five waits here, with room to go up
+    # the fist with its palm down (Bryan, 2026-12-05; it was turned 45 degrees off palm up before). Palm down the hand
+    # hangs 1 cm lower, so it is 6 cm further back than it was, clear of the lidar
+    "fist_out":     [2.143, -1.551, -0.480, -1.110, 0.999, -2.357],        # hand level over the middle of the body, fingers (knuckles) to the front, the palm up and to the left
     "point_out":    [1.232, -1.362, -0.241, -1.538, 1.910, 0.0],        # the same over the rear deck: what turns round the column to point
 }
 POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the level hand straight ahead: the hand turns with it
@@ -73,6 +80,7 @@ POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the 
 #   ("sway", amplitude[6], period, cycles)   swing about where it is, a sine eased in and out
 #   ("nudge", offset[6], seconds)       out to where it is + offset and back, once (a sway goes both ways: the raised
 #                                       hand tipped forward comes down towards the lidar)
+#   ("touch", seconds[, newtons])       (newtons: felt at this force and not the wave server's touch_force)
 #   ("touch", seconds)                  wait until somebody touches the hand, at most this long; what follows is only
 #                                       done if somebody did
 MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (the recorded wave: 0.45) and in a sway
@@ -86,6 +94,9 @@ MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (t
 # SWAY_ACCEL: the sways without music ask 6 rad/s2; at 6 a sway at 130 BPM and faster had to take four beats,
 # which did not look like keeping time ("not really tracking", Bryan's first try). 10 is a quarter of what the
 # UR's own joint moves allow.
+FIVE_UP = (0.0, 0.148, -0.376, 0.228, 0.0, 0.0)      # five_low to hand_up: 6 cm straight up, the hand as it was
+GRIP = (0.85, 0.85, 0.85, 0.7)           # closed on something put in the hand: not a full fist, which strains at what is in the way
+RECEIVE_FORCE = 1.5                      # N: about 150 g laid in the hand, or a lighter thing pressed into it (at rest the sensor wanders 0.4)
 SWAY_ACCEL, SWAY_LEAST = 10.0, 0.5       # rad/s2, and the least share of a sway's size
 # Raise the roof is a push up on every beat: at two beats to a push it "looks like 1/2 the speed" (Bryan, on the
 # arm at 125 BPM). A push a beat is a small one (4 cm of its 10 at 125 BPM, 6 at 100), so it may be harder and
@@ -93,10 +104,13 @@ SWAY_ACCEL, SWAY_LEAST = 10.0, 0.5       # rad/s2, and the least share of a sway
 ROOF_ACCEL, ROOF_LEAST = 16.0, 0.3
 BPM_RANGE = (40.0, 240.0)
 GESTURES = {
-    "palm_up": dict(label="Palm up", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for five seconds",
-                    steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("hold", 5.0)]),
+    # Bryan, 2026-12-05: "palm up should rename to receive and hand should close when it detects something is placed
+    # in it". What is put in it is felt as weight on the force sensor; the hand then stays closed on it
+    "receive": dict(label="Receive", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for ten seconds; put something in it and it closes on it",
+                    keep_hand=True,
+                    steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("touch", 10.0, RECEIVE_FORCE), ("hand", GRIP), ("hold", 1.5)]),
     "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up over the robot, pushed up and down, in time with the music when it has a steady beat",
-                       steps=[("hand", OPEN), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4, ROOF_ACCEL, ROOF_LEAST), ("hold", 0.3)]),      # 10 cm up and down
+                       steps=[("hand", OPEN_THUMB_FLAT), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4, ROOF_ACCEL, ROOF_LEAST), ("hold", 0.3)]),      # 10 cm up and down
     # no lift in it: up there the arm is nearly straight, and 3 cm of height is half a radian of elbow
     "thumbs_up": dict(label="Thumbs up", glyph="\U0001F44D", what="a fist with the thumb up, held for three seconds",
                       steps=[("hand", THUMB_OUT), ("go", "thumb_up", MOVE), ("hold", 3.0), ("hand", OPEN)]),
@@ -105,9 +119,10 @@ GESTURES = {
     "fist_bump": dict(label="Fist bump", glyph="\U0001F91C", what="holds a fist out over the robot for ten seconds; bump it and the fingers burst open",
                       steps=[("hand", FIST), ("go", "fist_out", MOVE), ("touch", 10.0), ("hand", OPEN), ("nudge", (0.0, 0.08, 0.0, 0.0, 0.0, 0.0), 0.8), ("hold", 0.6)]),       # 7 cm back
     # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
-    "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it tips towards your hand",
-                      # touched, it leans into the other hand and comes back (Bryan, 2026-12-05; it gave way backwards before)
-                      steps=[("hand", OPEN_THUMB_OUT), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, 0.25, 0.0, 0.0), 0.8), ("hold", 0.3)]),     # the fingertips 7 cm towards it
+    "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it goes up",
+                      # touched, the hand goes straight up and comes back (Bryan, 2026-12-05: "instead of pushing back move
+                      # up"). hand_up is as high as the arm reaches with the hand upright, so it waits 6 cm under it
+                      steps=[("hand", OPEN_THUMB_OUT), ("go", "five_low", MOVE), ("touch", 10.0), ("nudge", FIVE_UP, 0.8), ("hold", 0.3)]),     # 6 cm up
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, in time with the music when it has a steady beat",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
     "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to three",
@@ -277,7 +292,7 @@ def _nudge(q0, offset, seconds: float) -> list:
 def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says what it does
     """A gesture ready to run: {name, label, pre_hand, start, segments: [{q: [[6]..] at RATE, hand: [(t, curls)],
     touch: seconds or 0, needs_touch: bool, on_beat: seconds from its start to the moment that should fall on a
-    beat (only in a sway timed to the music)}], mirror: the fingers are the camera's while it plays, beat: the
+    beat (only in a sway timed to the music)}], keep_hand: touched, the fingers stay as the gesture left them, mirror: the fingers are the camera's while it plays, beat: the
     seconds one sway takes when it was timed to the music (`bpm`, see beat_sway), else None}. ValueError for an
     unknown gesture or a bad argument."""
     name, arg = split(motion)
@@ -357,6 +372,7 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             seg["q"] += _nudge(q, step[1], float(step[2]))
         elif kind == "touch":
             seg["touch"] = float(step[1])
+            seg["touch_force"] = float(step[2]) if len(step) > 2 else None
             segments.append(seg)
             after_touch = True
             seg = {"q": [list(q)], "hand": [], "touch": 0.0, "needs_touch": True}
@@ -365,7 +381,8 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
     if seg is not None and (len(seg["q"]) > 1 or seg["hand"] or not after_touch):
         segments.append(seg)
     g = GESTURES[name]
-    return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments, "mirror": name == "mirror", "beat": beat}
+    return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments, "mirror": name == "mirror", "beat": beat,
+            "keep_hand": bool(g.get("keep_hand"))}
 
 
 def seconds(compiled: dict) -> float:

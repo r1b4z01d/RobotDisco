@@ -341,21 +341,31 @@ class TestArm(unittest.TestCase):
             pushed.append(time.monotonic() + 1.6)             # after the sensor's reading at rest has been taken
 
         def burst():
-            if pushed and time.monotonic() > pushed[0]:
-                pushed[0] = float('inf')
-                for _ in range(400):                          # a burst: the sensor's own (zero) samples are among them
-                    m = WrenchStamped()
-                    m.wrench.force.x = 25.0
-                    wrench.publish(m)
+            # the force sensor, which the simulator's does not stand in for (it says NaN, and the wave server passes
+            # those over): nothing on it, and for 0.6 s a push, as long as a hand's
+            for _ in range(5):
+                m = WrenchStamped()
+                m.wrench.force.x = 25.0 if pushed and pushed[0] < time.monotonic() < pushed[0] + 0.6 else 0.0
+                wrench.publish(m)
             return False
         timer = self.node.create_timer(0.02, burst)
         t0 = time.monotonic()
         msg, phases, curls, low, bad = self._gesture('fist_bump', on_waiting=push)
-        self.node.destroy_timer(timer)
         self.assertIn('waiting', phases)
-        self.assertIn('touched', msg)
-        self.assertLess(time.monotonic() - t0, 18.0, 'it waited the whole ten seconds: the touch was not felt')
+        self.assertIn('fist_bump, touched', msg)             # not "nobody touched it"
+        self.assertLess(time.monotonic() - t0, 12.0, 'it waited the whole ten seconds: the touch was not felt')
         self.assertEqual(curls[0], (1.0, 1.0, 1.0, 1.0))
+        self.assertEqual(bad, 0)
+        # 3b. receive: the palm held out; something laid in it and the hand closes on it and stays closed (that it is
+        # felt at less force than a slap is test_gestures': the simulator's own zero samples thin a small force out)
+        t0 = time.monotonic()
+        del pushed[:]
+        msg, phases, curls, low, bad = self._gesture('receive', on_waiting=push)
+        self.node.destroy_timer(timer)
+        self.assertIn('something was put in the hand', msg)
+        self.assertLess(time.monotonic() - t0, 12.0, 'it waited the whole ten seconds: what was put in the hand was not felt')
+        self.assertEqual(curls[0], (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(curls[-1], tuple(round(v, 2) for v in gestures.GRIP), 'the hand did not stay closed on it')
         self.assertEqual(bad, 0)
         # 4. nobody there: an unknown gesture and a bad argument are refused in words, and nothing moves
         q0 = self.joints()

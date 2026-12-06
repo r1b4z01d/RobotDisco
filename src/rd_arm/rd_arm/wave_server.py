@@ -46,7 +46,7 @@ from rd_interfaces.action import Wave
 from rd_interfaces.srv import ArmPower
 
 from . import gestures, motions
-from .hand_protocol import flex_abduct_to_offsets
+from .hand_protocol import shape_to_offsets
 from .moveit_client import JOINT_NAMES, MoveItClient, trajectory_msg
 from .retrace import Trail, hand_at, path_length, way_home
 
@@ -98,6 +98,7 @@ class WaveServer(Node):
         self.declare_parameter("beat_arm_lag", 0.05)        # s, until learnt
         self.declare_parameter("beat_trim", 0.0)            # s by eye: positive = the swings come later (ros2 param set /wave_server beat_trim 0.05)
         self._lags = [float(self.get_parameter("beat_start_lag").value), float(self.get_parameter("beat_arm_lag").value)]
+        self._hand_keep = False                              # ... unless it closed on something it was given (receive)
         self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
         # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
         # stream's: no gesture, and above all no finger command into somebody's grasp. Only gestures and waves ask this
@@ -332,9 +333,9 @@ class WaveServer(Node):
             self._set_wiggle(False)
             if self._mirror_on:
                 self._mirror(False)
-            if self._hand_set:
+            if self._hand_set and not self._hand_keep:
                 self._curls(gestures.OPEN)
-                self._hand_set = False
+            self._hand_set = self._hand_keep = False
             with self._lock:
                 self._active = None
         result.success = ok
@@ -360,11 +361,11 @@ class WaveServer(Node):
     # ---- the tail's gestures (rd_arm/gestures.py)
     def _curls(self, shape):
         """A hand shape of a gesture: four curls go out as curls; with the fingers' sideways swings as well (eight
-        numbers) it goes out as servo angles, which is the only way the hand node takes a swing."""
+        numbers, or twelve) it goes out as servo angles, which is the only way the hand node takes a swing."""
         self._hand_set = True
         shape = [float(v) for v in shape]
-        if len(shape) == 8:
-            self.offsets_pub.publish(Float32MultiArray(data=flex_abduct_to_offsets(shape[:4], shape[4:])))
+        if len(shape) != 4:
+            self.offsets_pub.publish(Float32MultiArray(data=shape_to_offsets(shape)))
         else:
             self.curls_pub.publish(Float32MultiArray(data=shape))
 
@@ -410,13 +411,15 @@ class WaveServer(Node):
                     return f"{g['name']} would hit: {hit}"
         return ""
 
-    def _wait_touch(self, seconds: float, cancelled, handle, frac: float) -> tuple[bool, str]:
-        """Wait until the force at the flange leaves what it is at rest by touch_force: (touched, note)."""
+    def _wait_touch(self, seconds: float, cancelled, handle, frac: float, force=None) -> tuple[bool, str]:
+        """Wait until the force at the flange leaves what it is at rest by touch_force (or `force`): (touched, note)."""
         g = lambda n: self.get_parameter(n).value      # noqa: E731
         seen = []
 
         def on_wrench(m: WrenchStamped):
             f = m.wrench.force
+            if not (math.isfinite(f.x) and math.isfinite(f.y) and math.isfinite(f.z)):
+                return                 # the simulator's sensor says NaN: one of those in a mean and nothing is ever felt
             seen.append((time.monotonic(), (f.x, f.y, f.z)))
             del seen[:-400]
         sub = self.create_subscription(WrenchStamped, str(g("wrench_topic")), on_wrench,
@@ -424,7 +427,7 @@ class WaveServer(Node):
         try:
             t0 = time.monotonic()
             settle = float(g("touch_settle"))
-            rest = None
+            rest, most, need = None, 0.0, float(force or g("touch_force"))
             while time.monotonic() - t0 < seconds:
                 if cancelled():
                     return False, "cancelled"
@@ -438,13 +441,17 @@ class WaveServer(Node):
                         rest = np.mean(np.array(at_rest), axis=0)
                 elif rest is not None:
                     last = [f for t, f in list(seen) if t >= now - 0.03]         # a 30 ms mean: one noisy sample is not a touch
-                    if len(last) >= 2 and float(np.linalg.norm(np.mean(np.array(last), axis=0) - rest)) > float(g("touch_force")):
+                    felt = float(np.linalg.norm(np.mean(np.array(last), axis=0) - rest)) if len(last) >= 2 else 0.0
+                    most = max(most, felt)
+                    if felt > need:
+                        self.get_logger().info(f"touch: felt {felt:.1f} N ({need:g} N counts)")
                         return True, "touched"
                 time.sleep(0.01)
             if rest is None:
                 while time.monotonic() - t0 < seconds and not cancelled():
                     time.sleep(0.05)
                 return False, "no force sensor to feel a touch with"
+            self.get_logger().info(f"touch: none; the most felt was {most:.1f} N ({need:g} N counts), {len(seen)} readings kept")
             return False, "nobody touched it"
         finally:
             self.destroy_subscription(sub)
@@ -532,7 +539,7 @@ class WaveServer(Node):
                     self._curls(c)
             done += length
             if seg["touch"]:
-                touched, note = self._wait_touch(seg["touch"], cancelled, handle, 0.1 + 0.8 * done / total)
+                touched, note = self._wait_touch(seg["touch"], cancelled, handle, 0.1 + 0.8 * done / total, seg.get("touch_force"))
                 if note == "cancelled":
                     return False, "cancelled", note
                 done += seg["touch"]
@@ -602,7 +609,11 @@ class WaveServer(Node):
                 self._mirror(False)
             if not ok:
                 return False, "cancelled" if cancelled() else msg
-            self._curls(gestures.OPEN)
+            if g["keep_hand"] and touch == "touched":
+                self._hand_keep, touch = True, "something was put in the hand, which stays closed on it"
+            else:
+                self._curls(gestures.OPEN)
+                touch = "nothing was put in the hand" if g["keep_hand"] and touch == "nobody touched it" else touch
             q, capped, said = [], 0, g["name"] + (f", {touch}" if touch else "") + (f", a sway every {g['beat']:.2f} s to the music's {bpm:.0f} BPM" if g["beat"] else "")
         else:
             q, capped = motions.cap_steps(m["q"], float(self.get_parameter("max_dq").value))

@@ -33,7 +33,7 @@ def test_the_hand_is_held_out_over_the_body():
     """Bryan's first idea was "hold the hand out over the bot with the palm up": the keep-out is the robot's actual
     size since 2026-12-05, and palm up, the fist and the raised hand are over the body's top, not behind it."""
     (x0, x1), (y0, y1), _ = G.BODY[0]
-    for pose in ("palm_up", "fist_out", "hand_up", "thumb_up", "roof_low", "roof_high"):
+    for pose in ("palm_up", "fist_out", "hand_up", "five_low", "thumb_up", "roof_low", "roof_high"):
         hand = G.hand_points(G.POSES[pose])
         assert x0 < hand[:, 0].mean() < x1 and y0 < hand[:, 1].min() and hand[:, 1].max() < y1, pose
     middle = G.hand_points(G.POSES["palm_up"]).mean(axis=0)
@@ -111,16 +111,20 @@ def test_the_fingers():
     # counting goes to three: the thumb stays in until the hand opens at the end
     assert [h for seg in G.compile("count")["segments"] for _, h in seg["hand"]] == hands and len(G.COUNTS) == 4
     assert G.compile("thumbs_up")["pre_hand"] == G.THUMB_OUT and G.compile("point")["pre_hand"] == G.INDEX_OUT
-    assert G.compile("palm_up")["pre_hand"] == G.OPEN
+    assert G.compile("receive")["pre_hand"] == G.OPEN
     # the thumb of the thumbs-up points straight up
     thumb = np.array([0.62, 0.23, 0.75]) / np.linalg.norm([0.62, 0.23, 0.75])
     assert (G.tool_pose(G.POSES["thumb_up"])[1] @ thumb)[2] > 0.99
     # palm up: the palm's normal is up and the hand lies level
     r = G.tool_pose(G.POSES["palm_up"])[1]
     assert r[2, 0] > 0.99 and abs(r[2, 2]) < 0.02
-    # the high five's hand is upright with its palm to the front
-    r = G.tool_pose(G.POSES["hand_up"])[1]
-    assert r[2, 2] > 0.99 and r[0, 0] > 0.99
+    # the high five's hand is upright with its palm to the front, where it waits and at the top of its lift
+    for pose in ("hand_up", "five_low"):
+        r = G.tool_pose(G.POSES[pose])[1]
+        assert r[2, 2] > 0.99 and r[0, 0] > 0.99
+    # the fist bump's fist is level, knuckles to the front, palm down
+    r = G.tool_pose(G.POSES["fist_out"])[1]
+    assert r[2, 0] < -0.99 and r[0, 2] > 0.99
 
 
 def test_waiting_for_a_touch():
@@ -131,12 +135,16 @@ def test_waiting_for_a_touch():
         tips = np.array([G.tool_pose(q)[0] + G.tool_pose(q)[1] @ np.array([0, 0, 0.2]) for q in back])
         if name == "fist_bump":
             assert tips[:, 0].min() < tips[0, 0] - 0.05 and tips[:, 0].max() < tips[0, 0] + 0.005      # it gives way backwards, never forwards
-        else:                                    # the high five tips towards the other hand (the way its palm faces), never away
-            palm = G.tool_pose(back[0])[1] @ np.array([1.0, 0, 0])
-            along = (tips - tips[0]) @ palm
-            assert 0.05 < along.max() < 0.09 and along.min() > -0.005 and np.allclose(back[-1], back[0])
-            assert all(G.check(q)["near_body"] == 0 and G.check(q)["in_keepout"] == 0 for q in back[::4])
-    assert all(not s["touch"] and not s["needs_touch"] for n in ("palm_up", "groove", "count") for s in G.compile(n)["segments"])
+        else:                                    # the high five goes straight up, to where the raised hand is, and comes back
+            moved = tips - tips[0]
+            assert 0.055 < moved[:, 2].max() < 0.065 and moved[:, 2].min() > -0.001 and np.abs(moved[:, :2]).max() < 0.005
+            assert np.allclose(back[-1], back[0]) and np.allclose(back[int(np.argmax(tips[:, 2]))], G.POSES["hand_up"], atol=0.01)
+        assert all(G.check(q)["near_body"] == 0 and G.check(q)["in_keepout"] == 0 for q in back[::4]), name
+    # receive: the hand closes on what is put in it, felt at less force than a slap, and stays closed
+    first, after = G.compile("receive")["segments"]
+    assert first["touch"] == 10.0 and first["touch_force"] == G.RECEIVE_FORCE < 4.0 and after["needs_touch"] and after["hand"] == [(0.0, G.GRIP)]
+    assert G.compile("receive")["keep_hand"] and not G.compile("fist_bump")["keep_hand"] and G.compile("fist_bump")["segments"][0]["touch_force"] is None
+    assert all(not s["touch"] and not s["needs_touch"] for n in ("groove", "count") for s in G.compile(n)["segments"])
 
 
 def test_mirror_only_holds_the_hand_up():
@@ -150,7 +158,7 @@ def test_mirror_only_holds_the_hand_up():
 
 def test_the_page_gets_every_gesture():
     d = G.describe()
-    assert [g["name"] for g in d] == G.names() == ["palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
+    assert [g["name"] for g in d] == G.names() == ["receive", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
     assert all(g["label"] and g["glyph"] and g["what"] for g in d)
     assert G.known("point:30") and G.known("count") and not G.known("wave") and G.split("point:-45") == ("point", "-45")
 
@@ -189,8 +197,13 @@ def test_the_thumb_is_swung_out_for_thumbs_up_and_high_five():
     for name in G.names():
         c = G.compile(name)
         shapes = [c["pre_hand"]] + [h for seg in c["segments"] for _, h in seg["hand"]]
-        assert all(len(h) in (4, 8) for h in shapes), name
-        assert all(len(h) == 4 for h in shapes) or name in ("thumbs_up", "high_five"), name
+        assert all(len(h) in (4, 8, 12) for h in shapes), name
+        assert all(len(h) == 4 for h in shapes) or name in ("thumbs_up", "high_five", "raise_roof"), name
+    # raise the roof: the thumb all the way out, flat with the hand, as far as the firmware's own spread takes it
+    from rd_arm.hand_protocol import SPREAD_POSE, curls_to_offsets, flex_abduct_to_offsets, shape_to_offsets
+    flat = shape_to_offsets(G.compile("raise_roof")["pre_hand"])
+    assert G.compile("raise_roof")["pre_hand"] == G.OPEN_THUMB_FLAT and flat[:6] == curls_to_offsets(G.OPEN)[:6] and tuple(flat[6:]) == SPREAD_POSE[6:] == (-90.0, -4.0)
+    assert shape_to_offsets(G.THUMB_OUT) == flex_abduct_to_offsets(G.THUMB_OUT[:4], G.THUMB_OUT[4:])
 
 
 def test_groove_and_raise_the_roof_keep_time_with_the_music():
@@ -236,6 +249,6 @@ def test_groove_and_raise_the_roof_keep_time_with_the_music():
             with pytest.raises(ValueError):
                 G.compile(f"{name}:{bad}")
     # the other gestures do not sway and take no notice
-    assert G.compile("palm_up", 120)["segments"] == G.compile("palm_up")["segments"] and G.compile("palm_up", 120)["beat"] is None
+    assert G.compile("receive", 120)["segments"] == G.compile("receive")["segments"] and G.compile("receive", 120)["beat"] is None
     amp, period, cycles = G.beat_sway((0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8, 120)
     assert period == 1.0 and cycles == 10 and G.SWAY_LEAST <= amp[4] / 0.22 <= 1.0

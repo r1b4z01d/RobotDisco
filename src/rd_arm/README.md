@@ -22,7 +22,7 @@ ros2 service call /arm/stream std_srvs/srv/SetBool "{data: true}"  # then /arm/t
 | `config/keepout.yaml` | the boxes the Wave server adds to the planning scene: the body and the lidar on it at their real size plus 3 cm (until 2026-12-05 one box to 1.43 m: v1's rule, nothing passes above the body) | `ur_motion.py` stage orders |
 | `rd_arm/arm_power.py` | `ArmPower` service: dashboard power-up / protective-stop + fault recovery / power-off, then the driver's `resend_robot_program`. It does not set the tool voltage: PolyScope keeps the hand's 12 V (`robot.yaml arm.tool_voltage` is 12, never 24) | `ur_power.py`, `ur_dashboard.py`, eval_hw's startup |
 | `rd_arm/wave_server.py` | `Wave` action: MoveIt plan to the recording's first sample, the samples as one trajectory at `speed_scale` with the finger wiggle, MoveIt plan back to `home` / `start` / `none` | `ur_motion.py` (servoJ) |
-| `rd_arm/gestures.py` | the tail's gestures (palm up, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses with the hand over the robot; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`); Groove and Raise the roof sway on the music's beat (`/audio/beat`, rd_audio's `tempo.py`): two beats to a Groove sway from 90 to 180 BPM and a Raise the roof push on every beat up to about 145, started so that the hand is at an end of its swing on a beat; both take a run length (`groove:30`), which the console's Expressions header sends; the wave server learns from each such sway how far the arm runs behind and allows for it (`beat_trim` adjusts by eye) | new |
+| `rd_arm/gestures.py` | the tail's gestures (receive, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses with the hand over the robot; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`); Groove and Raise the roof sway on the music's beat (`/audio/beat`, rd_audio's `tempo.py`): two beats to a Groove sway from 90 to 180 BPM and a Raise the roof push on every beat up to about 145, started so that the hand is at an end of its swing on a beat; both take a run length (`groove:30`), which the console's Expressions header sends; the wave server learns from each such sway how far the arm runs behind and allows for it (`beat_trim` adjusts by eye) | new |
 | `rd_arm/mirror.py`, `hand_pose.py`, `hand_tracker_worker.py` | the mirror: `/mirror/enable` starts MediaPipe's hand landmarker in its own venv, feeds it the camera's picture and sends the four curls of the nearest hand to `/hand/curls` | new |
 | `rd_arm/hand_node.py` + `hand_link.py` + `hand_protocol.py` | the hand over UDP with the liveness probe; `/hand/curls`, `/hand/offsets`, `/hand/state`, open / close / wiggle services | `amazing_hand_client.py`, `hand_wiggle.py` |
 | `rd_arm/stream.py` | 50 Hz streaming on `forward_position_controller`: IK once per new target (`/compute_ik`), per-tick step cap, branch-flip rejection; `/arm/stream` switches controllers | `rtde_arm.py`'s servoJ thread |
@@ -62,9 +62,11 @@ the controller as one trajectory, MoveIt plans back. Three things are added:
   here for room: one that brings the hand within 8 cm of the body is thrown away.
 - **The fingers.** `/hand/curls` is set before the arm leaves and at the times the gesture names; the hand is opened
   again when it ends, however it ends.
-- **A touch.** The fist bump and the high five hold the hand out for ten seconds (phase `waiting`) and feel for a
-  touch: the force at the flange leaving its value at rest by `touch_force` (4 N; at rest it wanders 0.4 N). Touched,
-  the fist gives way backwards and the high five's hand tips towards the other hand; not touched, the arm just goes back.
+- **A touch.** The fist bump, the high five and receive hold the hand out for ten seconds (phase `waiting`) and feel
+  for a touch: the force at the flange leaving its value at rest by `touch_force` (4 N; at rest it wanders 0.4 N).
+  Touched, the fist gives way backwards and the high five's hand goes 6 cm straight up; not touched, the arm just goes
+  back. Receive feels for less (1.5 N: what is laid in the palm), closes the hand on it and leaves it closed when the
+  gesture ends. A wait that ends logs the most it felt (`touch: none; the most felt was ...`), to set the forces by.
 
 The hand is held out over the robot's own body, 0.9 to 1.25 m above `base_link` (the chassis top is at 0.8 m, the
 lidar on it reaches 0.92 m): palm up, the fist and the raised hand are over the middle of the top. Everything stays
