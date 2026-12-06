@@ -34,4 +34,6 @@ while True:
     if 1 <= data[0] <= len(names):
         hands = [{"score": 0.97, "side": "Right", "points": hand_shapes.hand(hand_shapes.SHAPES[names[data[0] - 1]], centre=(w / 2, h * 0.7))},
                  {"score": 0.95, "side": "Left", "points": hand_shapes.hand(hand_shapes.SHAPES["open"], scale=0.4, centre=(w / 5, h / 2))}]     # someone further off
+    elif data[0] == 100:                         # an open hand with its fingers spread wide
+        hands = [{"score": 0.97, "side": "Right", "points": hand_shapes.hand(hand_shapes.SHAPES["open"], centre=(w / 2, h * 0.7), spread=26.0, thumb_out=50.0)}]
     print(json.dumps({"hands": hands, "ms": 1.0}), flush=True)

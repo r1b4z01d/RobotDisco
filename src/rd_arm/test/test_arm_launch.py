@@ -407,11 +407,11 @@ class TestArm(unittest.TestCase):
         t0 = [None]
 
         def show():
-            # once the arm is up: a fist for 2.5 s, a thumbs up for 2.5 s, then nobody
+            # once the arm is up: a fist for 2.5 s, a thumbs up for 2.5 s, an open hand spread wide for 2.5 s, then nobody
             if t0[0] is None and 'moving' in phases_now:
                 t0[0] = time.monotonic()
             t = time.monotonic() - t0[0] if t0[0] else -1.0
-            code = 0 if t < 0 else 2 if t < 2.5 else 3 if t < 5.0 else 0
+            code = 0 if t < 0 else 2 if t < 2.5 else 3 if t < 5.0 else 100 if t < 7.5 else 0
             m = Image(height=48, width=64, encoding='bgr8', step=64 * 3)
             m.data = bytes([code]) * (64 * 48 * 3)
             cam.publish(m)
@@ -419,16 +419,23 @@ class TestArm(unittest.TestCase):
         timer = self.node.create_timer(0.1, show)
         curls = []
         sub = self.node.create_subscription(Float32MultiArray, '/hand/curls', lambda m: curls.append(tuple(round(float(v), 2) for v in m.data)), 10)
-        fut = self.wave.send_goal_async(Wave.Goal(motion='mirror:9', return_to='start', speed_scale=1.0), feedback_callback=lambda fb: phases_now.append(fb.feedback.phase))
+        angles = []
+        sub2 = self.node.create_subscription(Float32MultiArray, '/hand/offsets', lambda m: angles.append([round(float(v), 1) for v in m.data]), 10)
+        fut = self.wave.send_goal_async(Wave.Goal(motion='mirror:12', return_to='start', speed_scale=1.0), feedback_callback=lambda fb: phases_now.append(fb.feedback.phase))
         self.wait_for(fut.done, 30, 'mirror goal response')
         self.assertTrue(fut.result().accepted)
         res = fut.result().get_result_async()
         self.wait_for(res.done, 90, 'the mirror to finish')
         self.node.destroy_timer(timer)
         self.node.destroy_subscription(sub)
+        self.node.destroy_subscription(sub2)
         r = res.result()
         self.assertEqual(r.status, GoalStatus.STATUS_SUCCEEDED, r.result.message)
         self.assertIn('mirror', r.result.message)
+        # the spread hand: the fingers open and swung apart, as servo angles (curls cannot say sideways)
+        from rd_arm.hand_protocol import flex_abduct_to_offsets, spread_to_abduct
+        self.assertIn([round(v, 1) for v in flex_abduct_to_offsets([0, 0, 0, 0], spread_to_abduct([1, 0, 1, 1]))], angles, angles[-3:])
+        self.assertTrue(any(s['on'] and s.get('spread') == [1.0, 0.0, 1.0, 1.0] for s in states), states)
         seen = [c for i, c in enumerate(curls) if i == 0 or curls[i - 1] != c]
         whole = [c for c in seen if all(v in (0.0, 1.0) for v in c)]              # the smoothed steps between them left out
         self.assertEqual([c for i, c in enumerate(whole) if i == 0 or whole[i - 1] != c],

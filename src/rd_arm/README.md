@@ -84,7 +84,7 @@ run on the arm, 2026-12-05: palm up came out palm down); `gestures.py` `HAND_YAW
 stream to the arm without the planner: neither box holds them back.
 
 No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to
-it. The hand's fingers are four: counting goes to four.
+it. Counting goes to three: the thumb is not counted.
 
 ### Mirror
 

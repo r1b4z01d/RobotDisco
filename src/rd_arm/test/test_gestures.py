@@ -79,7 +79,7 @@ def test_pointing_any_bearing():
         assert r["in_keepout"] == 0 and r["near_body"] == 0 and r["outside_footprint"] < 0.19, (b, r)
     assert G.compile("point")["start"] == G.compile("point:0")["start"] == G.POSES["point_out"]
     assert G.point_pose(400) == G.point_pose(180)                                 # clamped, never a turn and a bit
-    for bad in ("point:left", "count:0", "count:5", "count:x", "thumbs_up:3", "nod", "", "mirror:2", "mirror:500", "mirror:nan", "mirror:long"):
+    for bad in ("point:left", "count:0", "count:4", "count:x", "thumbs_up:3", "nod", "", "mirror:2", "mirror:500", "mirror:nan", "mirror:long"):
         with pytest.raises(ValueError):
             G.compile(bad)
 
@@ -108,7 +108,8 @@ def test_the_fingers():
     assert c["pre_hand"] == G.FIST and hands == [G.COUNTS[1], G.COUNTS[2], G.COUNTS[3], G.OPEN]
     times = [t for seg in c["segments"] for t, _ in seg["hand"]]
     assert times == sorted(times) and times[1] - times[0] == pytest.approx(0.9)
-    assert [h for seg in G.compile("count")["segments"] for _, h in seg["hand"]][-2] == G.OPEN == G.COUNTS[4]
+    # counting goes to three: the thumb stays in until the hand opens at the end
+    assert [h for seg in G.compile("count")["segments"] for _, h in seg["hand"]] == hands and len(G.COUNTS) == 4
     assert G.compile("thumbs_up")["pre_hand"] == G.THUMB_OUT and G.compile("point")["pre_hand"] == G.INDEX_OUT
     assert G.compile("palm_up")["pre_hand"] == G.OPEN
     # the thumb of the thumbs-up points straight up

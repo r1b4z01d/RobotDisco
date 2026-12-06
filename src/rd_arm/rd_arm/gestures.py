@@ -8,7 +8,7 @@
     high_five     the open hand held up until somebody slaps it
     groove        the raised hand sways from side to side
 Groove and Raise the roof sway in time with the music when a tempo is known (beat_sway).
-    count         a fist, and a finger more at a time ("count:2" stops at two; the hand has four fingers)
+    count         a fist, and a finger more at a time, to three ("count:2" stops at two; the thumb is not counted)
 
 A gesture is a list of steps (GESTURES) between a few arm poses (POSES). compile() turns it into what the wave server
 runs: the pose to plan to first, and then segments, each a joint trajectory sampled at RATE with the fingers' changes
@@ -48,10 +48,12 @@ OPEN, FIST = (0.0, 0.0, 0.0, 0.0), (1.0, 1.0, 1.0, 1.0)
 # A hand shape is four curls, or eight numbers: the four curls and then each finger's sideways swing, -1 to 1 (the
 # mechanism's 20 degrees each way). For the thumbs up and the high five the thumb is swung out to the side (Bryan,
 # 2026-12-05: straight, it stands in front of the palm).
-THUMB_SIDE = 1.0                         # the thumb's swing away from the fingers, as far as it goes
+# the thumb's swing away from the fingers, as far as it goes: negative on this (right) hand, as in its firmware's own
+# spread gesture (hand_protocol.SPREAD_SIGN). It was +1 at first, a guess.
+THUMB_SIDE = -1.0
 OPEN_THUMB_OUT = OPEN + (0.0, 0.0, 0.0, THUMB_SIDE)
 THUMB_OUT, INDEX_OUT = (1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, THUMB_SIDE), (0.0, 1.0, 1.0, 1.0)
-COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0), OPEN)      # zero to four fingers up
+COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0))      # zero to three fingers up: the thumb stays in (Bryan, 2026-12-05: "only do 1-3")
 
 POSES = {
     "palm_up":      [2.000, -1.760, -0.380, -1.002, 1.142, 0.785],     # hand flat over the middle of the body, palm up, fingers forward
@@ -107,13 +109,13 @@ GESTURES = {
                       steps=[("hand", OPEN_THUMB_OUT), ("go", "hand_up", MOVE), ("touch", 10.0), ("nudge", (0.0, 0.0, 0.0, -0.25, 0.0, 0.0), 0.8), ("hold", 0.3)]),     # the fingertips 7 cm back
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, in time with the music when it has a steady beat",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
-    "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to four",
+    "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to three",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
     # the arm only holds the hand up: the fingers are the camera's (rd_arm/mirror.py), switched on by the wave server
     "mirror": dict(label="Mirror", glyph="\U0001FA9E", what="holds the hand up for half a minute and copies the fingers of a hand held up to the camera",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE)]),                         # the hold is added by compile()
 }
-ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 4",
+ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 3",
             "mirror": "for how many seconds, 5 to 120", "groove": "for how many seconds, 3 to 120", "raise_roof": "for how many seconds, 3 to 120"}
 SWAYING = ("groove", "raise_roof")         # the two that go on as long as asked (the console's run length)
 MIRROR_SEC = 30.0
@@ -289,11 +291,11 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             raise ValueError(f"point: {arg!r} is not a bearing in degrees") from None
     elif name == "count":
         try:
-            n = int(arg) if arg else 4
+            n = int(arg) if arg else len(COUNTS) - 1
         except ValueError:
             raise ValueError(f"count: {arg!r} is not a number") from None
-        if not 1 <= n <= 4:
-            raise ValueError("count: the hand has four fingers, so 1 to 4")
+        if not 1 <= n < len(COUNTS):
+            raise ValueError("count: 1 to 3 (the thumb is not counted)")
         for i in range(1, n + 1):
             steps += [("hand", COUNTS[i]), ("hold", 0.9)]
         steps += [("hold", 1.2), ("hand", OPEN)]

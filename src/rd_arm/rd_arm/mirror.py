@@ -1,8 +1,9 @@
 """Mirror: the camera watches a person's hand and the robot's hand copies its fingers.
 
     /mirror/enable  std_srvs/SetBool   on: start the hand tracker and copy; off: stop, and open the hand
-    /mirror/state   std_msgs/String    JSON {on, hand, curls, fps, note} once a second while it is on
+    /mirror/state   std_msgs/String    JSON {on, hand, curls, spread, fps, note} once a second while it is on
     /hand/curls     out                the four curls, when a finger has moved
+    /hand/offsets   out                the servo angles instead, while a finger is spread sideways (curls cannot say that)
 
 Nothing runs while it is off: no camera subscription, no tracker. Switched on, the tracker (hand_tracker_worker.py,
 MediaPipe's hand landmarker in its own venv) is started and fed the camera's colour picture, the newest one each time
@@ -33,6 +34,7 @@ from std_msgs.msg import Float32MultiArray, String
 from std_srvs.srv import SetBool
 
 from . import hand_pose
+from .hand_protocol import flex_abduct_to_offsets, spread_to_abduct
 
 OPEN = [0.0, 0.0, 0.0, 0.0]
 
@@ -61,6 +63,7 @@ class HandMirror(Node):
         self.declare_parameter("start_timeout", 20.0)    # the tracker's first start loads its model
         self.cb = ReentrantCallbackGroup()
         self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 10)
+        self.offsets_pub = self.create_publisher(Float32MultiArray, "/hand/offsets", 10)
         self.state_pub = self.create_publisher(String, "/mirror/state", 10)
         self.create_service(SetBool, "/mirror/enable", self.on_enable, callback_group=self.cb)
         self._lock = threading.Lock()
@@ -146,7 +149,7 @@ class HandMirror(Node):
             self.thread.join(timeout=3.0)
         self.thread = None
         self.curls_pub.publish(Float32MultiArray(data=OPEN))
-        self._state = {"on": False, "hand": False, "curls": OPEN, "fps": 0.0, "note": why}
+        self._state = {"on": False, "hand": False, "curls": OPEN, "spread": OPEN, "fps": 0.0, "note": why}
         self.state_pub.publish(String(data=json.dumps(self._state)))
         self.get_logger().info(f"mirror off: {why}")
 
@@ -164,7 +167,7 @@ class HandMirror(Node):
         self._have.set()
 
     def run(self, proc):
-        steady = hand_pose.Steady()
+        steady, steady_spread = hand_pose.Steady(), hand_pose.Steady()
         period = 1.0 / max(1.0, float(self.get_parameter("rate_hz").value))
         lost_sec = float(self.get_parameter("lost_sec").value)
         last_hand = last_frame = time.monotonic()
@@ -200,18 +203,23 @@ class HandMirror(Node):
             now = time.monotonic()
             if hand is not None:
                 try:
-                    send = steady.update(hand_pose.finger_curls(hand["points"]))
+                    curls = hand_pose.finger_curls(hand["points"])
+                    moved = [steady.update(curls), steady_spread.update(hand_pose.finger_spread(hand["points"], curls))]
                 except ValueError:
-                    send = None
+                    moved = [None, None]
                 last_hand, opened = now, False
-                if send is not None:
-                    self.curls_pub.publish(Float32MultiArray(data=send))
+                if moved[0] is not None or moved[1] is not None:
+                    if any(steady_spread.sent or OPEN):      # a finger out sideways: only servo angles can say that
+                        self.offsets_pub.publish(Float32MultiArray(data=flex_abduct_to_offsets(steady.sent, spread_to_abduct(steady_spread.sent))))
+                    else:
+                        self.curls_pub.publish(Float32MultiArray(data=steady.sent))
             elif not opened and now - last_hand > lost_sec:
                 opened = True
                 steady.reset()
+                steady_spread.reset()
                 self.curls_pub.publish(Float32MultiArray(data=OPEN))
             times = [t for t in times if t > now - 2.0] + [now]
-            self._state = {"on": True, "hand": hand is not None, "curls": steady.sent or OPEN, "fps": round(len(times) / 2.0, 1),
+            self._state = {"on": True, "hand": hand is not None, "curls": steady.sent or OPEN, "spread": steady_spread.sent or OPEN, "fps": round(len(times) / 2.0, 1),
                            "note": "" if hand is not None else "no hand in view (hold one up within about 1.3 m of the camera)"}
             spare = period - (time.monotonic() - t0)
             if spare > 0:

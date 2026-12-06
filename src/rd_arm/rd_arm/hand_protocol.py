@@ -51,6 +51,20 @@ def curls_to_offsets(curls) -> list[float]:
 ABDUCT_MAX_DEG = 20.0      # the sideways spread per finger, +-20 deg (the mechanism's limit)
 
 
+# Which way a finger's sideways swing spreads the hand, [index, middle, pinky, thumb]. From the hand's own firmware
+# (Amazing_Hand_Demo.ino, Side = 1: a right hand), whose SpreadHand swings the index one way (+) and the ring and the
+# thumb the other (-), the middle staying where it is. Its middle entry is the way towards the index.
+SPREAD_SIGN = (1.0, 1.0, -1.0, -1.0)
+
+
+def spread_to_abduct(spread) -> list[float]:
+    """How far each finger is spread away from the others, 0 to 1 ([index, middle, third, thumb]; the middle's is
+    towards the index) -> the hand's abductions, -1 to 1."""
+    if len(spread) != 4:
+        raise ValueError(f"need 4 spreads, got {len(spread)}")
+    return [max(-1.0, min(1.0, float(v))) * sign for v, sign in zip(spread, SPREAD_SIGN)]
+
+
 def flex_abduct_to_offsets(flex, abduct) -> list[float]:
     """Per-finger flex [0,1] and abduction [-1,1] -> 8 per-servo offsets (deg). v1's amazing_hand_client.
 

@@ -1,4 +1,5 @@
-"""A person's hand as the camera's hand tracker gives it (21 landmarks) to the four curls of the robot's hand.
+"""A person's hand as the camera's hand tracker gives it (21 landmarks) to the four curls of the robot's hand, and
+how far its fingers are spread.
 
 The tracker (rd_arm/hand_tracker_worker.py: MediaPipe's hand landmarker) names 21 points on a hand: the wrist (0), the
 thumb (1 to 4) and four fingers of four points each, knuckle to tip (index 5-8, middle 9-12, ring 13-16, little
@@ -22,6 +23,10 @@ FINGERS = {"index": (5, 6, 7, 8), "middle": (9, 10, 11, 12), "ring": (13, 14, 15
 STRAIGHT, BENT = 60.0, 170.0              # degrees a finger's bones turn through: open at and under, closed at and over
 THUMB_STRAIGHT, THUMB_BENT = 40.0, 90.0   # the thumb's two joints
 THUMB_FAR, THUMB_NEAR = 1.7, 1.1          # its tip from the little finger's knuckle, in palm widths: out, tucked in
+# sideways: degrees a finger stands off the middle finger in the palm's plane, fingers together and spread wide
+INDEX_TOGETHER, INDEX_WIDE = 6.0, 20.0
+THIRD_TOGETHER, THIRD_WIDE = 9.0, 26.0    # the ring and little fingers' mean
+THUMB_ALONGSIDE, THUMB_OUT = 32.0, 58.0   # the thumb off the index finger's side of the palm
 MIN_SCORE = 0.5
 MIN_PALM = 0.035                          # of the picture's width: a smaller hand is too far off to read the fingers of
 
@@ -48,6 +53,36 @@ def finger_curls(points) -> list:
     thumb_turned = _angle(p[2] - p[1], p[3] - p[2]) + _angle(p[3] - p[2], p[4] - p[3])
     thumb = 0.5 * _ramp(thumb_turned, THUMB_STRAIGHT, THUMB_BENT) + 0.5 * (1.0 - _ramp(float(np.linalg.norm(p[4] - p[17])) / palm, THUMB_NEAR, THUMB_FAR))
     return [round(bend["index"], 3), round(bend["middle"], 3), round(0.5 * (bend["ring"] + bend["little"]), 3), round(thumb, 3)]
+
+
+def finger_spread(points, curls=None) -> list:
+    """21 landmarks to how far the robot hand's fingers should be spread, 0 (together) to 1 (wide): [index, middle,
+    third, thumb]. The middle finger is what the others are measured from, so its own is 0. A finger's direction is
+    its first bone's, laid in the palm's plane (up the hand, and across it from the little finger's knuckle to the
+    index finger's), so it reads the same for either hand and however the hand is turned. A curled finger points out
+    of that plane and its sideways angle means nothing: with `curls` (finger_curls of the same hand) a finger's
+    spread fades out as it curls."""
+    p = np.asarray(points, dtype=float)
+    if p.shape != (21, 3) or not np.isfinite(p).all():
+        raise ValueError("a hand is 21 points of x, y, z")
+    up = p[9] - p[0]
+    up = up / (float(np.linalg.norm(up)) or 1e-9)
+    across = p[5] - p[17]
+    across = across - float(np.dot(across, up)) * up
+    across = across / (float(np.linalg.norm(across)) or 1e-9)
+
+    def side(name: str) -> float:                # degrees towards the index finger's side
+        a, b = FINGERS[name][:2]
+        d = p[b] - p[a]
+        return math.degrees(math.atan2(float(np.dot(d, across)), max(1e-9, float(np.dot(d, up)))))
+    middle = side("middle")
+    index = _ramp(side("index") - middle, INDEX_TOGETHER, INDEX_WIDE)
+    third = _ramp(middle - 0.5 * (side("ring") + side("little")), THIRD_TOGETHER, THIRD_WIDE)
+    thumb = _ramp(_angle(p[3] - p[2], p[5] - p[0]), THUMB_ALONGSIDE, THUMB_OUT)
+    out = [index, 0.0, third, thumb]
+    if curls is not None:
+        out = [v * (1.0 - _ramp(float(c), 0.2, 0.6)) for v, c in zip(out, curls)]
+    return [round(v, 3) for v in out]
 
 
 def palm_width(points) -> float:
