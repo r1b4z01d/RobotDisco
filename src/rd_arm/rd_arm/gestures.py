@@ -65,7 +65,11 @@ POSES = {
     "roof_high":    [2.299, -1.362, -0.859, -0.920, 0.843, 0.785],     # ... and 10 cm higher
     "hand_up":      [4.389, -1.444, 0.548, -0.675, 1.571, 1.108],      # hand upright over the body, palm to the front
     "thumb_up":     [4.494, -1.431, 0.299, 0.008, 2.160, 2.712],        # the open thumb pointing straight up
-    "five_low":     [4.389, -1.592, 0.924, -0.903, 1.571, 1.108],      # hand_up 6 cm lower: the high five waits here, with room to go up
+    # where the high five waits: hand_up 5 cm further back and 2 cm lower. hand_up itself has no room: 4 cm higher is
+    # the end of the arm's reach, and 2 cm lower MoveIt has the forearm in the chassis's keep-out (the first five_low,
+    # 6 cm straight under hand_up, was refused on the robot: this file's points do not stand for the links' width).
+    # Further back there is room above: from here 6 cm straight up
+    "five_low":     [4.343, -1.630, 0.822, -0.763, 1.571, 1.154],
     # the fist with its palm down (Bryan, 2026-12-05; it was turned 45 degrees off palm up before). Palm down the hand
     # hangs 1 cm lower, so it is 6 cm further back than it was, clear of the lidar
     "fist_out":     [2.143, -1.551, -0.480, -1.110, 0.999, -2.357],        # hand level over the middle of the body, fingers (knuckles) to the front, the palm up and to the left
@@ -94,7 +98,7 @@ MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (t
 # SWAY_ACCEL: the sways without music ask 6 rad/s2; at 6 a sway at 130 BPM and faster had to take four beats,
 # which did not look like keeping time ("not really tracking", Bryan's first try). 10 is a quarter of what the
 # UR's own joint moves allow.
-FIVE_UP = (0.0, 0.148, -0.376, 0.228, 0.0, 0.0)      # five_low to hand_up: 6 cm straight up, the hand as it was
+FIVE_UP = (0.0, 0.211, -0.493, 0.282, 0.0, 0.0)      # from five_low 6 cm straight up, the hand as it was (the elbow ends 0.33 off straight)
 GRIP = (0.85, 0.85, 0.85, 0.7)           # closed on something put in the hand: not a full fist, which strains at what is in the way
 RECEIVE_FORCE = 1.5                      # N: about 150 g laid in the hand, or a lighter thing pressed into it (at rest the sensor wanders 0.4)
 SWAY_ACCEL, SWAY_LEAST = 10.0, 0.5       # rad/s2, and the least share of a sway's size
@@ -121,8 +125,8 @@ GESTURES = {
     # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
     "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it goes up",
                       # touched, the hand goes straight up and comes back (Bryan, 2026-12-05: "instead of pushing back move
-                      # up"). hand_up is as high as the arm reaches with the hand upright, so it waits 6 cm under it
-                      steps=[("hand", OPEN_THUMB_OUT), ("go", "five_low", MOVE), ("touch", 10.0), ("nudge", FIVE_UP, 0.8), ("hold", 0.3)]),     # 6 cm up
+                      # up")
+                      steps=[("hand", OPEN_THUMB_OUT), ("go", "five_low", MOVE), ("touch", 10.0), ("nudge", FIVE_UP, 1.2), ("hold", 0.3)]),     # 6 cm up
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, in time with the music when it has a steady beat",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
     "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to three",

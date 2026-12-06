@@ -135,10 +135,11 @@ def test_waiting_for_a_touch():
         tips = np.array([G.tool_pose(q)[0] + G.tool_pose(q)[1] @ np.array([0, 0, 0.2]) for q in back])
         if name == "fist_bump":
             assert tips[:, 0].min() < tips[0, 0] - 0.05 and tips[:, 0].max() < tips[0, 0] + 0.005      # it gives way backwards, never forwards
-        else:                                    # the high five goes straight up, to where the raised hand is, and comes back
+        else:                                    # the high five goes straight up and comes back, the hand upright all the way
             moved = tips - tips[0]
             assert 0.055 < moved[:, 2].max() < 0.065 and moved[:, 2].min() > -0.001 and np.abs(moved[:, :2]).max() < 0.005
-            assert np.allclose(back[-1], back[0]) and np.allclose(back[int(np.argmax(tips[:, 2]))], G.POSES["hand_up"], atol=0.01)
+            assert np.allclose(back[-1], back[0]) and all(G.tool_pose(q)[1][2, 2] > 0.999 for q in back[::4])
+            assert min(q[2] for q in back) > 0.3 and np.abs(np.diff(back, axis=0)).max() * G.RATE < 1.5      # short of straight; no joint over 1.5 rad/s
         assert all(G.check(q)["near_body"] == 0 and G.check(q)["in_keepout"] == 0 for q in back[::4]), name
     # receive: the hand closes on what is put in it, felt at less force than a slap, and stays closed
     first, after = G.compile("receive")["segments"]

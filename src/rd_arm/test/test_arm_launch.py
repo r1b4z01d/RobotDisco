@@ -367,6 +367,26 @@ class TestArm(unittest.TestCase):
         self.assertEqual(curls[0], (0.0, 0.0, 0.0, 0.0))
         self.assertEqual(curls[-1], tuple(round(v, 2) for v in gestures.GRIP), 'the hand did not stay closed on it')
         self.assertEqual(bad, 0)
+        # 3c. MoveIt finds nothing in the way of any gesture, as the wave server asks it before the arm leaves (the
+        # high five's first lower pose passed this file's point model and was refused on the robot: the forearm)
+        from moveit_msgs.msg import RobotState
+        from moveit_msgs.srv import GetStateValidity
+        from sensor_msgs.msg import JointState as Joints
+        validity = self.node.create_client(GetStateValidity, '/check_state_validity')
+        for name in gestures.names():
+            for seg in gestures.compile(name)['segments']:
+                for q in seg['q'][::10] + [seg['q'][-1]]:
+                    req = GetStateValidity.Request(group_name='ur_manipulator')
+                    req.robot_state = RobotState(joint_state=Joints(name=UR, position=[float(v) for v in q]))
+                    r = self.call(validity, req)
+                    self.assertTrue(r.valid, f'{name} would hit: ' + ', '.join(sorted({c.contact_body_1 + ' and ' + c.contact_body_2 for c in r.contacts})))
+        # 3d. a high five: slapped, the hand goes up and comes back
+        timer = self.node.create_timer(0.02, burst)
+        del pushed[:]
+        msg, phases, curls, low, bad = self._gesture('high_five', on_waiting=push)
+        self.node.destroy_timer(timer)
+        self.assertIn('high_five, touched', msg)
+        self.assertEqual(bad, 0)
         # 4. nobody there: an unknown gesture and a bad argument are refused in words, and nothing moves
         q0 = self.joints()
         for motion in ('count:9', 'point:left'):
