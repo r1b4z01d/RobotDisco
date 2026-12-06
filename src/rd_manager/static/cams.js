@@ -27,9 +27,12 @@
     const st = document.createElement("style"); st.textContent = STYLE; document.head.appendChild(st);
     const strip = document.createElement("div"); strip.id = "cams"; strip.style.top = top + "px"; view.appendChild(strip);
     const figs = {}; let cams = [];
-    // the manager keeps a hidden tab's iframe alive: with no size we are not on screen, so drop the
-    // streams (8 open streams across two hidden-or-not pages would exhaust the connection pool)
-    const onScreen = () => window.innerWidth > 0 && window.innerHeight > 0 && (!enabled || enabled());
+    // the manager keeps a hidden tab's iframe alive: then we are not on screen, so drop the streams (8 open
+    // streams across two hidden-or-not pages exhaust the six connections a browser gives one robot, and every
+    // other request of the console waits behind them). Chromium leaves a hidden frame its last size, so the
+    // frame's own box in the console is asked: none while its view is hidden.
+    const framed = () => { try { return !window.frameElement || window.frameElement.getClientRects().length > 0; } catch (e) { return true; } };
+    const onScreen = () => window.innerWidth > 0 && window.innerHeight > 0 && framed() && (!enabled || enabled());
     let shown = onScreen();
     setInterval(() => { const now = onScreen(); if (now !== shown) { shown = now; for (const n of Object.keys(figs)) apply(n); } }, 1000);
     const load = (k, dflt) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? dflt; } catch (e) { return dflt; } };

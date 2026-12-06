@@ -307,7 +307,7 @@ async function loadRoutes() {
   if (d.routes.includes(cur)) s.value = cur;
 }
 let simBadge = "";
-const onScreen = () => window.innerWidth > 0 && window.innerHeight > 0;   // false inside a hidden manager tab
+const onScreen = () => window.innerWidth > 0 && window.innerHeight > 0 && (() => { try { return !window.frameElement || window.frameElement.getClientRects().length > 0; } catch (e) { return true; } })();   // false inside a hidden manager tab (Chromium leaves a hidden frame its size: its box in the console is asked)
 let halted = false;
 async function reloadMap() {
   MAP = await fetch("/api/map").then(r => r.json());

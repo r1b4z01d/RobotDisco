@@ -52,13 +52,20 @@
   });
 
   // ---- cameras --------------------------------------------------------------------------------
+  // Inside the console this page stays alive while another view is up: with no size it is not on screen. Its
+  // three camera streams and the event stream are four of the six connections a browser gives one robot, so
+  // they are closed then; left open they starve every other request of the console, a HALT among them.
+  const onScreen = () => window.innerWidth > 0 && window.innerHeight > 0 && (() => { try { return !window.frameElement || window.frameElement.getClientRects().length > 0; } catch (e) { return true; } })();   // Chromium leaves a hidden frame its size: its box in the console is asked
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";   // a new picture ends a stream
+  const feeds = [];
   function setupCams() {
     $$(".cam").forEach(fig => {
       const name = fig.dataset.cam, img = $("img", fig), url = config.cams[name];
       if (!url) { fig.classList.add("hidden-cam"); return; }
       fig.classList.remove("hidden-cam");
       let holding = false, rawTimer = null;
-      const load = () => { img.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(); };
+      const load = () => { if (onScreen()) img.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(); };
+      feeds.push({ load, drop: () => { img.src = BLANK; } });
       img.addEventListener("error", () => { if (holding) return; fig.classList.add("dead"); setTimeout(load, 3000); });
       img.addEventListener("load", () => { fig.classList.remove("dead"); if (holding) rawTimer = setTimeout(rawFrame, 150); });
       load();
@@ -293,14 +300,23 @@
   });
 
   // ---- connection -----------------------------------------------------------------------------
+  let es = null;
   function connect() {
-    const es = new EventSource("/api/teleop/events");
+    if (es || !onScreen()) return;
+    es = new EventSource("/api/teleop/events");
     es.addEventListener("state", ev => { lastStateAt = Date.now(); try { render(JSON.parse(ev.data)); } catch (e) { /* ignore */ } });
     es.addEventListener("log", ev => { try { appendLog(JSON.parse(ev.data)); } catch (e) { /* ignore */ } });
     es.onopen = () => pill("#pill-sync", "link ok", "ok");
     es.onerror = () => pill("#pill-sync", "link lost — retrying", "bad");
   }
-  setInterval(() => { if (lastStateAt && Date.now() - lastStateAt > 4000) pill("#pill-sync", "no state 4 s", "warn"); }, 2000);
+  setInterval(() => { if (es && lastStateAt && Date.now() - lastStateAt > 4000) pill("#pill-sync", "no state 4 s", "warn"); }, 2000);
+  let shown = onScreen();
+  setInterval(() => {                       // off screen: the streams closed; back on screen: opened again
+    const now = onScreen(); if (now === shown) return;
+    shown = now;
+    if (now) { feeds.forEach(f => f.load()); connect(); }
+    else { feeds.forEach(f => f.drop()); if (es) { es.close(); es = null; } }
+  }, 1000);
 
   fetch("/api/teleop/config").then(r => r.json()).then(c => {
     config = c;

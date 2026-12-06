@@ -487,3 +487,15 @@ def test_wled_section(client):
         assert part in page, part
     assert client.get("/api/wled").json() == {"configured": False, "reachable": False}
     assert client.post("/api/wled", json={"brightness": 40}).status_code == 503
+
+
+def test_hidden_views_close_their_streams(client):
+    """A view left open behind another keeps its page alive. Its camera streams (and the teleop page's event stream)
+    are closed then: left open, the Live and Teleop views together hold more than the six connections a browser
+    gives one robot and every other request of the console waits, a HALT among them. Chromium leaves a hidden frame
+    its last size, so each of these pages asks its own frame's box in the console."""
+    for path in ("/static/cams.js", "/static/pages/map3d.html", "/static/pages/live.html", "/static/pages/robot/robot.js"):
+        text = client.get(path).text
+        assert "window.frameElement.getClientRects().length > 0" in text and "onScreen" in text, path
+    teleop = client.get("/static/pages/robot/robot.js").text
+    assert "feeds.forEach(f => f.drop())" in teleop and "es.close()" in teleop
