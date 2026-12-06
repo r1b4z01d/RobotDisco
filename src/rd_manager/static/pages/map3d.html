@@ -41,7 +41,7 @@
   /* floating tool bar inside the 3D viewport (orbit / nav goal / initial pose; cone in the simulator) */
   #toolbar { position: absolute; right: 10px; top: 8px; z-index: 2; display: flex; gap: 6px; padding: 4px; background: rgba(0,0,0,.6); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(4px); }
   #toolbar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #presets { justify-content: flex-start; gap: 6px; margin: 2px 0 8px; }
+  #presets { justify-content: flex-start; gap: 6px; margin: 8px 0 2px; }
   #presets button { padding: 3px 10px; font-size: 12px; }
   #presets button.on { border-color: var(--ok); color: var(--fg); box-shadow: inset 0 -2px 0 var(--ok); }
   #status:empty { display: none; }
@@ -78,12 +78,6 @@
 <div id="app">
   <div id="side">
     <h2>3D</h2>
-    <!-- three sets of the layers below, for three jobs; each presses the switches it names, the rest stay as they are -->
-    <div class="row modes" id="presets" title="show the layers for a job: each switch below can still be set by hand">
-      <button data-preset="driving" title="driving: the map, the local costmap, the lidars, the plan and the goal, the stop and slowdown zones; no point cloud, no numbers">driving</button>
-      <button data-preset="mapping" title="mapping: the map as it grows, the grid, the lidars, the tags; no costmaps, plans or goal">mapping</button>
-      <button data-preset="debug" title="debug: every layer, and the numbers (point counts, TF and frame rates, the robot's pose) on the picture">debug</button>
-    </div>
     <section class="acc open" data-acc="scene">
     <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Scene</h3>
     <div class="acc-body">
@@ -159,14 +153,20 @@
     <div class="row">
       <label class="cb"><input type="checkbox" id="follow" checked> follow robot</label><label class="cb" title="the numbers on the picture: the robot's pose, point counts, the model's links, TF and frame rates. Faults are shown either way"><input type="checkbox" id="l-debug"> debug numbers</label><span id="drive-panel" style="display:contents"></span>
     </div>
+    <!-- three sets of the layers above, for three jobs; each presses the switches it names, the rest stay as they are -->
+    <div class="row modes" id="presets" title="show the layers for a job: each switch above can still be set by hand">
+      <button data-preset="driving" title="driving: the map, the local costmap, the lidars, the plan and the goal, the stop and slowdown zones; no point cloud, no numbers">driving</button>
+      <button data-preset="mapping" title="mapping: the map as it grows, the grid, the lidars, the tags; no costmaps, plans or goal">mapping</button>
+      <button data-preset="debug" title="debug: every layer, and the numbers (point counts, TF and frame rates, the robot's pose) on the picture">debug</button>
+    </div>
     <div id="out" class="mono"></div>
     <button id="t-halt" class="danger halt" title="STOP ALL MOTION: cancel the nav2 goal, zero velocity, stop the route runner and the VLA action / eval">HALT</button>
   </div>
   <div id="view">
     <canvas id="c"></canvas>
     <div id="status">starting…</div>
-    <div id="toolbar"><button id="t-orbit" class="on" title="left drag = orbit · right drag = pan · wheel = zoom">orbit</button><button id="t-goal" title="click the floor, drag for the heading, release = publish /goal_pose">nav goal</button><button id="t-init" title="click the floor, drag for the heading, release = publish /initialpose">initial pose</button><button id="t-cone" hidden title="simulation: click the floor to drop a cone; drag a cone to move it (any mode); shift-click a cone to remove it">cone</button></div>
-    <div id="hint">left drag = orbit · right drag = pan · wheel = zoom · tools top-right: click the floor and drag for the heading</div>
+    <div id="toolbar"><button id="t-orbit" class="on" title="left drag = orbit · right drag = pan · wheel = zoom">orbit</button><button id="t-goal" title="click the floor, drag for the heading, release = publish /goal_pose">nav goal</button><button id="t-init" title="click the floor, drag for the heading, release = publish /initialpose">initial pose</button><button id="t-cone" hidden title="simulation: click the floor to drop a cone; drag a cone to move it (in any tool); shift-click a cone to remove it">cone</button></div>
+    <div id="hint" hidden></div>
   </div>
 </div>
 <script src="/static/halt.js?v=1"></script>
@@ -596,7 +596,10 @@ function setTool(t) {
   tool = t; controls.enabled = t === "orbit"; dragStart = null; preview.visible = false; previewDisc.visible = false;
   for (const id of ["orbit", "goal", "init", "cone"]) $(`#t-${id}`).classList.toggle("on", id === t);
   canvas.style.cursor = t === "orbit" ? "" : "crosshair";
-  $("#hint").textContent = t === "orbit" ? "left drag = orbit · right drag = pan · wheel = zoom · tools top-right: click the floor and drag for the heading" + (isSim ? " · drag a cone to move it, shift-click to remove" : "")
+  // no line on the picture while nothing is armed (Bryan, 2026-12-06: the mouse help is the Orbit button's tooltip);
+  // an armed tool still says what a click will do, a goal above all: the robot drives there
+  $("#hint").hidden = t === "orbit";
+  $("#hint").textContent = t === "orbit" ? ""
     : t === "cone" ? "CONE: click the floor to drop a cone · drag a cone to move it · shift-click a cone to remove it · Esc leaves the tool"
     : `${t === "goal" ? "NAV GOAL" : "INITIAL POSE"}: click the floor, drag for the heading, release to publish (${t === "goal" ? "/goal_pose — the robot will drive there" : "/initialpose"}); Esc cancels`;
 }

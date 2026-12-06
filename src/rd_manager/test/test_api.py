@@ -673,3 +673,20 @@ def test_navigation_by_areas(client):
         assert label in nav, label
     assert "function navAreas" in script and "navAreas(v);" in script and '"nav.last"' in script
     assert script.index("const AREA_OF = {}") < script.index("function showView(v) {")          # before the first showView
+
+
+def test_live_picture_is_clear_until_a_tool_is_armed(client):
+    """No help line over the 3D picture while nothing is armed (Bryan, 2026-12-06); an armed tool still says what a
+    click will do. The presets sit at the bottom of the side panel, under Follow Robot."""
+    page = client.get("/live/3d").text
+    assert '<div id="hint" hidden></div>' in page and "tools top-right" not in page
+    assert '$("#hint").hidden = t === "orbit"' in page and "the robot will drive there" in page
+    assert page.index('id="follow"') < page.index('id="presets"') < page.index('id="out"')
+
+
+def test_header_volume_sits_beside_the_music_buttons(client):
+    """The percentage is as wide as its digits: a fixed width left a hole after the next-song button."""
+    css = client.get("/static/style.css").text
+    rule = css[css.index("#vol-pct { text-align"):].split("}")[0]
+    assert "width" not in rule
+    assert "margin-right" not in css[css.index(".music-box {"):].split("}")[0]

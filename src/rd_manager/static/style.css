@@ -312,7 +312,7 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .hdr-vol input[type=range]:disabled { opacity: .35; }
 .hdr-vol .btn.icon { padding: 2px 6px; font-size: 14px; line-height: 1; }
 .hdr-vol .btn.icon.off { color: var(--st-warn); }
-#vol-pct { width: 3.2em; text-align: right; font-size: 12px; }
+#vol-pct { text-align: right; font-size: 12px; }      /* as wide as its digits: a fixed width left a hole after the next-song button */
 #vol-pct.warn { color: var(--st-warn); }
 
 /* ---- Live view activity log (collapsible, bottom) ---- */
@@ -368,7 +368,7 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .mapedit-view.pan { cursor: grab; }
 
 /* the Live tab's voice box: typed text in, as if heard; what the assistant heard and answered next to it */
-.music-box { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: 10px; }
+.music-box { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .music-box #music-now { max-width: 420px; overflow: hidden; white-space: nowrap; }
 .music-run { display: inline-block; }
 .music-run.scroll { animation: music-slide 10s ease-in-out infinite alternate; }
