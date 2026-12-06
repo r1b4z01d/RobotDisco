@@ -4,6 +4,11 @@
 <style>
   body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #14161a; color: #e6e6e6; }
   main { padding: 16px; max-width: 1100px; }
+  /* every word on the page starts with a capital (Bryan, 2026-12-05). Not what is typed or read back as it is: the
+     boxes, the logs, code, names that come from files and from ROS, and units (class asis) */
+  body, button, select { text-transform: capitalize; }
+  input, textarea, pre, code, .asis, #ckpt, #ask-echo, #joints { text-transform: none; }
+  #sec-hand .hand-title .muted { text-transform: capitalize; }       /* hand.css sets these back to plain under its capital headings */
   /* switches: no box, the words are the switch, underlined while it is on (the box is still there for the keyboard, unseen) */
   label.tog { position: relative; cursor: pointer; user-select: none; }
   label.tog input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
@@ -119,9 +124,9 @@
   <div class="row"><b>Evaluation</b></div>
   <div class="row">
     <input id="task" placeholder="task, e.g. Grab and hold tigger" size="34">
-    <select id="ckpt"><option value="">served checkpoint</option></select>
+    <select id="ckpt"><option value="">Served Checkpoint</option></select>
     <input id="seconds" type="number" value="60" min="5" max="900" style="width:70px" title="max seconds">
-    <select id="done"><option value="">run to the cap</option><option value="closed">done when closed</option><option value="open">done when open</option></select>
+    <select id="done"><option value="">Run To The Cap</option><option value="closed">Done When Closed</option><option value="open">Done When Open</option></select>
     <label><input type="checkbox" id="record"> record</label>
     <button class="primary" onclick="runPolicy()">Run</button><button class="danger" onclick="post('/api/policy/stop', {})">Stop</button>
     <button class="danger" onclick="post('/api/halt', {})">HALT</button>
@@ -142,7 +147,7 @@
   <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span>
     <span style="margin-left:auto; display:flex; gap:8px; align-items:center" title="The beat tracker listens to the music the robot plays (or, when it plays none, to the room) and finds its tempo and where the beats fall. Groove and Raise the roof sway on the beat. Off, it listens to nothing and they sway at their own speed.">
       <label title="How long Groove and Raise the roof go on when clicked. Default: about 10 and 6 seconds.">run length
-        <select id="expr-run" onchange="exprRun(this)"><option value="">default</option><option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
+        <select id="expr-run" onchange="exprRun(this)"><option value="">Default</option><option value="10">10 Sec</option><option value="20">20 Sec</option><option value="30">30 Sec</option><option value="60">1 Min</option><option value="120">2 Min</option></select></label>
       <span id="expr-beat" class="mono muted"></span>
       <label class="tog"><input type="checkbox" id="expr-beat-on" onchange="exprBeat(this)"><span>beat tracker</span></label>
     </span></div>
@@ -155,16 +160,16 @@
 <div class="card" id="sec-odometry">
   <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
   <div class="row">
-    <input id="odo-dist" type="number" value="2" step="0.5" min="-6" max="6" style="width:64px" title="metres; negative = backwards"> m at
-    <input id="odo-speed" type="number" value="0.2" step="0.05" min="0.1" max="0.4" style="width:64px"> m/s
+    <input id="odo-dist" type="number" value="2" step="0.5" min="-6" max="6" style="width:64px" title="metres; negative = backwards"> <span class="asis">m</span> at
+    <input id="odo-speed" type="number" value="0.2" step="0.05" min="0.1" max="0.4" style="width:64px"> <span class="asis">m/s</span>
     <button class="primary" onclick="odo({cmd: 'straight', distance: +$('odo-dist').value, speed: +$('odo-speed').value})">Drive straight</button>
-    <span class="muted">then taped</span> <input id="odo-taped" type="number" step="0.001" style="width:84px" placeholder="1.962"> m
+    <span class="muted">then taped</span> <input id="odo-taped" type="number" step="0.001" style="width:84px" placeholder="1.962"> <span class="asis">m</span>
     <button onclick="odo({cmd: 'taped', value: +$('odo-taped').value})">Use</button>
     <button id="odo-lidar" onclick="odo({cmd: 'taped', source: 'lidar'})" title="no tape at hand: take the lidars' own figure for the distance (good to a centimetre or two)">Use the lidars' figure</button>
   </div>
   <div class="row">
     <input id="odo-turns" type="number" value="2" step="1" min="-10" max="10" style="width:64px" title="whole turns; negative = clockwise"> turns at
-    <input id="odo-wspeed" type="number" value="0.4" step="0.1" min="0.2" max="0.5" style="width:64px"> rad/s
+    <input id="odo-wspeed" type="number" value="0.4" step="0.1" min="0.2" max="0.5" style="width:64px"> <span class="asis">rad/s</span>
     <button class="primary" onclick="odo({cmd: 'spin', turns: +$('odo-turns').value, speed: +$('odo-wspeed').value})">Spin</button>
     <button class="danger" onclick="odo({cmd: 'stop'})">STOP</button>
     <button id="odo-apply" onclick="odoApply()" disabled>Apply and restart the base</button>
@@ -333,14 +338,14 @@ function doorFill(d) {
   const v = d.saved || {};
   $("door-form").innerHTML = doorSettings.map((st) => st.type === "bool"
     ? `<tr title="${st.help}"><td>${st.label}</td><td colspan="2"><label><input type="checkbox" id="door-${st.key}"${v[st.key] ? " checked" : ""}> take doorways straight on</label></td><td id="door-live-${st.key}" class="mono muted"></td></tr>`
-    : `<tr title="${st.help}"><td>${st.label}</td><td><input type="number" id="door-${st.key}" value="${v[st.key]}" min="${st.min}" max="${st.max}" step="${st.step}"> ${st.unit}</td><td class="mono muted">${st.min} to ${st.max}</td><td id="door-live-${st.key}" class="mono muted"></td></tr>`).join("");
+    : `<tr title="${st.help}"><td>${st.label}</td><td><input type="number" id="door-${st.key}" value="${v[st.key]}" min="${st.min}" max="${st.max}" step="${st.step}"> <span class="asis">${st.unit}</span></td><td class="mono muted">${st.min} to ${st.max}</td><td id="door-live-${st.key}" class="mono muted"></td></tr>`).join("");
 }
 function doorState(d) {
   const live = d.live, saved = d.saved || {};
   $("door-state").textContent = live ? (live.door_pass ? "on" : "off") : "navigation is not running";
   for (const st of doorSettings) {
     const cell = $("door-live-" + st.key);
-    if (cell) cell.textContent = live && live[st.key] !== undefined && live[st.key] !== saved[st.key] ? `the navigation has ${doorShown(live[st.key], st)}` : "";
+    if (cell) cell.innerHTML = live && live[st.key] !== undefined && live[st.key] !== saved[st.key] ? `the navigation has <span${st.type === "bool" ? "" : ' class="asis"'}>${doorShown(live[st.key], st)}</span>` : "";
   }
   const job = d.restart || {};
   $("door-log").hidden = !(job.log || []).length;
@@ -396,7 +401,7 @@ async function odoRefresh() {
   $("odo-apply").textContent = has || !s.restart_needed ? "Apply and restart the base" : "Restart the base";
   $("odo-apply").classList.toggle("primary", !!(has || s.restart_needed));
   $("odo-lidar").disabled = s.lidar_m == null;
-  $("odo-lidar").textContent = s.lidar_m == null ? "Use the lidars' figure" : `Use the lidars' figure (${Math.abs(s.lidar_m).toFixed(3)} m)`;
+  $("odo-lidar").innerHTML = s.lidar_m == null ? "Use the lidars' figure" : `Use the lidars' figure <span class="asis">(${Math.abs(s.lidar_m).toFixed(3)} m)</span>`;
 }
 async function power(cmd) { const d = await post("/api/arm/power", { command: cmd }); $("arm-status").textContent = `${d.robot_mode || "?"} / ${d.safety_status || "?"} — ${d.message || ""}`; }
 async function runPolicy() { await post("/api/policy/run", { task: $("task").value, checkpoint: $("ckpt").value, max_seconds: +$("seconds").value, done_when: $("done").value, record: $("record").checked }); }
