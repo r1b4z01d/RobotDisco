@@ -577,3 +577,19 @@ def test_datasets_and_evals_share_the_height(client):
     assert '[{ i: 2, label: "task" }, { i: 7, label: "exposure" }]' in script and '[{ i: 2, label: "task" }, { i: 3, label: "at" }]' in script
     assert 'id="evals-rate-th"' in index and "state.evalRatedFirst" in script
     assert ".split-grip" in css and ".same-cols" in css
+
+
+def test_destructive_actions_are_quiet(client):
+    """Delete and Forget are not red buttons beside Rename on every card: they are in the card's "⋯" menu, each with
+    its confirm. A table row keeps its delete in reach, grey until the pointer is on it. Deleting episodes offers
+    Undo (the version before is the .bak); the other deletes cannot be taken back and their confirms say so."""
+    script, css, folks = client.get("/app.js").text, client.get("/style.css").text, client.get("/folks/").text
+    assert "function moreMenu" in script and script.count("moreMenu([") == 5           # dataset, landmark, tag, model, map
+    for label in ("Delete dataset…", "Delete landmark…", "Forget tag…", "Delete model…", "Delete map…"):
+        assert f'label: "{label}", danger: true' in script, label
+    assert 'class: "btn danger"' not in script.replace('class: "btn danger", onclick: mapSlamStop', "")      # no red button on a card (Stop mapping is not a delete)
+    assert script.count('"btn tiny danger quiet"') == 4 and '"btn tiny danger"' not in script
+    assert ".btn.danger.quiet:not(:hover)" in css and ".more-menu" in css
+    assert 'label: "Undo"' in script and "/restore`" in script
+    assert script.count("confirm(`Delete") >= 6
+    assert '<summary title="more: forget this person">⋯</summary>' in folks and "This cannot be undone." in folks and 'b("Forget"' not in folks

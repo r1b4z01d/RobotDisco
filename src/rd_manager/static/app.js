@@ -75,14 +75,37 @@ const post = (path, payload) =>
 
 // ---- toast ----
 let toastTimer = null;
-function toast(msg, kind = "") {
+// `action` = { label, run }: a button in the toast (Undo), which then stays up long enough to be pressed
+function toast(msg, kind = "", action = null) {
   const t = $("#toast");
   t.textContent = msg;
+  if (action) t.append(" ", el("button", { class: "btn tiny", onclick: () => { t.hidden = true; action.run(); } }, action.label));
   t.className = "toast " + kind;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), kind === "err" ? 6000 : 3000);
+  toastTimer = setTimeout(() => (t.hidden = true), action ? 12000 : kind === "err" ? 6000 : 3000);
 }
+// The "⋯" of a card: what is rarely wanted and cannot be taken back (Delete, Forget) lives here, not as a red button
+// beside Rename. items: { label, run, danger, title, disabled }. The menu is the page's, not the card's, so a list
+// that is drawn again under it does not close it.
+function moreMenu(items, title = "more: delete and other rare actions") {
+  items = items.filter(Boolean);
+  const btn = el("button", { class: "btn more-btn", title, "aria-haspopup": "true", onclick: (ev) => {
+    ev.stopPropagation();
+    const was = document.querySelector(".more-menu"); if (was) { const mine = was.owner === btn; was.remove(); if (mine) return; }
+    const menu = el("div", { class: "more-menu", role: "menu" }, ...items.map((it) => el("button", {
+      class: "more-item" + (it.danger ? " danger" : ""), role: "menuitem", title: it.title || "", disabled: !!it.disabled,
+      onclick: (e) => { e.stopPropagation(); menu.remove(); it.run(); } }, it.label)));
+    menu.owner = btn; document.body.append(menu);
+    const r = btn.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
+    menu.style.top = (r.bottom + h + 8 > window.innerHeight ? r.top - h - 4 : r.bottom + 4) + "px";
+  } }, "⋯");
+  return btn;
+}
+document.addEventListener("click", () => { const m = document.querySelector(".more-menu"); if (m) m.remove(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { const m = document.querySelector(".more-menu"); if (m) m.remove(); } });
+window.addEventListener("scroll", () => { const m = document.querySelector(".more-menu"); if (m) m.remove(); }, true);
 const ok = (m) => toast(m, "ok");
 const err = (e) => toast(typeof e === "string" ? e : e.message || String(e), "err");
 
@@ -176,8 +199,8 @@ function renderDatasets() {
         el("button", { class: "btn tiny", onclick: (e) => { e.stopPropagation(); doToVideo(d.name); } }, "Export video"),
         el("button", { class: "btn tiny", title: "copy the teleop launch line that appends to this dataset (same crop, storage and task)",
           onclick: (e) => { e.stopPropagation(); copyRecordCmd(d); } }, "record cmd"),
-        d.has_backup ? el("button", { class: "btn tiny", onclick: (e) => { e.stopPropagation(); doRestore(d.name); } }, "restore .bak") : null,
-        el("button", { class: "btn tiny danger", onclick: (e) => { e.stopPropagation(); doDeleteDataset(d.name); } }, "delete")));
+        moreMenu([d.has_backup ? { label: "Restore .bak…", title: "swap this dataset with the version before its last edit", run: () => doRestore(d.name) } : null,
+          { label: "Delete dataset…", danger: true, run: () => doDeleteDataset(d.name) }])));
     list.append(card);
   }
   syncMergeBtn();
@@ -258,7 +281,7 @@ function renderEpisodes() {
         el("button", { class: "btn tiny primary", onclick: () => play(ep.episode) }, "▶"),
         el("button", { class: "btn tiny", onclick: () => doTrim(ep) }, "trim"),
         el("button", { class: "btn tiny", onclick: () => doMove(ep) }, "move"),
-        el("button", { class: "btn tiny danger", onclick: () => doDeleteEpisodes([ep.episode]) }, "del")));
+        el("button", { class: "btn tiny danger quiet", onclick: () => doDeleteEpisodes([ep.episode]) }, "del")));
     body.append(row);
   }
   foldSameColumns(tbl, $("#episodes-same"), [{ i: 2, label: "task" }, { i: 7, label: "exposure" }]);
@@ -374,7 +397,7 @@ function renderPlayerControls() {
     stars(ep), notes, oper,
     el("button", { class: "btn tiny", onclick: () => doTrim(ep) }, "trim"),
     el("button", { class: "btn tiny", onclick: () => doMove(ep) }, "move"),
-    el("button", { class: "btn tiny danger", onclick: () => doDeleteEpisodes([ep.episode]) }, "del"));
+    el("button", { class: "btn tiny danger quiet", onclick: () => doDeleteEpisodes([ep.episode]) }, "del"));
 }
 
 // ---- mutating actions ----
@@ -382,7 +405,10 @@ async function doDeleteEpisodes(eps) {
   if (!confirm(`Delete episode(s) ${eps.join(", ")} from "${state.selected}"?\nThe dataset is rebuilt; the previous version is kept as .bak.`)) return;
   try {
     const r = await post(`/api/datasets/${encodeURIComponent(state.selected)}/delete_episodes`, { episodes: eps, confirm: true });
-    ok(`deleted ${eps.length} — now ${r.episodes} episodes`);
+    const name = state.selected;
+    toast(`deleted ${eps.length} — now ${r.episodes} episodes`, "ok", { label: "Undo", run: async () => {      // the version before is the .bak
+      try { await post(`/api/datasets/${encodeURIComponent(name)}/restore`); ok(`episode${eps.length === 1 ? "" : "s"} ${eps.join(", ")} back in ${name}`); await loadDatasets(); if (state.selected === name) await loadEpisodes(name); }
+      catch (e) { err(e); } } });
     if (state.playing != null && eps.includes(state.playing)) await stopPlayer();
     state.epSel.clear(); await loadDatasets(); await loadEpisodes(state.selected);
   } catch (e) { err(e); }
@@ -643,7 +669,7 @@ function lmCard(lm, d) {
       (lm.tasks || []).length ? null
         : el("button", { class: "btn", title: "tie a policy run to this place: “Robot Disco, <task>” drives here and runs it", onclick: () => lmTaskEdit(lm, null) }, "+ Task"),
       el("span", { class: "muted lm-when" }, `${lm.created || ""}${cams.length && cams.length < 3 ? " · photos: " + cams.join(", ") : ""}`),
-      el("button", { class: "btn danger", onclick: () => lmDelete(lm) }, "Delete")));
+      moreMenu([{ label: "Delete landmark…", danger: true, run: () => lmDelete(lm) }])));
 }
 // ---- a landmark's tasks: "pick up tigger" = drive here, then run this model with this instruction (an eval).
 // The voice assistant on the robot reads the same file; ▶ Run hands it the job (it drives first, then runs).
@@ -667,7 +693,7 @@ function lmTasks(lm, d) {
     el("span", { class: "lm-task-name", title: "what you say: “Robot Disco, " + t.name + "”" }, t.name),
     el("span", { class: "mono muted lm-task-sum", title: lmTaskSummary(t) }, lmTaskSummary(t)),
     el("button", { class: "btn tiny", title: "edit", onclick: () => lmTaskEdit(lm, t) }, "✎"),
-    el("button", { class: "btn tiny danger", title: "remove this task", onclick: () => lmTaskDelete(lm, t) }, "×")));
+    el("button", { class: "btn tiny danger quiet", title: "remove this task", onclick: () => lmTaskDelete(lm, t) }, "×")));
   if (!rows.length) return null;           // nothing to list: no row saying so on every card; "+ Task" is with the card's buttons
   return el("div", { class: "lm-tasks" },
     el("div", { class: "lm-tasks-head" },
@@ -776,11 +802,11 @@ async function tagRefresh() {
     seen[id] ? (weak(id)
       ? el("span", { class: "tag warn", title: "the camera finds it in only a few of its frames: Teach will refuse it and it cannot correct the pose. Is it flat on its wall, lit, and whole in the picture? Stand closer or squarer to it" }, `in ${Math.round(seen[id].share * 100)}% of frames · ${seen[id].range_m} m`)
       : el("span", { class: "tag", title: "a camera sees it now" }, `in view · ${seen[id].range_m} m`)) : null,
-    t ? el("button", { class: "btn tiny danger", title: "forget this tag (do this before moving it)", onclick: async () => {
+    t ? moreMenu([{ label: "Forget tag…", danger: true, title: "forget this tag (do this before moving it)", run: async () => {
       if (!confirm(`Forget tag ${id}? The robot will no longer use it to find itself until it is taught again.`)) return;
       try { await api(`/api/apriltags/${id}`, { method: "DELETE" }); ok(`tag ${id} forgotten`); } catch (e) { err(e); }
       tagRefresh();
-    } }, "Delete") : null);
+    } }]) : null);
   $("#tag-list").replaceChildren(...(taught.length || untaught.length
     ? [...taught.map(([id, t]) => card(id, t)), ...untaught.map((id) => card(id, null))]
     : [el("div", { class: "placeholder" }, "No tags taught. Park the robot where a camera sees a tag, check its place on the map, and press Teach.")]));
@@ -913,7 +939,7 @@ function modelCard(m) {
       el("a", { class: "btn tiny", href: `/api/models/${encodeURIComponent(m.name)}/download` }, "⬇ download"),
       el("button", { class: "btn tiny", title: "copy the newest checkpoint to the robot and make it the one it serves", onclick: () => doPushModel(m) }, "→ robot"),
       el("button", { class: "btn tiny", onclick: () => doRenameModel(m.name) }, "rename"),
-      el("button", { class: "btn tiny danger", onclick: () => doDeleteModel(m.name) }, "delete"));
+      moreMenu([{ label: "Delete model…", danger: true, run: () => doDeleteModel(m.name) }]));
   }
   card.append(foot);
   return card;
@@ -1038,7 +1064,7 @@ function renderEvalRuns() {
       el("td", { class: "c-act" }, play,
         el("a", { class: "btn tiny", href: `/api/evals/${encodeURIComponent(ev.name)}/download`, title: "download the run" }, "⬇"),
         el("button", { class: "btn tiny", onclick: () => doRenameEval(ev.name) }, "rename"),
-        el("button", { class: "btn tiny danger", onclick: () => doDeleteEval(ev.name) }, "del"))));
+        el("button", { class: "btn tiny danger quiet", onclick: () => doDeleteEval(ev.name) }, "del"))));
   }
   foldSameColumns($("#evals-table"), $("#evals-same"), [{ i: 2, label: "task" }, { i: 3, label: "at" }]);
   const rated = runs.filter((r) => r.rating).length, th = $("#evals-rate-th");
@@ -1544,7 +1570,7 @@ function mapCard(m, d) {
       el("button", { class: "btn", disabled: busy || !!m.error, title: "draw on the map: walls, free space, unknown", onclick: () => mapEdit(m) }, "✎ Edit"),
       el("button", { class: "btn", disabled: busy || !m.posegraph, title: m.posegraph ? "continue mapping this map with slam_toolbox (drive around, then save)" : "no posegraph: only maps made with SLAM here can be continued", onclick: () => mapSlamStart("continue", m.name) }, "Edit via SLAM"),
       el("span", { class: "muted lm-when" }, ""),
-      el("button", { class: "btn danger", disabled: act || busy, title: act ? "activate another map first" : "delete the map files", onclick: () => mapDelete(m) }, "Delete")));
+      moreMenu([{ label: "Delete map…", danger: true, disabled: act || busy, title: act ? "activate another map first" : "delete the map files", run: () => mapDelete(m) }])));
 }
 function mapsRender(d) {
   mapsData = d;
