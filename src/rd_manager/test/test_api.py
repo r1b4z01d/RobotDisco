@@ -605,7 +605,7 @@ def test_destructive_actions_are_quiet(client):
 
 def test_live_operator_view_and_presets(client):
     """Live's 3D view: the picture carries what is the matter, and the numbers (pose, point counts, links, TF and
-    frame rates) only with "debug numbers" on. Three presets press the layer switches for driving, mapping and
+    frame rates) only with "nerd stats" on. Three presets press the layer switches for driving, mapping and
     debugging; the switches themselves are chips, as every switch of the console is (Bryan, 2026-12-06)."""
     page = client.get("/live/3d").text
     assert 'id="l-debug"' in page and "map3d.debug" in page
