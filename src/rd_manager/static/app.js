@@ -1372,7 +1372,7 @@ $("#voice-form").addEventListener("submit", async (ev) => {
 // ---- Live view: collapsible activity log (what the robot's units are doing / waiting for) ----
 // /api/activity merges the supervisor log tails of the nav, collision monitor, localization, route, voice, face,
 // eval and inference units, noise removed. Fetched only while the pane is open and the Live tab is up.
-var actlog = { open: false, timer: null, data: null, units: new Set(), allUnits: [], busy: false };
+var actlog = { open: false, timer: null, data: null, units: new Set(), allUnits: [], busy: false, openInc: new Set() };
 try { actlog.open = localStorage.getItem("actlog.open") === "1"; } catch (e) { /* storage blocked */ }
 const alTime = (t) => { if (!t) return "        "; const d = new Date(t * 1000); return d.toTimeString().slice(0, 8); };
 function actlogRender() {
@@ -1397,10 +1397,22 @@ function actlogRender() {
   const waitOnly = $("#actlog-wait").checked;
   const rows = d.lines.filter((r) => actlog.units.has(r.unit) && (rank[r.level] || 0) >= min && (!waitOnly || r.wait || r.level !== "INFO"));
   const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 30;
-  body.replaceChildren(...rows.map((r) => el("div", { class: `al-row ${r.level}${r.wait ? " wait" : ""}` },
-    el("span", { class: "al-t" }, alTime(r.t)), el("span", { class: "al-u" }, r.unit),
-    el("span", { class: "al-m" }, (r.node && r.node !== r.unit ? `[${r.node}] ` : "") + r.msg),
-    r.count > 1 ? el("span", { class: "al-x" }, `×${r.count}`) : null)));
+  body.replaceChildren(...rows.map((r) => {
+    const raw = (r.node && r.node !== r.unit ? `[${r.node}] ` : "") + r.msg;
+    if (!r.incident) return el("div", { class: `al-row ${r.level}${r.wait ? " wait" : ""}` },
+      el("span", { class: "al-t" }, alTime(r.t)), el("span", { class: "al-u" }, r.unit), el("span", { class: "al-m" }, raw),
+      r.count > 1 ? el("span", { class: "al-x" }, `×${r.count}`) : null);
+    // one problem that keeps repeating: one row, since when and how often, what to do about it, the last raw line under it
+    const key = r.unit + "|" + (r.title || r.msg.replace(/\d+(\.\d+)?/g, "N")), open = actlog.openInc.has(key);
+    return el("div", { class: `al-row incident ${r.level} wait` },
+      el("span", { class: "al-t" }, alTime(r.t)), el("span", { class: "al-u" }, r.unit),
+      el("span", { class: "al-m" },
+        el("span", { class: "al-inc", title: "show / hide the last raw line", onclick: () => { open ? actlog.openInc.delete(key) : actlog.openInc.add(key); actlogRender(); } },
+          (open ? "▾ " : "▸ ") + (r.title || raw)),
+        el("span", { class: "al-since" }, ` since ${alTime(r.since)} · ${r.count} times`),
+        ...(r.actions || []).map((a) => el("button", { class: "btn tiny", onclick: () => healthOpenView(a.do.slice(5)) }, a.label)),
+        open ? el("div", { class: "al-raw" }, "last: " + raw) : null));
+  }));
   if ($("#actlog-follow").checked && (atEnd || body.dataset.fresh !== "1")) body.scrollTop = body.scrollHeight;
   body.dataset.fresh = "1";
 }

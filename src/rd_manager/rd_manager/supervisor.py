@@ -23,8 +23,62 @@ _ACT_NOISE = re.compile(r"(Publishing:|Received|get_state|lifecycle_manager.*(Wa
                         r"Transform data too old|Failed to bring up all nodes|GET /|POST /|HTTP/1\.[01]\" 200|"
                         r"Message Filter dropping|UDP|keepalive|heartbeat|FIFO RT|"
                         r"Velocity command timed out)", re.I)     # diff_cont's once-a-second "nobody is driving": not news
-_ACT_WAIT = re.compile(r"(wait|stop|abort|fail|timeout|time out|stuck|reject|cancel|no path|collision|blocked|"
+_ACT_WAIT = re.compile(r"(wait|stop|abort|fail|timeout|time out|timed out|stuck|reject|cancel|no path|collision|blocked|"
                        r"recover|retry|lost|not reachable|unavailable)", re.I)
+
+# ---- incidents: one problem that keeps repeating is one row of the activity log, not a wall of it
+INCIDENT_GAP_S = 900.0        # the same problem again after longer than this is a new incident
+_NUMBERS = re.compile(r"\d+(?:\.\d+)?")
+# problems the log names in its own words: the plain name, and where the console deals with them
+_KNOWN = [
+    (("arm",), re.compile(r"Failed to connect to robot on IP|command \d+: timed out|not reachable|Connection to .* (lost|refused)", re.I),
+     "Arm unreachable", [{"label": "UR5e controls", "do": "open:backdoor#arm"}]),
+    (("nav",), re.compile(r"this sighting has the robot rolled", re.I), "Tag sightings ignored (a poor view of the tag)", [{"label": "Landmarks", "do": "open:landmarks"}]),
+    (("sense",), re.compile(r"Failed to send AVPacket|Invalid data found when processing input", re.I), "A camera sent broken pictures", []),
+    (("base",), re.compile(r"Failed to acquire lock", re.I), "Base controllers waiting to start", [{"label": "Services", "do": "open:services"}]),
+]
+_LEVEL_RANK = {"INFO": 0, "WARN": 1, "ERROR": 2, "FATAL": 3}
+
+
+def incidents(rows: list, gap_s: float = INCIDENT_GAP_S) -> list:
+    """Fold the repeats of one problem into one row. A problem is a line at WARN or above, or one about waiting or
+    failing; its repeats are the lines of the same unit that say the same thing with other numbers (or that one of the
+    known problems matches), each within `gap_s` of the one before, whatever else was logged between them. The row
+    stands where the latest repeat was, with `since` (the first), `count`, the latest message, the worst level and,
+    for a known problem, `title` and `actions`. Everything else passes through as it is."""
+    out: list = []
+    live: dict = {}                                  # key -> the row in `out` that is collecting it
+    for r in rows:
+        n = int(r.get("count", 1))
+        if not (r.get("wait") or _LEVEL_RANK.get(r["level"], 0) >= 1):
+            out.append(r)
+            continue
+        known = next((k for k in _KNOWN if r["unit"] in k[0] and k[1].search(r["msg"])), None)
+        key = (r["unit"], known[2]) if known else (r["unit"], r.get("node", ""), r["level"], _NUMBERS.sub("N", r["msg"]))
+        g = live.get(key)
+        if g is not None and r["t"] - g["t"] <= gap_s:
+            g["count"] += n
+            g["t"], g["msg"], g["node"] = r["t"], r["msg"], r.get("node", "")
+            if _LEVEL_RANK.get(r["level"], 0) > _LEVEL_RANK.get(g["level"], 0):
+                g["level"] = r["level"]
+            continue
+        g = {**r, "count": n, "since": r["t"]}
+        if known:
+            g["title"], g["actions"] = known[2], known[3]
+        live[key] = g
+        out.append(g)
+    for g in out:
+        if "since" in g:
+            if g["count"] > 1:
+                g["incident"] = True
+                g["wait"] = True
+            else:                                    # said once: an ordinary line
+                for k in ("since", "title", "actions"):
+                    g.pop(k, None)
+                if g["count"] == 1:
+                    g.pop("count")
+    out.sort(key=lambda r: r["t"])                 # stable: an incident stands at its latest repeat
+    return out
 
 
 def _xml_restore(v):
@@ -239,6 +293,7 @@ class Supervisor:
                 p["t"] = r["t"]
             else:
                 merged.append(dict(r))
+        merged = incidents(merged)
         return {"reachable": True, "now": now, "lines": merged[-max(10, min(lines, 800)):],
                 "units": [{"unit": s, "name": n, "state": infos[n]["statename"],
                            "uptime_s": int(now - infos[n]["start"]) if infos[n]["statename"] == "RUNNING" and infos[n]["start"] > 1e9 else None}

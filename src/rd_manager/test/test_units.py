@@ -433,3 +433,30 @@ def test_health_summary_in_plain_words():
     # nothing to ask (the rig without ROS): no list of faults
     assert summarize() == {"level": "off", "headline": "No robot", "problems": 0, "items": []}
     assert summarize(arm_status={}, has_pose=None)["items"] == []                    # nothing heard from the arm yet: not "offline"
+
+
+def test_activity_folds_a_repeating_problem_into_one_incident():
+    """The arm's control box off (2026-12-05): a retry every few seconds, other lines between them. One row says
+    since when and how often and has the way to the arm's controls; ordinary lines stay as they are."""
+    from rd_manager.supervisor import incidents
+    rows = []
+    for i in range(23):
+        rows.append({"t": 1000.0 + 10 * i, "unit": "arm", "node": "UR_Client_Library", "level": "ERROR", "wait": True,
+                     "msg": f"Failed to connect to robot on IP 10.0.0.2:30003. Retrying in {10 + i % 2} seconds"})
+        rows.append({"t": 1001.0 + 10 * i, "unit": "arm", "node": "arm_power", "level": "INFO", "wait": True, "msg": f"command {i % 3}: timed out"})
+        rows.append({"t": 1002.0 + 10 * i, "unit": "say", "node": "tempo", "level": "INFO", "wait": False, "msg": f"tempo: {100 + i} BPM from the speaker"})
+    rows.append({"t": 1300.0, "unit": "nav", "node": "planner", "level": "WARN", "wait": False, "msg": "no path to goal 3"})
+    out = incidents([dict(r) for r in rows])
+    arm = [r for r in out if r["unit"] == "arm"]
+    assert len(arm) == 1 and arm[0]["incident"] and arm[0]["title"] == "Arm unreachable" and arm[0]["count"] == 46
+    assert arm[0]["since"] == 1000.0 and arm[0]["t"] == 1221.0 and arm[0]["level"] == "ERROR" and arm[0]["msg"] == "command 1: timed out"
+    assert arm[0]["actions"] == [{"label": "UR5e controls", "do": "open:backdoor#arm"}]
+    assert sum(1 for r in out if r["unit"] == "say") == 23 and not any("incident" in r for r in out if r["unit"] == "say")     # ordinary lines: untouched
+    assert [r["t"] for r in out] == sorted(r["t"] for r in out) and out[-1]["msg"] == "no path to goal 3"
+    assert "incident" not in out[-1] and "since" not in out[-1] and "count" not in out[-1]         # said once: an ordinary line
+    # a problem with no name of its own: the same words with other numbers, folded; after a long quiet it is a new incident
+    rows = [{"t": t, "unit": "nav", "node": "controller", "level": "WARN", "wait": False, "msg": f"control loop missed its rate of {20 + k} Hz"}
+            for k, t in enumerate((10.0, 20.0, 30.0, 5000.0, 5010.0))]
+    out = incidents(rows)
+    assert [(r["since"], r["t"], r["count"]) for r in out] == [(10.0, 30.0, 3), (5000.0, 5010.0, 2)] and "title" not in out[0]
+    assert out[0]["msg"].endswith("22 Hz")

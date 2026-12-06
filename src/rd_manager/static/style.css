@@ -283,6 +283,11 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .al-row.ERROR .al-m, .al-row.FATAL .al-m { color: #ff7b7b; }
 .al-row.wait .al-m { font-weight: 600; }
 .al-x { color: #6b7280; flex: none; }
+.al-row.incident { padding: 1px 0; }
+.al-inc { cursor: pointer; }
+.al-since { color: #9aa0ac; font-weight: 400; }
+.al-row.incident .btn.tiny { margin-left: 8px; padding: 0 7px; font-size: 11px; vertical-align: baseline; }
+.al-raw { color: #8b90a0; font-weight: 400; }
 .robot-view > .robot-frame { min-height: 0; }
 
 /* ---- Maps tab ---- */
