@@ -89,6 +89,7 @@
 
       <div id="episodes-wrap" class="episodes-wrap">
         <div class="placeholder" id="episodes-empty">Select a dataset to see its episodes.</div>
+        <div id="episodes-same" class="same-cols" hidden></div>
         <table id="episodes-table" hidden>
           <thead>
             <tr>
@@ -109,6 +110,7 @@
         </table>
       </div>
 
+        <div class="split-grip" data-split="datasets" title="drag to give the list or the player more room · double-click for the usual split"></div>
       <div class="player">
         <div class="player-head">
           <span id="player-label" class="muted">Player</span>
@@ -164,6 +166,7 @@
         </div>
         <div class="episodes-wrap">
           <div class="placeholder" id="evals-empty">No evals yet. A run made from a landmark's task appears here when it finishes; or add one with “+ Add”.</div>
+          <div id="evals-same" class="same-cols" hidden></div>
           <table id="evals-table" hidden>
             <thead>
               <tr>
@@ -174,7 +177,7 @@
                 <th class="c-len">steps</th>
                 <th class="c-len">dur</th>
                 <th class="c-num" title="pass or fail: the run's own score until you click it, then your verdict">result</th>
-                <th class="c-rate">rating</th>
+                <th class="c-rate" id="evals-rate-th">rating</th>
                 <th>notes</th>
                 <th class="c-op">operator</th>
                 <th class="c-act">actions</th>
@@ -183,6 +186,7 @@
             <tbody id="evals-body"></tbody>
           </table>
         </div>
+        <div class="split-grip" data-split="evals" title="drag to give the list or the player more room · double-click for the usual split"></div>
         <div class="player">
           <div class="player-head">
             <span id="eval-player-label" class="muted">Player</span>

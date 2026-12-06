@@ -28,6 +28,38 @@ const el = (tag, attrs = {}, ...kids) => {
 // with the alt text across the card.
 const imgOr = (img, cls, why) => { img.addEventListener("error", () => img.replaceWith(el("div", { class: cls }, why)), { once: true }); return img; };
 
+// A column whose every row says the same thing is said once above the table and the column is put away (a task
+// column that reads "place tigger in bed" 28 times). Only columns that are read, never ones that are typed in.
+function foldSameColumns(table, note, cols) {
+  const rows = [...table.tBodies[0].rows], said = [];
+  for (const { i, label } of cols) {
+    const vals = new Set(rows.map((r) => r.cells[i].textContent.trim()));
+    const same = rows.length > 1 && vals.size === 1;
+    table.tHead.rows[0].cells[i].hidden = same;
+    rows.forEach((r) => { r.cells[i].hidden = same; });
+    if (same) said.push([label, [...vals][0]]);
+  }
+  note.hidden = !said.length;
+  note.replaceChildren(...(said.length ? [`All ${rows.length}: `, ...said.flatMap(([label, v], n) => [n ? " · " : "", label + " ", el("b", {}, v)])] : []));
+}
+// The grip between a list and its player: drag it to share the height, double-click for the usual split. Kept per view.
+document.querySelectorAll(".split-grip").forEach((grip) => {
+  const key = "split." + grip.dataset.split, list = grip.previousElementSibling, player = grip.nextElementSibling;
+  const set = (f) => { list.style.flex = f == null ? "" : `${f} 1 0`; player.style.flex = f == null ? "" : `${1 - f} 1 0`; };
+  try { const f = parseFloat(localStorage.getItem(key)); if (f > 0 && f < 1) set(f); } catch (e) { /* storage blocked */ }
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add("dragging");
+    const top = list.getBoundingClientRect().top, total = list.offsetHeight + player.offsetHeight;
+    let f = null;
+    grip.onpointermove = (ev) => { f = Math.max(0.12, Math.min(0.85, (ev.clientY - top) / total)); set(f); };
+    grip.onpointerup = grip.onpointercancel = () => {
+      grip.onpointermove = null; grip.classList.remove("dragging");
+      if (f != null) try { localStorage.setItem(key, f.toFixed(3)); } catch (e) { /* storage blocked */ }
+    };
+  });
+  grip.addEventListener("dblclick", () => { set(null); try { localStorage.removeItem(key); } catch (e) { /* storage blocked */ } });
+});
+
 // ---- net ----
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -229,6 +261,7 @@ function renderEpisodes() {
         el("button", { class: "btn tiny danger", onclick: () => doDeleteEpisodes([ep.episode]) }, "del")));
     body.append(row);
   }
+  foldSameColumns(tbl, $("#episodes-same"), [{ i: 2, label: "task" }, { i: 7, label: "exposure" }]);
   syncEpSel();
   updateNavButtons();
   renderPlayerControls();
@@ -914,7 +947,12 @@ $("#btn-models-refresh").addEventListener("click", loadModels);
 
 // ---- evals: laid out as the Datasets tab is. Left, the models that have runs; right, the chosen model's runs in a
 // table (rating, notes and operator edited in place) over a player for the run's video. ----
-function evalGroupRuns(k) { return (state.evals || []).filter((ev) => (ev.model_key || "unassigned") === k); }
+// the runs of one model, newest first; with "rated first" on, the rated ones lead (they are often the oldest, far
+// down a long list: the side panel said "2 rated" over a screen of empty stars)
+function evalGroupRuns(k) {
+  const runs = (state.evals || []).filter((ev) => (ev.model_key || "unassigned") === k);
+  return state.evalRatedFirst ? [...runs].sort((a, b) => (b.rating ? 1 : 0) - (a.rating ? 1 : 0)) : runs;
+}
 async function loadEvals() {
   let data; try { data = await api("/api/evals"); } catch (e) { return err(e); }
   state.evals = data.evals;
@@ -1002,8 +1040,14 @@ function renderEvalRuns() {
         el("button", { class: "btn tiny", onclick: () => doRenameEval(ev.name) }, "rename"),
         el("button", { class: "btn tiny danger", onclick: () => doDeleteEval(ev.name) }, "del"))));
   }
+  foldSameColumns($("#evals-table"), $("#evals-same"), [{ i: 2, label: "task" }, { i: 3, label: "at" }]);
+  const rated = runs.filter((r) => r.rating).length, th = $("#evals-rate-th");
+  th.textContent = runs.length ? `rating ${rated}/${runs.length}` + (state.evalRatedFirst ? " ▾" : "") : "rating";
+  th.className = "c-rate" + (rated ? " sortable" : "") + (state.evalRatedFirst ? " on" : "");
+  th.title = rated ? `${rated} of ${runs.length} runs are rated — click to ${state.evalRatedFirst ? "go back to newest first" : "bring the rated runs to the top"}` : "no run of this model is rated yet";
   updateEvalSel();
 }
+$("#evals-rate-th").addEventListener("click", () => { state.evalRatedFirst = !state.evalRatedFirst; renderEvalRuns(); });
 function updateEvalSel() {
   const runs = evalGroupRuns(state.evalGroup), n = runs.filter((r) => state.evalSel.has(r.name)).length;
   $("#btn-eval-del-selected").disabled = !n;

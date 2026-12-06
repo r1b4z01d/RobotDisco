@@ -149,6 +149,16 @@ tbody tr.playing { background: rgba(47,179,201,.12); }
 .stars .on { color: var(--star); }
 .task-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* the list and the player share the height: the grip between them is dragged to give either more room */
+.split-grip { flex: none; height: 9px; cursor: row-resize; border-top: 1px solid var(--line); background: repeating-linear-gradient(90deg, #4a4f5c 0 3px, transparent 3px 6px) center / 36px 2px no-repeat; touch-action: none; }
+.split-grip:hover, .split-grip.dragging { background-color: rgba(255,255,255,.08); }
+.split-grip + .player { border-top: 0; }
+#work-panel.ep-collapsed .split-grip { display: none; }
+/* a column whose every row says the same thing: said once here, the column put away */
+.same-cols { padding: 5px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.same-cols[hidden] { display: none; }
+.same-cols b { color: var(--fg); font-weight: 600; }
+th.sortable { cursor: pointer; white-space: nowrap; } th.sortable:hover, th.sortable.on { color: var(--fg); }
 /* player */
 .player { border-top: 1px solid var(--line); flex: 3 1 0; min-height: 200px; display: flex; flex-direction: column; }  /* 3/4 height */
 .player-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); }

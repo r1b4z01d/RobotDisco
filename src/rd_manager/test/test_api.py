@@ -562,3 +562,18 @@ def test_empty_and_error_states(client):
         assert why in cams, why
     assert "naturalWidth" in cams and "getImageData" not in cams                        # judged by frames, not by dark pixels
     assert "No photo" in folks and "Nobody known yet" in folks and "opacity=.2" not in folks
+
+
+def test_datasets_and_evals_share_the_height(client):
+    """The list and the player on Datasets and Evals: a grip between them to drag, columns that say one thing folded
+    into a line above the table (only columns that are read), and the Evals rating column says how many runs are
+    rated and brings them to the top: they were the oldest two of eleven, under a screen of empty stars."""
+    index, script, css = client.get("/").text, client.get("/app.js").text, client.get("/style.css").text
+    assert index.count('class="split-grip"') == 2 and 'data-split="datasets"' in index and 'data-split="evals"' in index
+    for view, grip in (("view-datasets", "datasets"), ("view-evals", "evals")):
+        part = index[index.index(f'id="{view}"'):]
+        assert part.index("episodes-wrap") < part.index(f'data-split="{grip}"') < part.index('class="player"')     # between the list and the player
+    assert "function foldSameColumns" in script and script.count("foldSameColumns(") == 3
+    assert '[{ i: 2, label: "task" }, { i: 7, label: "exposure" }]' in script and '[{ i: 2, label: "task" }, { i: 3, label: "at" }]' in script
+    assert 'id="evals-rate-th"' in index and "state.evalRatedFirst" in script
+    assert ".split-grip" in css and ".same-cols" in css
