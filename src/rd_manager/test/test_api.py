@@ -621,3 +621,24 @@ def test_live_operator_view_and_presets(client):
     for number in ("tf ${stats.tfHz", "${stats.fps} fps", "robot (${pose.x"):
         assert "dbg ? `" + number in status or "(dbg ? `" + number in status, number          # numbers: only in debug
     assert "border-bottom-color: var(--ok)" in page                              # the switches: still underlined labels
+
+
+def test_one_visual_system(client):
+    """One file says what a colour means and which two fonts there are (static/system.css): green healthy, amber
+    attention, red fault, grey off. The console and every page it embeds load it; state pills take their colours
+    from it. On Maps "navigation: running" was amber like "SLAM: stopped": a unit's pill is now its state's colour."""
+    css, style, script = client.get("/static/system.css").text, client.get("/style.css").text, client.get("/app.js").text
+    for var in ("--sans:", "--mono:", "--st-ok:", "--st-warn:", "--st-bad:", "--st-off:", "--st-ok-bg:", "--st-bad-fg:"):
+        assert var in css, var
+    assert "tabular-nums" in css
+    for path in ("/", "/live/3d", "/live/", "/backdoor/", "/teleop/", "/folks/"):
+        page = client.get(path).text
+        assert "/static/system.css" in page, path
+        assert "ui-monospace" not in page and "system-ui, sans-serif" not in page, path          # fonts: from the one file
+    assert "ui-monospace" not in style and "font: 14px/1.45 var(--sans)" in style
+    for rule in (".tag.ok { background: var(--st-ok-bg)", ".tag.warn { background: var(--st-warn-bg)", ".tag.bad { background: var(--st-bad-bg)",
+                 ".badge-status.running { background: var(--st-ok-bg)", ".badge-status.fatal, .badge-status.exited { background: var(--st-bad-bg)"):
+        assert rule in style, rule
+    for raw in ("#ffb347", "#9fe3a6", "#ff6b6b", "#c89a2b"):                        # no state colour written out a second time
+        assert raw not in style, raw
+    assert 'RUNNING: " ok", STOPPED: ""' in script and '(running === runningIsGood ? " ok" : " warn")' not in script

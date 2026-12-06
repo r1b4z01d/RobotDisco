@@ -1,0 +1,22 @@
+/* One visual system for the console and every page it embeds: what a colour means, and the two fonts.
+
+   A state has one colour wherever it is shown (a pill, a dot, a line of text):
+     green  = healthy, running, done          --st-ok
+     amber  = needs attention, in between     --st-warn
+     red    = a fault                         --st-bad
+     grey   = off, stopped, not in use        --st-off
+   Each has a solid (dots, borders), a dark background for a pill and a light text colour for a dark page. Red is
+   not used for a button that is merely there; green is not used for "this switch is on".
+
+   Fonts: one sans-serif for words, one monospace for values and logs. Digits are even-width in both, so a number
+   that changes does not shake the line it is on. */
+:root {
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --st-ok: #2fbf5b;   --st-ok-bg: #12331d;   --st-ok-fg: #9fe3a6;
+  --st-warn: #ffb347; --st-warn-bg: #3d2c0c; --st-warn-fg: #f3c874;
+  --st-bad: #ff5c5c;  --st-bad-bg: #3a1414;  --st-bad-fg: #ff9b9b;
+  --st-off: #6b6b74;  --st-off-bg: #1e1e22;  --st-off-fg: #8a8a92;
+}
+html body { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+html body .mono, html body code, html body pre, html body kbd, html body textarea { font-family: var(--mono); font-variant-numeric: tabular-nums; }

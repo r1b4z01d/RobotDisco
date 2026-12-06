@@ -21,7 +21,7 @@
     #cams figure.cam .box img:not([src]) { visibility: hidden; }      /* no stream: no broken-image icon, no alt text over the tile */
     #cams figure.cam .why { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 6px 10px; font-size: 11px; line-height: 1.35; color: #9aa0ad; }
     #cams figure.cam .why[hidden] { display: none; }
-    #cams figure.cam.dead figcaption { color: #c93c3c; }
+    #cams figure.cam.dead figcaption { color: var(--st-bad-fg, #ff9b9b); }
   `;
   const H_DEFAULT = 150, H_BIG = 420, H_MIN = 40, H_MAX = 900;
   // skip: camera names that get no checkbox and no panel here (the 3D page draws the face on the robot itself)

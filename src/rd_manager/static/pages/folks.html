@@ -1,8 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Robot Disco — folks</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/system.css?v=1">
 <style>
-  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #14161a; color: #e6e6e6; }
+  body { font: 14px/1.4 var(--sans); margin: 0; background: #14161a; color: #e6e6e6; }
   main { padding: 16px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
   .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 8px; padding: 10px; }
@@ -15,7 +16,7 @@
   .kv b { color: #e6e6e6; }
   button { width: 100%; margin-top: 4px; background: #2b3340; color: #eee; border: 1px solid #3a4454; border-radius: 6px; padding: 5px; cursor: pointer; }
   button.danger { background: #a3302e; border-color: #a3302e; }
-  .mono { font-family: ui-monospace, monospace; } .muted { color: #8a94a6; }
+  .mono { font-family: var(--mono); } .muted { color: #8a94a6; }
 </style><link rel="stylesheet" href="/static/touch.css?v=1"></head>
 <body><main>
 <div id="status" class="mono muted">…</div>

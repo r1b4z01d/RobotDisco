@@ -1542,12 +1542,14 @@ document.querySelectorAll('input[name="map-source"]').forEach((r) => r.addEventL
 var mapsTimer = null, mapsData = null;   // var: showView() may run for #maps before this block is reached (TDZ)
 const fmtMapSize = (m) => m.metres ? `${m.metres[0]} × ${m.metres[1]} m` : "?";
 const fmtMB = (b) => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " kB";
-// one badge per unit, all alike. Mapping needs localization (AMCL) and navigation OUT of the way, so for
-// those two RUNNING is the no-go (red) and STOPPED is green; for SLAM it is the other way round.
+// one pill per unit, coloured by its state as everywhere in the console: running green, stopped grey, in between
+// amber, failed red. (They used to be coloured by "is this right for mapping", so "navigation: running" was amber
+// on an ordinary day, the same as "SLAM: stopped".) What mapping needs is in the pill's hover text.
+const UNIT_STATE_CLASS = { RUNNING: " ok", STOPPED: "", STARTING: " warn", STOPPING: " warn", BACKOFF: " warn", FATAL: " bad", EXITED: " bad", UNKNOWN: " warn" };
 function mapsUnitBadge(units, key, label, runningIsGood) {
-  const st = units[key] || "—", running = st === "RUNNING";
-  const cls = st === "—" ? "" : (running === runningIsGood ? " ok" : " warn");
-  return el("span", { class: "tag" + cls, title: key }, `${label}: ${st.toLowerCase()}`);
+  const st = units[key] || "—";
+  return el("span", { class: "tag" + (UNIT_STATE_CLASS[st] || ""), title: `${key} · ` + (runningIsGood ? "runs while a map is being made" : "runs while the robot uses a map; stopped while one is being made") },
+    `${label}: ${st.toLowerCase()}`);
 }
 function mapCard(m, d) {
   const busy = d.mapping || (d.job && d.job.running);

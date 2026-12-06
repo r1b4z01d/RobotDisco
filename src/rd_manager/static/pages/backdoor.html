@@ -1,8 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Robot Disco — backdoor</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/system.css?v=1">
 <style>
-  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #14161a; color: #e6e6e6; }
+  body { font: 14px/1.4 var(--sans); margin: 0; background: #14161a; color: #e6e6e6; }
   main { padding: 16px; max-width: 1100px; }
   /* every word on the page starts with a capital (Bryan, 2026-12-05). Not what is typed or read back as it is: the
      boxes, the logs, code, names that come from files and from ROS, and units (class asis) */
@@ -41,7 +42,7 @@
   button:disabled { opacity: .5; cursor: default; }
   input, select, textarea { background: #0f1115; color: #eee; border: 1px solid #3a4454; border-radius: 6px; padding: 6px 8px; }
   input[type=range] { width: 160px; }
-  .mono { font-family: ui-monospace, monospace; font-size: 12px; } .muted { color: #8a94a6; } .ok { color: #7bd88f; } .warn { color: #f0b35c; }
+  .mono { font-family: var(--mono); font-size: 12px; } .muted { color: #8a94a6; } .ok { color: var(--st-ok-fg); } .warn { color: var(--st-warn); } .bad { color: var(--st-bad-fg); }
   pre { background: #0f1115; padding: 8px; border-radius: 6px; max-height: 160px; overflow: auto; }
   table { border-collapse: collapse; } td { padding: 2px 10px 2px 0; }
   #joints td { text-align: center; padding: 2px 8px; }

@@ -14,9 +14,9 @@ body.robot { display: flex; flex-direction: column; min-height: 100vh; }
   font: 12px/1 var(--mono); padding: 6px 9px; border-radius: 999px;
   background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
 }
-.pill.ok { color: #9fe3a6; border-color: var(--ok); }
-.pill.warn { color: #f0c66a; border-color: #8a6a1a; }
-.pill.bad { color: #ff9b9b; border-color: var(--danger-2); }
+.pill.ok { color: var(--st-ok-fg); border-color: var(--st-ok); }
+.pill.warn { color: var(--st-warn-fg); border-color: var(--st-warn); }
+.pill.bad { color: var(--st-bad-fg); border-color: var(--st-bad); }
 
 .fault {
   display: flex; align-items: center; gap: 12px; padding: 10px 16px;
@@ -111,7 +111,7 @@ body.log-collapsed .cam { height: min(54vh, 680px); }
 .expo-cam .val .med.bright { color: #ff9b9b; }
 .expo-cam .btn { padding: 2px 10px; min-height: 0; line-height: 1.5; }
 .big-stat { font-size: 20px; font-weight: 700; margin: 2px 0 6px; }
-.big-stat .on { color: #ff6b6b; }
+.big-stat .on { color: var(--st-bad); }
 .slider { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 4px 0; }
 .slider input { flex: 1; accent-color: var(--accent); }
 .slider .val { min-width: 36px; text-align: right; }

@@ -11,8 +11,7 @@
   --danger-2: #c94a4a;
   --ok: #1e8737;
   --star: #e0b400;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
+}                              /* --sans, --mono and the state colours (--st-*): static/system.css */
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -20,7 +19,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 14px/1.45 var(--sans);
   display: flex;
   flex-direction: column;
 }
@@ -36,7 +35,7 @@ header {
 .source-switch { margin-right: 14px; font-weight: 500; font-size: 12px; display: inline-flex; gap: 10px; align-items: center; }
 .source-switch label { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .source-switch label:has(input:checked) { color: var(--fg); }
-.source-switch label:has(input[value="sim"]:checked) { color: #ffb347; }
+.source-switch label:has(input[value="sim"]:checked) { color: var(--st-warn); }
 .source-switch input { accent-color: var(--accent); margin: 0; }
 .hdr-right { justify-self: stretch; justify-content: flex-end; display: flex; align-items: center; gap: 12px; min-width: 0; }   /* stretch, not end: sized to its column so the path can ellipsize */
 .monitor { font-size: 12px; color: var(--muted); padding: 2px 6px; border-radius: 4px; }
@@ -67,7 +66,7 @@ nav.views-right { margin-right: 8px; }      /* the arm / data tabs sit right of 
 .card-foot { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
 .badge-status { font-size: 10px; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; letter-spacing: .5px; }
 .badge-status.training { background: var(--accent); color: #04222a; }
-.badge-status.done { background: var(--ok); color: #fff; }
+.badge-status.done { background: var(--st-ok-bg); color: var(--st-ok-fg); }
 .badge-status.stopped { background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
 .progress { height: 7px; background: var(--panel); border-radius: 4px; overflow: hidden; margin-top: 9px; }
 .progress > span { display: block; height: 100%; background: var(--accent); transition: width .5s; }
@@ -85,9 +84,9 @@ nav.views-right { margin-right: 8px; }      /* the arm / data tabs sit right of 
 .robot-hint { padding: 16px; font-size: 13px; }
 .routes-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .routes-bar a { text-decoration: none; font-size: 14px; }
-#route-status.ok, #map-status.ok { color: #9fe3a6; }
+#route-status.ok, #map-status.ok { color: var(--st-ok-fg); }
 .robot-hint code { display: block; margin-top: 8px; font-family: var(--mono); font-size: 12px; color: var(--fg); white-space: pre-wrap; }
-#robot-status.ok { color: #9fe3a6; }
+#robot-status.ok { color: var(--st-ok-fg); }
 
 /* collapse toggles */
 .btn.icon { padding: 4px 9px; font-weight: 700; line-height: 1; }
@@ -150,10 +149,12 @@ tbody tr.playing { background: rgba(47,179,201,.12); }
 .c-op { width: 120px; }
 .c-num { width: 64px; text-align: center; }
 /* grasp count >1: present-but-notable, so recovery episodes stand out when scanning */
-.tag.warn {
-  display: inline-block; min-width: 18px; padding: 1px 6px; border-radius: 9px;
-  background: #5a3d12; color: #f0c674; font-family: var(--mono); font-size: 12px;
-}
+/* a tag is a small pill; with a state it takes the state's colour (system.css), without one it is grey */
+.tag { display: inline-block; min-width: 18px; padding: 1px 7px; border-radius: 9px; font-family: var(--mono); font-size: 12px; text-align: center;
+  background: var(--st-off-bg); color: var(--st-off-fg); border: 1px solid var(--line); }
+.tag.ok { background: var(--st-ok-bg); color: var(--st-ok-fg); border-color: transparent; }
+.tag.warn { background: var(--st-warn-bg); color: var(--st-warn-fg); border-color: transparent; }
+.tag.bad { background: var(--st-bad-bg); color: var(--st-bad-fg); border-color: transparent; }
 .c-act { width: 210px; white-space: nowrap; }
 .ep-input { width: 100%; background: var(--bg); border: 1px solid var(--line); color: var(--fg); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
 .ep-input:focus { outline: none; border-color: var(--accent); }
@@ -223,10 +224,10 @@ table.svc { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.svc th { text-align: left; color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 table.svc td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 table.svc tr.svc-row:hover td { background: var(--panel-2); }
-table.svc td.name { font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: nowrap; }
-.badge-status.running { background: var(--ok); color: #fff; }
-.badge-status.starting, .badge-status.stopping, .badge-status.backoff { background: #c89a2b; color: #1a1400; }
-.badge-status.fatal, .badge-status.exited { background: var(--danger); color: #fff; }
+table.svc td.name { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+.badge-status.running { background: var(--st-ok-bg); color: var(--st-ok-fg); }
+.badge-status.starting, .badge-status.stopping, .badge-status.backoff { background: var(--st-warn-bg); color: var(--st-warn-fg); }
+.badge-status.fatal, .badge-status.exited { background: var(--st-bad-bg); color: var(--st-bad-fg); }
 .badge-status.unknown { background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
 table.svc .acts { white-space: nowrap; }
 table.svc .acts .btn { padding: 3px 8px; font-size: 12px; margin-right: 4px; }
@@ -234,11 +235,11 @@ table.svc tr.svc-log td { background: #0f1115; padding: 0; }
 table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflow: auto; font-size: 11px; line-height: 1.4; color: #c8ccd6; white-space: pre-wrap; }
 .svc-logbar { display: flex; gap: 8px; align-items: center; padding: 4px 12px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .svc-job { padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12px; }
-.svc-job.on { color: #ffb347; }
+.svc-job.on { color: var(--st-warn); }
 
 /* Hand tab */
-#hand-status.ok { color: #9fe3a6; }
-#hand-status.warn { color: #ffb347; }
+#hand-status.ok { color: var(--st-ok-fg); }
+#hand-status.warn { color: var(--st-warn); }
 
 /* Landmarks tab */
 .lm-list { flex: 1; overflow-y: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(640px, 1fr)); gap: 10px; align-content: start; }
@@ -257,8 +258,8 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .lm-task-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .lm-task .btn.danger { margin-left: 0; }
 .lm-card .btn.danger { margin-left: auto; color: var(--danger-2); }
-#lm-status.ok { color: #9fe3a6; }
-#lm-status.warn { color: #ffb347; }
+#lm-status.ok { color: var(--st-ok-fg); }
+#lm-status.warn { color: var(--st-warn); }
 #lm-name { width: 200px; }
 
 /* the header grid is 1fr auto 1fr: the right block must be able to shrink, or on a long datasets path
@@ -267,8 +268,8 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 #datasets-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* robot speaker volume: in the header on every tab (the speaker is the robot's, not the tab's) */
 .hdr-batt { font-size: 12px; flex-shrink: 0; white-space: nowrap; }
-.hdr-batt.warn { color: #ffb347; }
-.hdr-batt.bad { color: #ff6b6b; font-weight: 600; }
+.hdr-batt.warn { color: var(--st-warn); }
+.hdr-batt.bad { color: var(--st-bad); font-weight: 600; }
 .hdr-vol { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .hdr-vol input[type=range] { width: 150px; accent-color: var(--accent); margin: 0; display: block; }
 /* the slider: a drop-down under the percentage, there while the pointer is on the percentage or on the slider, while
@@ -280,9 +281,9 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 #vol-pct { cursor: default; }
 .hdr-vol input[type=range]:disabled { opacity: .35; }
 .hdr-vol .btn.icon { padding: 2px 6px; font-size: 14px; line-height: 1; }
-.hdr-vol .btn.icon.off { color: #ffb347; }
+.hdr-vol .btn.icon.off { color: var(--st-warn); }
 #vol-pct { width: 3.2em; text-align: right; font-size: 12px; }
-#vol-pct.warn { color: #ffb347; }
+#vol-pct.warn { color: var(--st-warn); }
 
 /* ---- Live view activity log (collapsible, bottom) ---- */
 .actlog { flex: none; border-top: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
@@ -295,14 +296,14 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .actlog-units .chip { border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; font-size: 11px; cursor: pointer; color: var(--muted); user-select: none; }
 .actlog-units .chip.on { color: var(--fg); background: var(--panel-2); border-color: var(--accent); }
 .actlog-units .chip.down { text-decoration: line-through; opacity: .55; }
-.actlog-body { height: 240px; overflow: auto; background: #0f1115; padding: 4px 12px; font: 11px/1.45 ui-monospace, Menlo, monospace; resize: vertical; }
+.actlog-body { height: 240px; overflow: auto; background: #0f1115; padding: 4px 12px; font: 11px/1.45 var(--mono); resize: vertical; }
 .actlog-body[hidden] { display: none; }
 .al-row { display: flex; gap: 8px; white-space: pre-wrap; word-break: break-word; color: #c8ccd6; }
 .al-t { color: #6b7280; flex: none; }
 .al-u { flex: none; width: 5.5em; color: #7aa2f7; }
 .al-n { flex: none; color: #6b7280; }
-.al-row.WARN .al-m { color: #ffb347; }
-.al-row.ERROR .al-m, .al-row.FATAL .al-m { color: #ff7b7b; }
+.al-row.WARN .al-m { color: var(--st-warn); }
+.al-row.ERROR .al-m, .al-row.FATAL .al-m { color: var(--st-bad-fg); }
 .al-row.wait .al-m { font-weight: 600; }
 .al-x { color: #6b7280; flex: none; }
 .al-row.incident { padding: 1px 0; }
@@ -351,7 +352,7 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .tag-list { padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .tag-card { margin: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
 .tag-card .tag-id { font-weight: 700; }
-.tag-card .tag-id.seen { color: #39d353; }
+.tag-card .tag-id.seen { color: var(--st-ok); }
 /* ten tabs on the left: none may wrap, and on a narrow window the song gives way first */
 nav.views .nav-btn { white-space: nowrap; }
 @media (max-width: 1650px) { .music-box #music-now { max-width: 240px; } nav.views .nav-btn { padding-left: 9px; padding-right: 9px; } }
@@ -367,7 +368,7 @@ nav.views .nav-btn { white-space: nowrap; }
 .verdict.pass.judged { background: #24602a; color: #eaffea; }
 .verdict.fail.judged { background: #6a2626; color: #ffecec; }
 #evals-table .c-num { width: 76px; }
-.badge-status.receiving { background: #c89a2b; color: #1a1400; }
+.badge-status.receiving { background: var(--st-warn-bg); color: var(--st-warn-fg); }
 .card-top .badge-status + .badge-status { margin-left: 6px; }
 .brand { user-select: none; -webkit-user-select: none; cursor: pointer; }
 /* the arm guard's bar: amber while the base is locked, red while the lock is overridden */
@@ -386,10 +387,10 @@ nav.views .nav-btn { white-space: nowrap; }
 .health-chip[hidden] { display: none; }
 .health-chip span { overflow: hidden; text-overflow: ellipsis; }
 .health-chip i, .health-pop .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #6b6b74; }
-.health-chip.ok i, .health-pop .ok .dot { background: #2fbf5b; }
-.health-chip.warn i, .health-pop .warn .dot { background: #ffb347; }
-.health-chip.bad i, .health-pop .bad .dot { background: #ff5c5c; }
-.health-chip.warn { border-color: #7a5a1c; } .health-chip.bad { border-color: #8a2a2a; background: #2a1414; }
+.health-chip.ok i, .health-pop .ok .dot { background: var(--st-ok); }
+.health-chip.warn i, .health-pop .warn .dot { background: var(--st-warn); }
+.health-chip.bad i, .health-pop .bad .dot { background: var(--st-bad); }
+.health-chip.warn { border-color: var(--st-warn-bg); } .health-chip.bad { border-color: #8a2a2a; background: var(--st-bad-bg); }
 .health-chip:hover, .health-chip[aria-expanded=true] { border-color: var(--accent); }
 .health-pop { position: fixed; z-index: 65; width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; background: var(--panel); border: 1px solid var(--line);
   border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 6px 0; }
