@@ -109,6 +109,19 @@ class TestSay(unittest.TestCase):
             rclpy.spin_once(self.node, timeout_sec=0.1)
         self.node.destroy_subscription(sub)
         self.assertEqual(got[:2], [0.0, 0.0])
+        # its switch (the console's checkbox, latched): off, it says so on /audio/beat
+        from rclpy.qos import QoSDurabilityPolicy, QoSProfile, ReliabilityPolicy
+        from std_msgs.msg import Bool, Float64MultiArray
+        beats = []
+        sub = self.node.create_subscription(Float64MultiArray, '/audio/beat', lambda m: beats.append(list(m.data)), 10)
+        switch = self.node.create_publisher(Bool, '/audio/beat_enabled', QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        for on, hears in ((False, -2.0), (True, -1.0)):
+            switch.publish(Bool(data=on))
+            end = time.monotonic() + 10
+            while time.monotonic() < end and not (beats and beats[-1][2] == hears):
+                rclpy.spin_once(self.node, timeout_sec=0.1)
+            self.assertEqual(beats[-1], [0.0, 0.0, hears])
+        self.node.destroy_subscription(sub)
 
 
 @launch_testing.post_shutdown_test()

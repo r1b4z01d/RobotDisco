@@ -198,7 +198,13 @@ def test_groove_and_raise_the_roof_keep_time_with_the_music():
             c = G.compile(name, bpm)
             beats = c["beat"] / (60.0 / bpm)
             assert abs(math.log2(beats) - round(math.log2(beats))) < 1e-9, (name, bpm, c["beat"])      # 1/2, 1, 2, 4 beats
-            assert 0.9 <= c["beat"] < 1.95, (name, bpm, c["beat"])
+            assert 0.66 <= c["beat"] <= 1.34, (name, bpm, c["beat"])
+            if 90 < bpm < 180:
+                assert c["beat"] == pytest.approx(2 * 60.0 / bpm)          # the hand at one end of its swing on every beat
+            # the sway is a segment of its own, which the wave server starts on the beat: a quarter of a sway in,
+            # the hand is at the end of its first swing
+            assert [s.get("on_beat") for s in c["segments"]][-1] == pytest.approx(c["beat"] / 4)
+            assert sum(1 for s in c["segments"] if s.get("on_beat")) == 1
             q = np.array([p for seg in c["segments"] for p in seg["q"]])
             speed = np.abs(np.diff(q, axis=0)) * G.RATE
             assert speed.max() <= G.PUMP + 1e-6
@@ -211,4 +217,4 @@ def test_groove_and_raise_the_roof_keep_time_with_the_music():
     # the other gestures do not sway and take no notice
     assert G.compile("palm_up", 120)["segments"] == G.compile("palm_up")["segments"] and G.compile("palm_up", 120)["beat"] is None
     amp, period, cycles = G.beat_sway((0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8, 120)
-    assert period == 1.0 and cycles == 10 and 0.6 <= amp[4] / 0.22 <= 1.0
+    assert period == 1.0 and cycles == 10 and G.SWAY_LEAST <= amp[4] / 0.22 <= 1.0

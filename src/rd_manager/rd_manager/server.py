@@ -809,10 +809,43 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
 
     tail_last: dict = {}             # how the last arm gesture asked for here went: {motion, ok, message, t}, t None while it runs
 
-    def _music_bpm():
-        """The tempo of the music the robot hears now (rd_audio's /audio/bpm), or None: no steady beat, or no word of it."""
-        bpm, heard = getattr(B, "tempo", (0.0, 0.0))
-        return round(bpm, 1) if bpm > 0 and time.monotonic() - heard < 3.0 else None
+    # the beat tracker (rd_audio/tempo.py): its switch is kept here and said to it (latched) at start and on a change
+    beat_file = Path(data_dir) / "beat_tracker.json"
+
+    def _beat_on() -> bool:
+        try:
+            return bool(json.loads(beat_file.read_text()).get("enabled", True))
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def _beat_state() -> dict:
+        """{enabled, running: the tracker is heard from, bpm: the music's tempo or None, listening: "speaker" |
+        "microphone" | "" (silence, or off)}."""
+        bpm, hears, heard = getattr(B, "beat", (0.0, -1.0, 0.0))
+        running = heard > 0 and time.monotonic() - heard < 3.0
+        return {"enabled": _beat_on(), "running": running, "bpm": round(bpm, 1) if running and bpm > 0 else None,
+                "listening": {1.0: "speaker", 0.0: "microphone"}.get(hears, "") if running else ""}
+
+    if B and hasattr(B, "set_beat_tracker"):
+        B.set_beat_tracker(_beat_on())
+
+    @app.post("/api/expressions/beat")
+    def api_expressions_beat(body: dict = Body(...)):
+        """{on}: the beat tracker on or off. Off, it listens to nothing (the microphone neither) and the tail's
+        sways go at their own speed. Kept across restarts."""
+        on = body.get("on")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "on: true or false")
+        try:
+            tmp = beat_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"enabled": on}) + "\n")
+            tmp.replace(beat_file)
+        except OSError as e:
+            raise HTTPException(500, f"the switch could not be kept: {e}")
+        live = bool(B and hasattr(B, "set_beat_tracker"))
+        if live:
+            B.set_beat_tracker(on)
+        return {"ok": True, "enabled": on, "live": live}
 
     @app.post("/api/arm/wave")
     def api_arm_wave(body: dict = Body(default={})):
@@ -1404,7 +1437,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             signals = None
         return {"face": {"running": running, "rows": face},
                 "panels": {"configured": bool(panels_url), "showing": st["showing"], "signals": signals, "rows": panels},
-                "tail": {"rows": tail, "last": dict(tail_last) or None, "bpm": _music_bpm()}}
+                "tail": {"rows": tail, "last": dict(tail_last) or None}, "beat": _beat_state()}
 
     @app.get("/api/panels/expressions/{name}.png")
     def api_panel_expression_png(name: str, scale: int = 2):

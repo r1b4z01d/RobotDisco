@@ -396,7 +396,14 @@ def test_expressions(client, tmp_path):
     # the tail: the wave (with its switch) and the arm's gestures, which only go on a click
     assert [r["name"] for r in tail] == ["wave", "palm_up", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
     assert tail[0]["enabled"] is True and all(r["enabled"] is None and r["glyph"] and r["what"] for r in tail[1:]) and d["tail"]["last"] is None
-    assert d["tail"]["bpm"] is None                                # no music heard: the Tail heading says nothing of a tempo
+    # the beat tracker: on to start with, nothing heard of it here; its switch is kept
+    assert d["beat"] == {"enabled": True, "running": False, "bpm": None, "listening": ""}
+    assert client.post("/api/expressions/beat", json={"on": "no"}).status_code == 400
+    assert client.post("/api/expressions/beat", json={"on": False}).json()["enabled"] is False
+    assert client.get("/api/expressions").json()["beat"]["enabled"] is False
+    assert client.post("/api/expressions/beat", json={"on": True}).json()["enabled"] is True
+    page = client.get("/static/pages/backdoor.html").text
+    assert 'id="expr-beat-on"' in page and "/api/expressions/beat" in page
     # a thumbnail for every picture: a PNG of one panel, 32 x 48 LEDs (Sound's is a drawing of equaliser bars: the
     # effect itself is the WLED's own)
     for n in names:

@@ -131,7 +131,11 @@
   <pre id="door-log" class="mono" hidden></pre>
 </div>
 <div class="card" id="sec-expressions">
-  <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span></div>
+  <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span>
+    <span style="margin-left:auto; display:flex; gap:8px; align-items:center" title="The beat tracker listens to the music the robot plays (or, when it plays none, to the room) and finds its tempo and where the beats fall. Groove and Raise the roof sway on the beat. Off, it listens to nothing and they sway at their own speed.">
+      <span id="expr-beat" class="mono muted"></span>
+      <label><input type="checkbox" id="expr-beat-on" onchange="exprBeat(this)"> beat tracker</label>
+    </span></div>
   <div class="expr-cols">
     <div class="expr-group"><h4>Face <span id="expr-face-state" class="mono muted"></span></h4><table class="expr" id="expr-face"></table></div>
     <div class="expr-group"><h4>Panels <span id="expr-panels-state" class="mono muted"></span></h4><table class="expr" id="expr-panels"></table></div>
@@ -281,8 +285,17 @@ async function exprLoad() {
   $("expr-face-state").textContent = d.face.running ? "" : "the face is not running: switches are kept for when it starts";
   $("expr-panels-state").textContent = d.panels.configured ? "" : "no LED panels configured";
   const last = d.tail.last;                     // how the last gesture asked for here went: the arm's own words when it did not go
-  const music = d.tail.bpm ? `music at ${Math.round(d.tail.bpm)} BPM: Groove and Raise the roof keep time` : "";      // the tempo rd_audio hears
-  $("expr-tail-state").textContent = last && last.ok == null ? `${last.motion}…` : last && !last.ok ? `${last.motion}: ${last.message}` : music;
+  $("expr-tail-state").textContent = !last ? "" : last.ok == null ? `${last.motion}…` : last.ok ? "" : `${last.motion}: ${last.message}`;
+  const beat = d.beat || {};                    // the beat tracker, at the right of the title bar
+  const box = $("expr-beat-on");
+  if (document.activeElement !== box) box.checked = !!beat.enabled;
+  $("expr-beat").textContent = !beat.enabled ? "off" : !beat.running ? "not running" : beat.bpm ? `♪ ${beat.bpm.toFixed(1)} BPM · ${beat.listening}`
+    : beat.listening ? `no steady beat · ${beat.listening}` : "silence";
+}
+async function exprBeat(box) {
+  await post("/api/expressions/beat", { on: box.checked });
+  box.blur();
+  exprLoad();
 }
 async function exprEnable(group, name, box) {
   const d = await post("/api/expressions/enable", { group, name, on: box.checked });

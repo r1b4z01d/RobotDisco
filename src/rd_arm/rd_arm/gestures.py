@@ -75,11 +75,16 @@ POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the 
 #                                       done if somebody did
 MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (the recorded wave: 0.45) and in a sway
 # In time with the music (Bryan, 2026-12-05: Groove and Raise the roof "should follow the bpm"). compile() is given
-# the tempo (rd_audio's /audio/bpm) and a sway takes a whole number of beats, as short as the arm can do it: no joint
-# faster than PUMP or harder than SWAY_ACCEL (what the sways ask without music), the swing made smaller for that
-# down to SWAY_LEAST of its size, and past that twice as many beats to a swing. A tempo that is the music's half or
-# double gives the same sway. With no tempo a sway keeps its own period.
-SWAY_ACCEL, SWAY_LEAST = 6.0, 0.6        # rad/s2, and the least share of a sway's size
+# the tempo (rd_audio's /audio/beat) and a sway takes a whole number of beats, as short as the arm can do it: no
+# joint faster than PUMP or harder than SWAY_ACCEL, the swing made smaller for that down to SWAY_LEAST of its size,
+# and past that twice as many beats to a swing. From 90 to 180 BPM that is two beats to a sway: the hand at one end
+# of its swing on every beat. A tempo that is the music's half or double gives the same sway. A timed sway is a
+# segment of its own with `on_beat`, the seconds from its start to the first end of a swing: the wave server
+# starts it so that this falls on a beat. With no tempo a sway keeps its own period.
+# SWAY_ACCEL: the sways without music ask 6 rad/s2; at 6 a sway at 130 BPM and faster had to take four beats,
+# which did not look like keeping time ("not really tracking", Bryan's first try). 10 is a quarter of what the
+# UR's own joint moves allow.
+SWAY_ACCEL, SWAY_LEAST = 10.0, 0.5       # rad/s2, and the least share of a sway's size
 BPM_RANGE = (40.0, 240.0)
 GESTURES = {
     "palm_up": dict(label="Palm up", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for five seconds",
@@ -262,9 +267,10 @@ def _nudge(q0, offset, seconds: float) -> list:
 
 def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says what it does
     """A gesture ready to run: {name, label, pre_hand, start, segments: [{q: [[6]..] at RATE, hand: [(t, curls)],
-    touch: seconds or 0, needs_touch: bool}], mirror: the fingers are the camera's while it plays, beat: the seconds
-    one sway takes when it was timed to the music (`bpm`, see beat_sway), else None}. ValueError for an unknown
-    gesture or a bad argument."""
+    touch: seconds or 0, needs_touch: bool, on_beat: seconds from its start to the moment that should fall on a
+    beat (only in a sway timed to the music)}], mirror: the fingers are the camera's while it plays, beat: the
+    seconds one sway takes when it was timed to the music (`bpm`, see beat_sway), else None}. ValueError for an
+    unknown gesture or a bad argument."""
     name, arg = split(motion)
     if name not in GESTURES:
         raise ValueError(f"no gesture {name!r} (there are: {', '.join(GESTURES)})")
@@ -325,6 +331,10 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             amp, period, cycles = beat_sway(amp, float(step[2]), float(step[3]), bpm)
             if bpm and BPM_RANGE[0] <= float(bpm) <= BPM_RANGE[1]:
                 beat = period
+                if len(seg["q"]) > 1 or seg["hand"]:           # what came before is its own segment: this one waits for the beat
+                    segments.append(seg)
+                    seg = {"q": [list(q)], "hand": [], "touch": 0.0, "needs_touch": False}
+                seg["on_beat"] = period / 4
             seg["q"] += _sway(q, amp, period, cycles)
         elif kind == "nudge":
             seg["q"] += _nudge(q, step[1], float(step[2]))

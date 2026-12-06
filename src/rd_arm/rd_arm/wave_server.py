@@ -17,6 +17,7 @@ hand-tuned staged ramps; the planner replaces the staging.
 from __future__ import annotations
 from rd_bringup.process import exit_with_parent
 
+import math
 import threading
 import time
 
@@ -37,7 +38,7 @@ from moveit_msgs.srv import GetStateValidity
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
-from std_msgs.msg import Bool, Float32, Float32MultiArray, String
+from std_msgs.msg import Bool, Float32MultiArray, Float64MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -87,8 +88,16 @@ class WaveServer(Node):
         self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 5)
         self.offsets_pub = self.create_publisher(Float32MultiArray, "/hand/offsets", 5)
         # the music's tempo (rd_audio/tempo.py, once a second; 0 = no steady beat): the swaying gestures keep time with it
-        self._tempo = (0.0, 0.0)
-        self.create_subscription(Float32, "/audio/bpm", lambda m: setattr(self, "_tempo", (float(m.data), time.monotonic())), 5, callback_group=self.cb)
+        # and where its beats fall: (bpm, the time of a beat in unix seconds, when heard of). A timed sway is started
+        # so that the hand is at the end of a swing on a beat; for that the two delays on the way are learnt from
+        # every such sway (the controller's own account of it): how long after a trajectory is sent it begins, and
+        # how far the arm runs behind it
+        self._tempo = (0.0, 0.0, 0.0)
+        self.create_subscription(Float64MultiArray, "/audio/beat", self._on_beat, 5, callback_group=self.cb)
+        self.declare_parameter("beat_start_lag", 0.03)      # s, until learnt
+        self.declare_parameter("beat_arm_lag", 0.05)        # s, until learnt
+        self.declare_parameter("beat_trim", 0.0)            # s by eye: positive = the swings come later (ros2 param set /wave_server beat_trim 0.05)
+        self._lags = [float(self.get_parameter("beat_start_lag").value), float(self.get_parameter("beat_arm_lag").value)]
         self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
         # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
         # stream's: no gesture, and above all no finger command into somebody's grasp. Only gestures and waves ask this
@@ -440,6 +449,51 @@ class WaveServer(Node):
         finally:
             self.destroy_subscription(sub)
 
+    def _on_beat(self, m: Float64MultiArray):
+        if len(m.data) >= 2:
+            self._tempo = (float(m.data[0]), float(m.data[1]), time.monotonic())
+
+    def _wait_for_beat(self, lead_in: float, cancelled) -> bool:
+        """Wait (less than a beat) so that a trajectory sent now has its moment `lead_in` seconds in fall on a beat
+        of the music. False when there is no beat to go by."""
+        bpm, beat, heard = self._tempo
+        if bpm <= 0.0 or time.monotonic() - heard > 3.0:
+            return False
+        period = 60.0 / bpm
+        end = time.monotonic() + (beat + float(self.get_parameter("beat_trim").value) - (time.time() + sum(self._lags) + lead_in)) % period
+        while time.monotonic() < end and not cancelled():
+            time.sleep(0.002)
+        return True
+
+    def _learn_lags(self, seen: list, sent: float, period: float) -> None:
+        """From the controller's account of a timed sway [(wall time, time into the trajectory, wanted, actual)]:
+        how long after it was sent the trajectory began, and how far the arm ran behind it. Both are kept (half
+        the old, half the new) for the next wait for the beat."""
+        if len(seen) < 20 or not period:
+            return
+        start = min(w - t for w, t, _, _ in seen) - sent
+        t = np.array([s[1] for s in seen])
+        want, got = np.array([s[2] for s in seen]), np.array([s[3] for s in seen])
+        if want.shape != got.shape or want.ndim != 2:
+            return
+        j = int(np.argmax(want.max(axis=0) - want.min(axis=0)))
+        full = (t >= period / 2) & (t <= t.max() - period / 2 - 0.3)        # the swings at full size
+        if full.sum() < 15:
+            return
+        w = 2 * math.pi / period
+        basis = np.stack([np.sin(w * t[full]), np.cos(w * t[full]), np.ones(int(full.sum()))], axis=1)
+        phase = []
+        for x in (want[full, j], got[full, j]):
+            a, b, _ = np.linalg.lstsq(basis, x, rcond=None)[0]
+            phase.append(math.atan2(b, a))
+        behind = ((phase[0] - phase[1] + math.pi) % (2 * math.pi) - math.pi) / w
+        if not (0.0 <= start <= 0.5 and -0.05 <= behind <= 0.4):
+            self.get_logger().info(f"timed sway: its delays could not be read (began {start * 1000:.0f} ms after it was sent, arm {behind * 1000:.0f} ms behind)")
+            return
+        self._lags = [0.5 * self._lags[0] + 0.5 * start, 0.5 * self._lags[1] + 0.5 * max(0.0, behind)]
+        self.get_logger().info(f"timed sway: it began {start * 1000:.0f} ms after it was sent and the arm ran {behind * 1000:.0f} ms behind it; "
+                               f"the next one allows {sum(self._lags) * 1000:.0f} ms")
+
     def _play_gesture(self, handle, g, cancelled) -> tuple[bool, str, str]:
         """The gesture's segments, the arm already at its first pose: (ok, message, note for the result)."""
         total = max(gestures.seconds(g), 1e-3)
@@ -451,14 +505,22 @@ class WaveServer(Node):
             q, _ = motions.cap_steps(seg["q"], max_dq)
             length = (len(q) - 1) / gestures.RATE
             if len(q) > 1:
+                on_beat = bool(seg.get("on_beat")) and self._wait_for_beat(seg["on_beat"], cancelled)
                 timers = [threading.Timer(t, self._curls, args=(c,)) for t, c in seg["hand"]]
                 for t in timers:
                     t.start()
+                seen, sent = [], time.time()
 
-                def on_progress(fb, done=done):
+                def on_progress(fb, done=done, seen=seen, on_beat=on_beat):
                     t = fb.feedback.actual.time_from_start
-                    self._feedback(handle, "moving", 0.1 + 0.8 * min(1.0, (done + t.sec + t.nanosec * 1e-9) / total))
+                    t = t.sec + t.nanosec * 1e-9
+                    if on_beat:
+                        seen.append((time.time(), t, list(fb.feedback.desired.positions), list(fb.feedback.actual.positions)))
+                    self._feedback(handle, "moving", 0.1 + 0.8 * min(1.0, (done + t) / total))
                 ok, msg = self.moveit.execute(trajectory_msg([(i / gestures.RATE, s) for i, s in enumerate(q)]), cancelled=cancelled, progress=on_progress)
+                if ok and on_beat:
+                    self._learn_lags(seen, sent, g["beat"])
+                    note = note or "on the beat"
                 if not ok:
                     for t in timers:
                         t.cancel()
@@ -479,7 +541,7 @@ class WaveServer(Node):
         g = m = None
         try:
             if gestures.known(goal.motion):
-                bpm, heard = self._tempo
+                bpm, _, heard = self._tempo
                 g = gestures.compile(goal.motion, bpm if time.monotonic() - heard < 3.0 else None)
             else:
                 m = motions.load_motion(goal.motion or "wave")

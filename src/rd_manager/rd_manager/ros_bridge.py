@@ -245,9 +245,15 @@ class RosBridge:
         # value until somebody set one, and the page disables a slider with no value (the robot, 2026-11-10)
         self.volume = None
         n.create_subscription(Float32, "/audio/volume", lambda m: setattr(self, "volume", float(m.data)), 10, callback_group=self.cb)
-        # the music's tempo as rd_audio hears it (once a second, 0 = no steady beat): what the tail's sways keep time with
-        self.tempo = (0.0, 0.0)                        # (beats per minute, when heard)
-        n.create_subscription(Float32, "/audio/bpm", lambda m: setattr(self, "tempo", (float(m.data), time.monotonic())), 10, callback_group=self.cb)
+        # the music's beat as rd_audio's tracker hears it (once a second): what the tail's sways keep time with.
+        # (bpm or 0 = no steady beat, what it listens to: 1 speaker, 0 microphone, -1 silence, -2 switched off, when heard)
+        from std_msgs.msg import Float64MultiArray
+        self.beat = (0.0, -1.0, 0.0)
+        n.create_subscription(Float64MultiArray, "/audio/beat",
+                              lambda m: len(m.data) >= 3 and setattr(self, "beat", (float(m.data[0]), float(m.data[2]), time.monotonic())), 10, callback_group=self.cb)
+        self.beat_enabled_pub = n.create_publisher(Bool, "/audio/beat_enabled", latched)       # the tracker's switch: it reads the last word said
+        if getattr(self, "_beat_wanted", None) is not None:                                     # asked for before this publisher was there
+            self.beat_enabled_pub.publish(Bool(data=self._beat_wanted))
         # and its mute: the header button showed only mutes made from this page, not the voice assistant's or the desktop's
         self.muted = False
         n.create_subscription(Bool, "/audio/muted", lambda m: setattr(self, "muted", bool(m.data)), 10, callback_group=self.cb)
@@ -389,6 +395,13 @@ class RosBridge:
         self.nav2_active_client = n.create_client(Trigger, "/lifecycle_manager_navigation/is_active", callback_group=self.cb)
         self.nav2_active = False
         self._nav2_fut = None
+
+    def set_beat_tracker(self, on: bool) -> None:
+        """Switch rd_audio's beat tracker on or off (latched: a tracker that starts later hears it too)."""
+        from std_msgs.msg import Bool
+        self._beat_wanted = bool(on)
+        if getattr(self, "beat_enabled_pub", None) is not None:      # else _subscribe says it once the publisher is there
+            self.beat_enabled_pub.publish(Bool(data=bool(on)))
 
     def _set_json(self, key, text):
         try:

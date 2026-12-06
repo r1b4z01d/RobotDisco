@@ -367,15 +367,31 @@ class TestArm(unittest.TestCase):
             self.assertFalse(res.result().result.success)
             self.assertIn('motion:', res.result().result.message)
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.01)
-        # 5. music: with a tempo on /audio/bpm (rd_audio's listener) the groove's sways take whole beats of it
-        from std_msgs.msg import Float32
-        bpm = self.node.create_publisher(Float32, '/audio/bpm', 5)
-        timer = self.node.create_timer(0.2, lambda: bpm.publish(Float32(data=120.0)))
+        # 5. music: with a beat on /audio/beat (rd_audio's listener) the groove's sways take two beats each, and
+        # the hand is at an end of its swing on the beats
+        from sensor_msgs.msg import JointState
+        from std_msgs.msg import Float64MultiArray
+        beat_pub = self.node.create_publisher(Float64MultiArray, '/audio/beat', 5)
+        first_beat = time.time()
+        timer = self.node.create_timer(0.2, lambda: beat_pub.publish(Float64MultiArray(data=[120.0, first_beat, 1.0])))
+        wrist = []
+
+        def on_joints(m):
+            if 'ur_wrist_2_joint' in m.name:
+                wrist.append((time.time(), m.position[list(m.name).index('ur_wrist_2_joint')]))
+        sub = self.node.create_subscription(JointState, '/joint_states', on_joints, 50)
         self.spin(1.0)
         msg, phases, curls, low, bad = self._gesture('groove')
         self.node.destroy_timer(timer)
-        self.assertIn("a sway every 1.00 s to the music's 120 BPM", msg)
+        self.node.destroy_subscription(sub)
+        self.assertIn("on the beat, a sway every 1.00 s to the music's 120 BPM", msg)
         self.assertEqual(bad, 0)
+        mid = gestures.POSES['hand_up'][4]
+        ends = [wrist[i][0] for i in range(1, len(wrist) - 1)
+                if abs(wrist[i][1] - mid) > 0.18 and abs(wrist[i][1] - mid) >= abs(wrist[i - 1][1] - mid) and abs(wrist[i][1] - mid) > abs(wrist[i + 1][1] - mid)]
+        self.assertGreaterEqual(len(ends), 12, 'the swings of a ten second groove')
+        off = [(t - first_beat + 0.25) % 0.5 - 0.25 for t in ends]
+        self.assertLess(max(abs(o) for o in off), 0.08, f'the ends of the swings are not on the beats: {[round(o, 3) for o in off]}')
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), q0)), 0.05, 'not back where it started')
 
     def test_8_mirror(self):
