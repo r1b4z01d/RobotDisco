@@ -28,6 +28,10 @@
   #gps-fix { font-size: 13px; } #gps-fix.none { color: var(--muted); }
   #gps-path { width: 100%; aspect-ratio: 11 / 8; background: #15171c; border: 1px solid var(--line); border-radius: 8px; display: block; }
   #gps-dist { font-size: 12px; color: var(--muted); }
+  #geo-row { justify-content: flex-start; margin: 2px 0 0; } #geo-note { font-size: 12px; color: var(--muted); }
+  /* the map's credit, on the picture where its makers ask for it: never under a panel or behind a switch */
+  #geo-credit { position: absolute; right: 10px; bottom: 8px; z-index: 3; background: rgba(0,0,0,.66); padding: 3px 8px; border-radius: 6px; font-size: 11px; color: #e6e6e6; text-decoration: none; }
+  #geo-credit[hidden] { display: none; }
   .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
   input[type=number], select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
   input[type=number] { width: 60px; }
@@ -84,6 +88,11 @@
       <div id="gps-fix" class="none">—</div>
       <canvas id="gps-path" width="550" height="400" title="the path the GPS has seen since the first good fix, north up, in metres from where it began. One antenna: no heading while the robot stands still"></canvas>
       <div id="gps-dist" class="mono">—</div>
+      <div class="row" id="geo-row">
+        <button class="chip" data-geo="street" title="lay a street map on the ground around the robot (click again: the plain grid)">Street</button>
+        <button class="chip" data-geo="satellite" title="lay an aerial picture on the ground around the robot (click again: the plain grid)">Satellite</button>
+      </div>
+      <div id="geo-note" class="mono"></div>
       <div class="row" style="justify-content:flex-start"><button id="gps-reset" title="forget the path and start it again from where the robot is now">reset path</button></div>
     </section>
     <section class="acc open" data-acc="scene">
@@ -175,6 +184,7 @@
     <div id="status">starting…</div>
     <div id="toolbar" class="inside-only"><button id="t-orbit" class="on" title="left drag = orbit · right drag = pan · wheel = zoom">orbit</button><button id="t-goal" title="click the floor, drag for the heading, release = publish /goal_pose">nav goal</button><button id="t-init" title="click the floor, drag for the heading, release = publish /initialpose">initial pose</button><button id="t-cone" hidden title="simulation: click the floor to drop a cone; drag a cone to move it (in any tool); shift-click a cone to remove it">cone</button></div>
     <div id="hint" hidden></div>
+    <a id="geo-credit" class="outside-only" target="_blank" rel="noopener" hidden></a>
   </div>
 </div>
 <script src="/static/halt.js?v=1"></script>
@@ -193,6 +203,8 @@ let outside = new URLSearchParams(location.search).get("place") === "outside";
 const INSIDE_ONLY = new Set(["#l-map", "#l-global", "#l-plan", "#l-localplan", "#l-goal", "#l-particles", "#l-apriltags", "#l-route"]);
 const on = (id) => $(id).checked && !(outside && INSIDE_ONLY.has(id));
 let placeChanged = () => {};                                       // set once the scene exists
+let geoShown = () => false;                                        // outside, a street map or an aerial picture is the ground
+let geoRefit = () => {};                                           // the page set its own first view: a map's view goes back on top of it
 document.body.classList.toggle("outside", outside);
 window.addEventListener("message", (e) => {
   const place = e.data && e.data.rdPlace;
@@ -698,7 +710,7 @@ async function pollTf() {
     robotTarget.pos.set(root[0], root[1], root[2]); robotTarget.quat.set(root[3], root[4], root[5], root[6]); robotTarget.yaw = yaw;
     if (!robotTarget.has || !viewInit) {                              // first fix (or back after a loss): snap
       robotPos.set(bf[0], bf[1], bf[2]); if (robotModel) { robotModel.position.copy(robotTarget.pos); robotModel.quaternion.copy(robotTarget.quat); }
-      if (!viewInit) { setView(robotPos.clone()); viewInit = true; }
+      if (!viewInit) { setView(robotPos.clone()); viewInit = true; geoRefit(); }
     }
     robotTarget.has = true; robotTarget.t = performance.now();
   } else { pose = null; robotTarget.has = false; }
@@ -797,7 +809,8 @@ $("#cam-top").onclick = () => setView(controls.target.clone(), camera.position.d
 $("#cam-robot").onclick = () => { if (pose) setView(robotPos.clone(), 8, 35, pose.yaw * 180 / Math.PI); };   // from in front: its face, not its back
 function applyVisibility() {
   if (mapMesh) mapMesh.visible = on("#l-map");
-  grid.visible = axes.visible = on("#l-grid") || outside;         // outside the grid is the ground: there is no map to stand on
+  axes.visible = on("#l-grid") || outside;
+  grid.visible = on("#l-grid") || (outside && !geoShown());       // outside the grid is the ground, until a map is laid on it
   if (robotModel) robotModel.visible = on("#l-robot");
   robotRing.visible = robotHeading.visible = !(robotModel && on("#l-robot"));
   frameAxes.visible = on("#l-frames");
@@ -904,17 +917,152 @@ function animate() {
     x.strokeStyle = "#9aa0ad"; x.lineWidth = 3; x.beginPath(); x.arc(X(0), Y(0), 9, 0, 2 * Math.PI); x.stroke();          // where it began
     if (here) { x.fillStyle = "#4fd6ff"; x.beginPath(); x.arc(X(here[0]), Y(here[1]), 9, 0, 2 * Math.PI); x.fill(); }      // where it is
   };
+  // ---- Outside: the ground. A street map or an aerial picture as tiles around the robot (/api/gps/map,
+  // rd_manager/geo_tiles.py). This page asks for a tile by how far it lies from an anchor it does not know, so no
+  // coordinates come here. East is +x and north is +y; the ground is slid so that the GPS's place is under the robot.
+  // One antenna: which way the robot faces on the map is not known, and nothing here pretends to know it.
+  const geo = { layer: "street", meta: null, track: null, shown: "", pinned: -1, stale: false, viewed: "", before: null, drawn: "", queue: [], loading: 0, group: new THREE.Group(), tiles: new THREE.Group() };
+  try { const v = localStorage.getItem("map3d.geo"); if (v === "street" || v === "satellite" || v === "off") geo.layer = v; } catch (e) { /* no storage */ }
+  geo.group.add(geo.tiles); geo.group.visible = false; scene.add(geo.group);
+  // The ground map is a backdrop: its tiles are drawn first and touch no depth, then the path on them, and then the
+  // scene as ever. So the robot, the lidar's points on the floor and the footprint all show over the map, whatever
+  // the depth buffer makes of two things a few centimetres apart seen from 200 m up. The path is a ribbon (a WebGL
+  // line is one pixel wide).
+  const GEO_BACK = -20;                             // the draw order of the tiles; the path's parts come just after
+  const geoInk = (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+  const geoOver = (mesh, order) => { mesh.renderOrder = GEO_BACK + order; mesh.frustumCulled = false; mesh.visible = false; geo.group.add(mesh); return mesh; };
+  const geoPath = geoOver(new THREE.Mesh(new THREE.BufferGeometry(), geoInk(0x1f6feb)), 1);
+  const geoRing = geoOver(new THREE.Mesh(new THREE.RingGeometry(0.975, 1, 128), geoInk(0x1f6feb)), 1);
+  const geoStart = geoOver(new THREE.Mesh(new THREE.RingGeometry(0.9, 1.5, 32), geoInk(0x1f6feb)), 2);
+  const geoHere = geoOver(new THREE.Mesh(new THREE.CircleGeometry(1.4, 32), geoInk(0x1f6feb)), 3);
+  const geoHereEdge = geoOver(new THREE.Mesh(new THREE.RingGeometry(1.4, 1.9, 32), geoInk(0xffffff)), 3);
+  const geoRibbon = (pts, w) => {                   // one quad a step, and a small square at each corner to close the joints
+    const v = [], h = w / 2;
+    for (let i = 0; i < pts.length; i++) {
+      const [x, y] = pts[i];
+      v.push(x - h, y - h, 0, x + h, y - h, 0, x + h, y + h, 0, x - h, y - h, 0, x + h, y + h, 0, x - h, y + h, 0);
+      if (!i) continue;
+      const [px, py] = pts[i - 1], d = Math.hypot(x - px, y - py);
+      if (d < 1e-6) continue;
+      const nx = -(y - py) / d * h, ny = (x - px) / d * h;
+      v.push(px + nx, py + ny, 0, px - nx, py - ny, 0, x - nx, y - ny, 0, px + nx, py + ny, 0, x - nx, y - ny, 0, x + nx, y + ny, 0);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3)); return g;
+  };
+  const geoLayer = () => (outside && geo.meta && geo.meta.available && geo.meta.layers[geo.layer]) || null;
+  geoShown = () => !!geoLayer();
+  const geoClear = () => {
+    for (const m of [...geo.tiles.children]) { geo.tiles.remove(m); m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); }
+    geo.shown = ""; geo.queue = [];
+  };
+  // Tiles are asked for two at a time, the nearest first: a browser gives one site six connections, and the rest of
+  // this console (HALT with it) must never wait behind a slow map. A tile that did not come is asked for again later.
+  const GEO_AT_ONCE = 2, GEO_AGAIN_MS = 30000;
+  const geoPump = () => {
+    while (geo.loading < GEO_AT_ONCE && geo.queue.length) {
+      const mesh = geo.queue.shift(), key = mesh.userData.key;
+      if (key !== geo.shown) continue;
+      geo.loading++;
+      texLoader.load(`/api/gps/map/tile/${key}/${mesh.userData.dx}/${mesh.userData.dy}`, (t) => {
+        geo.loading--;
+        if (geo.shown !== key) t.dispose();
+        else { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; mesh.material.map = t; mesh.material.needsUpdate = true; mesh.visible = true; }
+        geoPump();
+      }, undefined, () => { geo.loading--; mesh.userData.failed = performance.now(); geoPump(); });     // no network, or the map's server said no
+    }
+  };
+  const geoBuild = () => {                          // the tiles of this layer around this anchor, once
+    const L = geoLayer(), key = L ? `${geo.layer}/${geo.meta.rev}` : "";
+    if (key === geo.shown) {
+      for (const m of geo.tiles.children) if (m.userData.failed && performance.now() - m.userData.failed > GEO_AGAIN_MS) { m.userData.failed = 0; geo.queue.push(m); }
+      geoPump();
+      return;
+    }
+    geoClear(); geo.shown = key;
+    if (!L) return;
+    const T = L.tile_m;
+    for (let dy = -L.span; dy <= L.span; dy++) for (let dx = -L.span; dx <= L.span; dx++) {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(T, T), new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false }));
+      mesh.position.set((dx + 0.5 - L.fx) * T, -(dy + 0.5 - L.fy) * T, 0);      // a tile's rows run south
+      mesh.renderOrder = GEO_BACK; mesh.visible = false;                        // shown once its picture has come
+      mesh.userData = { key, dx, dy, failed: 0 };
+      geo.tiles.add(mesh);
+    }
+    geo.queue = [...geo.tiles.children].sort((a, b) => Math.hypot(a.userData.dx, a.userData.dy) - Math.hypot(b.userData.dx, b.userData.dy));
+    geoPump();
+  };
+  const geoPlace = () => {                          // where the ground lies, the path on it, and the words under the buttons
+    for (const b of document.querySelectorAll("#geo-row button")) b.classList.toggle("on", b.dataset.geo === geo.layer);
+    const L = geoLayer(), m = geo.meta, note = $("#geo-note"), credit = $("#geo-credit");
+    geo.group.visible = !!L; credit.hidden = !L;
+    note.textContent = geo.layer === "off" ? "" : geo.stale ? "The console needs a restart before it can fetch a map"
+      : !m ? "" : !m.available ? "No map yet: it loads at the first fix, however rough"
+      : m.anchor === "rough" ? `Placed by a rough fix: the robot is somewhere in the ring (±${m.accuracy_m} m). North is up; which way the robot faces on the map is not known`
+      : "North is up. One antenna: which way the robot faces on the map is not known";
+    applyVisibility();
+    if (!L) return;
+    credit.textContent = L.credit; credit.href = L.link;
+    const t = geo.track || {}, onPath = m.anchor === "path" && t.started && t.here;
+    const bx = pose ? robotPos.x : 0, by = pose ? robotPos.y : 0;
+    if (onPath) geo.group.position.set(bx - t.here[0], by - t.here[1], 0);      // the GPS's place is under the robot
+    else if (geo.pinned !== m.rev) geo.group.position.set(bx, by, 0);           // a rough fix: its place is where the robot stood when it came
+    geo.pinned = m.rev;
+    const pts = onPath ? (t.points || []).concat([t.here]) : [], drawn = `${geo.layer}/${m.rev}/${pts.length}/${onPath ? t.here : ""}`;
+    const w = Math.max(0.8, L.tile_m / 150);                                        // the path's width: readable from as high as this map is looked at
+    geoPath.visible = pts.length > 1;
+    if (geoPath.visible && geo.drawn !== drawn) { geoPath.geometry.dispose(); geoPath.geometry = geoRibbon(pts, w); }
+    geo.drawn = drawn;
+    geoStart.visible = geoHere.visible = geoHereEdge.visible = !!onPath;            // where the path began, and where the GPS is now
+    for (const mark of [geoStart, geoHere, geoHereEdge]) mark.scale.setScalar(w / 0.8);
+    if (onPath) { geoHere.position.set(t.here[0], t.here[1], 0); geoHereEdge.position.copy(geoHere.position); }
+    geoRing.visible = m.anchor === "rough" && m.accuracy_m > 0;
+    if (geoRing.visible) geoRing.scale.set(m.accuracy_m, m.accuracy_m, 1);
+  };
+  const geoView = () => {
+    // a map just laid: look straight down from high enough to read it, north up (the robot's own view is a few
+    // metres across, where a street map is one blank tile and an aerial picture a blur). Once per map, not per poll.
+    // The view from before is put back when the map goes (switched off, or back Inside).
+    const L = geoLayer(), at = () => new THREE.Vector3(pose ? robotPos.x : 0, pose ? robotPos.y : 0, 0);
+    if (L && geo.viewed !== geo.layer) {
+      if (!geo.viewed) geo.before = { eye: camera.position.clone().sub(at()), target: controls.target.clone().sub(at()) };
+      geo.viewed = geo.layer;
+      setView(at(), Math.min(500, L.tile_m * 1.5), 0.01, -90);
+    }
+    if (!L && geo.viewed) {
+      geo.viewed = "";
+      if (geo.before) { controls.target.copy(geo.before.target.add(at())); camera.position.copy(geo.before.eye.add(at())); controls.update(); geo.before = null; }
+    }
+  };
+  geoRefit = () => { if (geo.viewed) { geo.viewed = ""; geo.before = null; geoView(); } };
+  const geoPoll = async () => {
+    if (outside && geo.layer !== "off" && !document.hidden && window.innerWidth > 0) {
+      try {
+        const r = await fetch("/api/gps/map");
+        geo.stale = r.status === 404;
+        geo.meta = r.ok ? await r.json() : null;
+      } catch (e) { /* keep what is shown */ }
+    }
+    geoBuild(); geoPlace(); geoView();
+  };
+  for (const b of document.querySelectorAll("#geo-row button")) b.onclick = () => {
+    geo.layer = geo.layer === b.dataset.geo ? "off" : b.dataset.geo;
+    try { localStorage.setItem("map3d.geo", geo.layer); } catch (e) { /* ignore */ }
+    geoPoll();
+  };
+  setInterval(geoPoll, 5000);
   const gpsPoll = async () => {
     if (!outside || document.hidden || !(window.innerWidth > 0)) return;
     try {
       const r = await fetch("/api/gps/track");
       if (!r.ok) { $("#gps-fix").className = "none"; $("#gps-fix").textContent = "The console did not answer for the GPS (an older console service: it needs a restart)"; return; }
-      gpsDraw(await r.json());
+      const t = await r.json();
+      geo.track = t;
+      gpsDraw(t); geoPlace();
     } catch (e) { /* keep the last picture */ }
   };
   $("#gps-reset").onclick = async () => { try { await fetch("/api/gps/track/reset", { method: "POST" }); } catch (e) { /* the next poll shows it */ } gpsPoll(); };
   setInterval(gpsPoll, 1000);
-  placeChanged = () => { setTool("orbit"); applyVisibility(); pollCostmaps().catch(() => {}); gpsPoll(); };
+  placeChanged = () => { setTool("orbit"); applyVisibility(); pollCostmaps().catch(() => {}); gpsPoll(); geoPoll(); };
   placeChanged();
   if (window.initCams) initCams({ view: $("#view"), panel: $("#cam-panel"), top: 44, skip: ["face"] });   // below the tool buttons
   if (window.initDrivePad) initDrivePad({ view: $("#view"), panel: $("#drive-panel") });

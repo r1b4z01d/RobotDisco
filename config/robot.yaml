@@ -173,6 +173,22 @@ site:                            # where the robot lives: the voice assistant's 
     latitude: 30.2672            # downtown Austin: city level is all a forecast needs
     longitude: -97.7431
 
+gps:                             # Septentrio mosaic-X5 (rd_gps). Live's Outside view lays a map on the ground:
+  map:                           # tiles fetched by the console on the robot and kept in <data>/map_tiles (rd_manager/geo_tiles.py)
+    user_agent: robot-console-map/1.0    # what the map servers are told is asking; OpenStreetMap wants an application's name here
+    street:                      # OpenStreetMap's own tile server: its policy is in geo_tiles.py's header
+      url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+      zoom: 18
+      span: 2                    # tiles each way from the robot's own: 5 x 5, about 300 m each way
+      credit: "© OpenStreetMap contributors"
+      link: "https://www.openstreetmap.org/copyright"
+    satellite:                   # USGS National Map aerial imagery: open, United States only, no finer than zoom 16
+      url: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"
+      zoom: 16
+      span: 1
+      credit: "USDA, USGS The National Map: Orthoimagery"
+      link: "https://www.usgs.gov/programs/national-geospatial-program/national-map"
+
 gamepad:                         # the 8BitDo Ultimate 2C; the name and the button numbers go together, per link:
                                  #   Bluetooth:        "8BitDo Ultimate 2C Wireless",            RB 7, LB 6  (measured 2026-11-10)
                                  #   2.4 GHz receiver: "8BitDo Ultimate 2C Wireless Controller", RB 5, LB 4  (kernel xpad, v1 2026-10-31)

@@ -1,8 +1,9 @@
 """The robot's path outdoors, for Live's Outside view: where the GPS says it went, in metres from where the path began.
 
 Pure. `add` takes the GPS's state as rd_gps says it (/gps/state) and `state` gives the path as east / north metres
-from the first usable fix. The coordinates themselves stay here: nothing this returns holds a latitude or a longitude,
-so the page, a screenshot of it or a log of the answer cannot say where the robot lives.
+from the first usable fix. Nothing `state` returns holds a latitude or a longitude, so the page, a screenshot of it or
+a log of the answer cannot say where the robot lives. The first fix itself goes to one place only: the tile map in this
+process (geo_tiles.py, through `origin`), which turns it into map tiles for the ground of the same view.
 
 A fix rougher than GOOD_M is left out (indoors the receiver is tens of metres off). A new point is kept once the robot
 is a step away from the last one, and the step grows with the receiver's own error, so standing still does not draw a
@@ -26,7 +27,7 @@ class GpsTrack:
         self.reset()
 
     def reset(self) -> None:
-        self._origin: Optional[tuple] = None        # (lat, lon) of the first usable fix; never leaves this object
+        self._origin: Optional[tuple] = None        # (lat, lon) of the first usable fix; never in an answer to a page
         self.points: list = []                      # [east, north] metres from the origin
         self.here: Optional[list] = None            # the last usable fix, kept or not
         self.travelled = 0.0
@@ -55,6 +56,10 @@ class GpsTrack:
             if len(self.points) > MAX_POINTS:
                 self.points = self.points[::2] + ([self.points[-1]] if len(self.points) % 2 == 0 else [])
         return True
+
+    def origin(self) -> Optional[tuple]:
+        """(lat, lon) of where the path began, for the tile map only (geo_tiles.py). Never for a page or a log."""
+        return self._origin
 
     def state(self) -> dict:
         here = self.here

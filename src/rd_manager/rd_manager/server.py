@@ -1747,6 +1747,36 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         gps_track.reset()
         return {"ok": True}
 
+    # ---- the ground outdoors: a street map or an aerial picture as tiles around the robot (rd_manager/geo_tiles.py).
+    # A page asks for a tile by how far it lies from an anchor it does not know; this process alone knows where that is.
+    from .geo_tiles import GeoTiles
+    geo_cfg = rd_config.get("gps.map", {}) or {}
+    gps_map = GeoTiles(Path(data_dir) / "map_tiles", layers=geo_cfg, user_agent=str(geo_cfg.get("user_agent") or ""), log=print)
+    if B:
+        B.gps_map = gps_map
+
+    @app.get("/api/gps/map")
+    def api_gps_map():
+        """The outdoor ground map: whether there is an anchor (the path's start, or a rough fix and how rough), its
+        `rev`, and per layer (street, satellite) the zoom, how many tiles each way, a tile's width in metres, where
+        the anchor sits inside its own tile, and the credit to show. No coordinates."""
+        return gps_map.meta()
+
+    @app.get("/api/gps/map/tile/{layer}/{rev}/{dx}/{dy}")
+    def api_gps_map_tile(layer: str, rev: int, dx: int, dy: int):
+        """The tile dx east and dy south of the anchor's own, fetched from the map's server and kept on disk."""
+        try:
+            data, kind = gps_map.tile(layer, rev, dx, dy)
+        except KeyError:
+            raise HTTPException(404, "no such map")
+        except LookupError as e:
+            raise HTTPException(410, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+        return Response(content=data, media_type=kind, headers={"Cache-Control": "no-store"})      # kept on the robot's disk, not in a browser
+
     # ---- music: the Plexamp player on the robot (:32500), the same one the voice assistant plays through
     music = {"skill": None, "status": None, "t": 0.0}
 

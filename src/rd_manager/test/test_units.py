@@ -539,3 +539,114 @@ def test_gps_track_is_metres_from_the_start_and_holds_no_coordinates():
     assert "12.34" not in text and "98.76" not in text             # neither coordinate, nor a piece of one
     tr.reset()
     assert tr.state()["points"] == [] and not tr.state()["started"]
+
+
+def test_map_tiles_are_asked_for_by_offset_and_nothing_a_page_gets_says_where(tmp_path):
+    """Live's Outside ground (geo_tiles.py): the page names a tile by its offset from an anchor it does not know. The
+    anchor's tile numbers appear only in what is asked of the map's server and in the cache's file names; `meta`
+    holds no coordinate and no tile number, and a failing server is never logged with its address."""
+    import json as _json
+    from rd_manager.geo_tiles import GeoTiles, tile_of
+    lat, lon = 12.3456789, 98.7654321                                # invented, nowhere near anything
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+    import time as _time
+    asked, logs, now = [], [], [_time.time()]                        # the kept tiles' age is read off the files' own times
+
+    def fetch(url, agent, timeout=8.0):
+        asked.append((url, agent))
+        if "down" in url:
+            raise OSError(f"no route to {url}")
+        return png
+    g = GeoTiles(tmp_path / "tiles", layers={"street": {"url": "https://tiles.example/{z}/{x}/{y}.png", "zoom": 18, "span": 2},
+                                             "satellite": {"url": "https://down.example/{z}/{y}/{x}", "zoom": 16, "span": 1}},
+                 fetch=fetch, now=lambda: now[0], log=logs.append, first_rev=0)
+    assert GeoTiles(tmp_path / "t0").rev >= 1000                      # the count starts from the clock: not the same after a restart
+    assert g.meta() == {"available": False, "rev": 0, "anchor": None, "accuracy_m": None, "layers": {
+        "street": {"zoom": 18, "span": 2, "credit": "© OpenStreetMap contributors", "link": "https://www.openstreetmap.org/copyright"},
+        "satellite": {"zoom": 16, "span": 1, "credit": "USDA, USGS The National Map: Orthoimagery", "link": "https://www.usgs.gov/programs/national-geospatial-program/national-map"}}}
+    try:
+        g.tile("street", 0, 0, 0)
+        raise AssertionError("a tile without an anchor")
+    except LookupError:
+        pass
+    # indoors: a rough fix anchors the map, a slightly better one does not move it, one twice as good does
+    g.note({"receiver": True, "fix": "gps", "lat": lat + 0.0004, "lon": lon, "h_err": 43.0}, None)
+    g.note({"receiver": True, "fix": "gps", "lat": lat + 0.0003, "lon": lon, "h_err": 30.0}, None)
+    assert g.rev == 1 and g.meta()["anchor"] == "rough" and g.meta()["accuracy_m"] == 43
+    g.note({"receiver": True, "fix": "gps", "lat": lat + 0.0001, "lon": lon, "h_err": 20.0}, None)
+    g.note({"receiver": True, "fix": "none", "lat": lat, "lon": lon, "h_err": 1.0}, None)        # no fix: not an anchor
+    g.note({"receiver": True, "fix": "gps", "lat": lat, "lon": lon, "h_err": 400.0}, None)       # too rough to be one
+    assert g.rev == 2 and g.meta()["accuracy_m"] == 20
+    g.note({"receiver": True, "fix": "rtk_fixed", "lat": lat, "lon": lon, "h_err": 0.02}, (lat, lon))    # the path began
+    g.note({"receiver": True, "fix": "rtk_fixed", "lat": lat + 0.001, "lon": lon, "h_err": 0.02}, (lat, lon))
+    m = g.meta()
+    assert g.rev == 3 and m["anchor"] == "path" and m["accuracy_m"] is None
+    x0, y0, fx, fy = tile_of(lat, lon, 18)
+    assert m["layers"]["street"]["fx"] == round(fx, 4) and m["layers"]["street"]["fy"] == round(fy, 4)
+    assert abs(m["layers"]["street"]["tile_m"] - 149.3) < 0.3                       # 152.87 m at the equator, times cos(latitude)
+    text = _json.dumps(m)
+    for secret in ("12.3", "98.7", str(x0), str(y0)):
+        assert secret not in text, secret
+    # the width of a tile is worked out from the latitude rounded to a twentieth of a degree: the same for a place 2 km on
+    g2 = GeoTiles(tmp_path / "t2", fetch=fetch)
+    g2.note(None, (lat + 0.017, lon + 0.3))
+    assert g2.meta()["layers"]["street"]["tile_m"] == m["layers"]["street"]["tile_m"]
+    # a tile: the anchor's own numbers plus the offset, asked once and then kept
+    data, kind = g.tile("street", 3, 1, -2)
+    assert (data, kind) == (png, "image/png") and asked == [(f"https://tiles.example/18/{x0 + 1}/{y0 - 2}.png", "robot-console-map/1.0")]
+    assert g.tile("street", 3, 1, -2) == (png, "image/png") and len(asked) == 1
+    assert (tmp_path / "tiles" / "street" / "18" / str(x0 + 1) / str(y0 - 2)).read_bytes() == png
+    now[0] += 31 * 86400.0                                                        # a month on: asked again
+    g.tile("street", 3, 1, -2)
+    assert len(asked) == 2
+    for bad, err in ((("street", 2, 0, 0), LookupError), (("street", 3, 3, 0), ValueError), (("street", 3, 0, -3), ValueError), (("roads", 3, 0, 0), KeyError)):
+        try:
+            g.tile(*bad)
+            raise AssertionError(bad)
+        except err:
+            pass
+    assert len(asked) == 2                                                        # none of those reached the map's server
+    # a server that does not answer: said once, without its address or the tile's numbers
+    for _ in range(2):
+        try:
+            g.tile("satellite", 3, 0, 1)
+            raise AssertionError("a tile from a dead server")
+        except RuntimeError as e:
+            assert "example" not in str(e) and e.__cause__ is None
+    assert logs == ["map tiles: the satellite map's server did not answer (OSError)"]
+    assert len(asked) == 3                                                        # asked once: then left alone for 45 s, and tiles answered at once
+    now[0] += 46.0
+    try:
+        g.tile("satellite", 3, 0, 1)
+        raise AssertionError("a tile from a dead server")
+    except RuntimeError:
+        pass
+    assert len(asked) == 4
+    # a server that hangs (no network: the name lookup alone can take a minute) holds a page 5 s at most, then is left alone
+    import threading as _threading
+    from rd_manager import geo_tiles as _gt
+    stuck, real_wait = _threading.Event(), _gt.WAIT_S
+    slow = GeoTiles(tmp_path / "slow", fetch=lambda url, agent: stuck.wait(20) and png, log=logs.append, first_rev=0)
+    slow.note(None, (lat, lon))
+    _gt.WAIT_S = 0.2
+    try:
+        t0 = _time.time()
+        for dx in (0, 1, 2):
+            try:
+                slow.tile("street", 1, dx, 0)
+                raise AssertionError("a tile from a server that hangs")
+            except RuntimeError:
+                pass
+        assert _time.time() - t0 < 1.0                                            # one wait, then two answers at once
+    finally:
+        _gt.WAIT_S = real_wait
+        stuck.set()
+    for _ in range(50):                                                           # the late answer is still kept, for the next time
+        if (tmp_path / "slow" / "street" / "18" / str(x0) / str(y0)).is_file():
+            break
+        _time.sleep(0.05)
+    assert (tmp_path / "slow" / "street" / "18" / str(x0) / str(y0)).read_bytes() == png
+    # the path is reset indoors: back to a rough anchor, and the old rev's tiles are refused
+    g.note({"receiver": True, "fix": "gps", "lat": lat, "lon": lon, "h_err": 43.0}, None)
+    assert g.rev == 4 and g.meta()["anchor"] == "rough"
+

@@ -457,6 +457,34 @@ def test_debug_threads(client):
     assert cpu == sorted(cpu, reverse=True)
 
 
+def test_outside_lays_a_street_map_or_an_aerial_picture_on_the_ground(client):
+    """Live's Outside (Bryan, 2026-12-06: "in outside mode the map should load street / satellite view"). The tiles
+    come through the console, asked for by offset, so the page still holds no coordinates; the map's credit is on
+    the picture; and with no GPS (this test has no ROS) there is no anchor and no tile."""
+    page = client.get("/live/3d").text
+    for mark in ('data-geo="street"', 'data-geo="satellite"', 'id="geo-credit" class="outside-only"', "/api/gps/map/tile/${key}/${mesh.userData.dx}/${mesh.userData.dy}"):
+        assert mark in page, mark
+    part = page[page.index("const geo = {"):page.index("const gpsPoll")]
+    for word in (".lat", ".lon", "latitude", "longitude", "openstreetmap.org", "nationalmap", "{z}"):      # no place and no map server in the page
+        assert word not in part, word
+    assert "grid.visible = on(\"#l-grid\") || (outside && !geoShown());" in page
+    m = client.get("/api/gps/map").json()
+    assert m["available"] is False and m["anchor"] is None and set(m["layers"]) == {"street", "satellite"}
+    for mark in ("const geoView = () =>", "geo.before", "geoRibbon(pts, w)"):       # the view pulls back for a map and comes back after; the path is a ribbon
+        assert mark in page, mark
+    # a slow map must never hold up the console: two tiles at a time, the map a backdrop that touches no depth, and
+    # the page's own first view (at the robot's first pose) does not undo the map's
+    for mark in ("const GEO_AT_ONCE = 2", "mesh.renderOrder = GEO_BACK; mesh.visible = false;", "viewInit = true; geoRefit(); }"):
+        assert mark in page, mark
+    assert all("tile_m" not in L and L["credit"] for L in m["layers"].values())
+    assert client.get("/api/gps/map/tile/street/0/0/0").status_code == 410            # no anchor: nothing is asked of any server
+    assert client.get("/api/gps/map/tile/roads/0/0/0").status_code == 404
+    import inspect
+    from rd_manager import geo_tiles
+    src = inspect.getsource(geo_tiles.GeoTiles)
+    assert "self.log(" in src and "url" not in "".join(line for line in src.splitlines() if "self.log(" in line)
+
+
 def test_stream_deck_section_is_a_switch_and_a_picture(client):
     """The Backdoor's Stream Deck section (Bryan, 2026-12-06): one switch for the whole deck and a picture of its keys.
     The picture cannot press a key: a click on it must never switch teleop on or send the robot to a landmark."""

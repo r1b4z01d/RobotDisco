@@ -269,6 +269,7 @@ class RosBridge:
         # the GPS's state in words, from rd_gps (1 Hz): the header shows the kind of fix on every tab
         self.gps = None
         self.gps_track = None          # a GpsTrack, when the console keeps the outdoor path (set by the server)
+        self.gps_map = None            # a GeoTiles: the street map / aerial picture under the outdoor path (set by the server)
 
         def on_gps(m):
             try:
@@ -277,6 +278,8 @@ class RosBridge:
                 return
             if self.gps_track is not None:
                 self.gps_track.add(self.gps)
+            if self.gps_map is not None:
+                self.gps_map.note(self.gps, self.gps_track.origin() if self.gps_track is not None else None)
         n.create_subscription(String, "/gps/state", on_gps, 5, callback_group=self.cb)
         for key in ("state", "heard", "command", "reply"):   # what it heard (speech or typed), took as the command, answered
             n.create_subscription(String, f"/voice/{key}", (lambda k: lambda m: self._voice_set(k, m.data))(key), 10, callback_group=self.cb)
