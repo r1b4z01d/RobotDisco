@@ -40,4 +40,9 @@
       attcoveuler: false
       pose: false
       aimplusstatus: false
+    # RTK corrections: the receiver has no way to the internet on its USB link, so it opens a port (IPS1) that
+    # rd_gps/ntrip.py feeds with what the caster sends, and puts its position out there once a second for the caster
+    # to pick a base station by. The caster and the login are not here: robot.yaml gps.rtk, and a file on the robot.
+    rtk_settings:
+      ip_server_1: {id: "IPS1", port: 28785, rtk_standard: "auto", send_gga: "sec1", keep_open: true}
     activate_debug_log: false

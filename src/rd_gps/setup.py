@@ -13,5 +13,5 @@ setup(
     install_requires=['setuptools'], zip_safe=True,
     tests_require=['pytest'], extras_require={'test': ['pytest']},
     maintainer='Bryan Ribas', maintainer_email='bryanribas@gmail.com', description='Robot Disco GPS', license='CC-BY-NC-SA-4.0',
-    entry_points={'console_scripts': ['gps_status = rd_gps.status:main']},
+    entry_points={'console_scripts': ['gps_status = rd_gps.status:main', 'ntrip_relay = rd_gps.ntrip:main']},
 )

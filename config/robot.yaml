@@ -173,7 +173,19 @@ site:                            # where the robot lives: the voice assistant's 
     latitude: 30.2672            # downtown Austin: city level is all a forecast needs
     longitude: -97.7431
 
-gps:                             # Septentrio mosaic-X5 (rd_gps). Live's Outside view lays a map on the ground:
+gps:                             # Septentrio mosaic-X5 (rd_gps)
+  rtk:                           # RTK corrections, fetched on the robot and handed to the receiver (rd_gps/ntrip.py)
+    caster: clients.onocoy.com   # onocoy, until the home's own base antenna is up (Bryan, 2026-12-06); then its address goes here
+    port: 2121                   # 2121 is TLS, 2101 plain
+    tls: true
+    mountpoint: NRBY_ADV         # the base station nearest the rover, picked by the position the rover sends
+    version: 1                   # NTRIP 1 or 2 (onocoy takes both)
+    gga_every_s: 10
+    gga_round_deg: 0.01          # the position sent to the caster is rounded to this (about 1 km): enough to pick the station
+    login_file: /home/rd/.robot_face/ntrip.env   # NTRIP_USERNAME= and NTRIP_PASSWORD=, on the robot only; without it nothing connects
+    receiver: 192.168.3.1
+    receiver_port: 28785         # the port the driver opens on the receiver for corrections (rd_gps/config/gps.yaml, ip_server_1)
+  # Live's Outside view lays a map on the ground:
   map:                           # tiles fetched by the console on the robot and kept in <data>/map_tiles (rd_manager/geo_tiles.py)
     user_agent: robot-console-map/1.0    # what the map servers are told is asking; OpenStreetMap wants an application's name here
     street:                      # OpenStreetMap's own tile server: its policy is in geo_tiles.py's header
