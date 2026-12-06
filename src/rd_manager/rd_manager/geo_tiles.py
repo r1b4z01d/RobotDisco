@@ -21,12 +21,14 @@ The map servers are other people's: each has its own rules, and the defaults kee
              for at least seven days, only the tiles a person is looking at (no fetching ahead), a couple of
              connections at a time, and the credit shown on the map.
   satellite  The USGS National Map's aerial imagery: open, no key, the United States only, and no finer than zoom 16
-             (about 2 m a pixel). Another source can be named in robot.yaml (gps.map.satellite: url, zoom, credit).
+             (about 2 m a pixel). Another source can be named in robot.yaml (gps.map.satellite: url, zoom, span,
+             credit, link), and the robot's does: Esri World Imagery, on trial.
 """
 from __future__ import annotations
 
 import collections
 import concurrent.futures
+import hashlib
 import math
 import os
 import threading
@@ -84,6 +86,8 @@ class GeoTiles:
             over = (layers or {}).get(name) or {}
             L = {**base, **{k: v for k, v in over.items() if v not in (None, "")}}
             L["zoom"], L["span"] = max(1, min(22, int(L["zoom"]))), max(1, min(4, int(L["span"])))
+            # one source's tiles are never served as another's: the kept tiles are filed under the source's address
+            L["dir"] = f"{name}-{hashlib.sha1(str(L['url']).encode()).hexdigest()[:8]}"
             self.layers[name] = L
         self.rev = int(now()) % 10 ** 7 * 1000 if first_rev is None else int(first_rev)
         self._anchor: Optional[tuple] = None        # (lat, lon, "path" | "rough", metres): never leaves this object
@@ -150,7 +154,7 @@ class GeoTiles:
         x, y = (x0 + int(dx)) % n, y0 + int(dy)
         if not 0 <= y < n:
             raise ValueError("off the map")
-        f = self.cache / layer / str(z) / str(x) / str(y)
+        f = self.cache / L["dir"] / str(z) / str(x) / str(y)
         kept = self._read(f, fresh=False)
         if kept and self._fresh(f):
             return kept, _kind(kept)

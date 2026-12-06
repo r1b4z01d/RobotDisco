@@ -182,12 +182,14 @@ gps:                             # Septentrio mosaic-X5 (rd_gps). Live's Outside
       span: 2                    # tiles each way from the robot's own: 5 x 5, about 300 m each way
       credit: "© OpenStreetMap contributors"
       link: "https://www.openstreetmap.org/copyright"
-    satellite:                   # USGS National Map aerial imagery: open, United States only, no finer than zoom 16
-      url: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"
-      zoom: 16
-      span: 1
-      credit: "USDA, USGS The National Map: Orthoimagery"
-      link: "https://www.usgs.gov/programs/national-geospatial-program/national-map"
+    satellite:                   # Esri World Imagery (a trial, 2026-12-06): about 0.5 m a pixel at zoom 18. Its terms for use
+      # without an ArcGIS key were not confirmed. The open alternative is the code's default (leave this block out):
+      # the USGS National Map, United States only, no finer than zoom 16 (about 2 m a pixel).
+      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+      zoom: 18
+      span: 2
+      credit: "Powered by Esri · Source: Esri, Maxar, Earthstar Geographics"
+      link: "https://www.esri.com/en-us/legal/terms/full-master-agreement"
 
 gamepad:                         # the 8BitDo Ultimate 2C; the name and the button numbers go together, per link:
                                  #   Bluetooth:        "8BitDo Ultimate 2C Wireless",            RB 7, LB 6  (measured 2026-11-10)

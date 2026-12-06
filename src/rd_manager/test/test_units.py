@@ -595,7 +595,9 @@ def test_map_tiles_are_asked_for_by_offset_and_nothing_a_page_gets_says_where(tm
     data, kind = g.tile("street", 3, 1, -2)
     assert (data, kind) == (png, "image/png") and asked == [(f"https://tiles.example/18/{x0 + 1}/{y0 - 2}.png", "robot-console-map/1.0")]
     assert g.tile("street", 3, 1, -2) == (png, "image/png") and len(asked) == 1
-    assert (tmp_path / "tiles" / "street" / "18" / str(x0 + 1) / str(y0 - 2)).read_bytes() == png
+    kept_in = g.layers["street"]["dir"]                              # filed under the source: another source's tiles are never served as this one's
+    assert kept_in.startswith("street-") and kept_in != GeoTiles(tmp_path / "t3").layers["street"]["dir"] and "dir" not in g.meta()["layers"]["street"]
+    assert (tmp_path / "tiles" / kept_in / "18" / str(x0 + 1) / str(y0 - 2)).read_bytes() == png
     now[0] += 31 * 86400.0                                                        # a month on: asked again
     g.tile("street", 3, 1, -2)
     assert len(asked) == 2
@@ -642,10 +644,10 @@ def test_map_tiles_are_asked_for_by_offset_and_nothing_a_page_gets_says_where(tm
         _gt.WAIT_S = real_wait
         stuck.set()
     for _ in range(50):                                                           # the late answer is still kept, for the next time
-        if (tmp_path / "slow" / "street" / "18" / str(x0) / str(y0)).is_file():
+        if (tmp_path / "slow" / slow.layers["street"]["dir"] / "18" / str(x0) / str(y0)).is_file():
             break
         _time.sleep(0.05)
-    assert (tmp_path / "slow" / "street" / "18" / str(x0) / str(y0)).read_bytes() == png
+    assert (tmp_path / "slow" / slow.layers["street"]["dir"] / "18" / str(x0) / str(y0)).read_bytes() == png
     # the path is reset indoors: back to a rough anchor, and the old rev's tiles are refused
     g.note({"receiver": True, "fix": "gps", "lat": lat, "lon": lon, "h_err": 43.0}, None)
     assert g.rev == 4 and g.meta()["anchor"] == "rough"
