@@ -26,6 +26,7 @@
   button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
   button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .in-console #halt { display: none; }       /* inside the console the header has the one HALT (static/halt.js) */
   #halt { margin-top: auto; width: 100%; padding: 12px; font-size: 16px; font-weight: 700; letter-spacing: .08em; } #halt.halted { background: var(--ok); border-color: var(--ok); }
   #list { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
   #list div { padding: 3px 8px; cursor: pointer; display: flex; justify-content: space-between; }
@@ -105,6 +106,7 @@
   <div id="status">loading…</div>
   <div id="help">click = add after the selected waypoint · drag = move · shift-drag = heading · wheel = zoom · drag empty map = pan · Delete = remove · Ctrl/⌘+Z undo · marked (named, red) poses keep their heading; others face the next by default</div>
 </div>
+<script src="/static/halt.js?v=1"></script>
 <script>
 const $ = s => document.querySelector(s);
 const canvas = $("#c"), ctx = canvas.getContext("2d");

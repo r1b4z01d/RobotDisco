@@ -768,8 +768,8 @@ async function lmAdd() {
   lmRefresh();
 }
 async function lmGoto(lm) {
-  if (!confirm(`Send the robot to “${lm.name}” (${lmPoseText(lm)})? It drives by itself — be ready to HALT (Map tab).`)) return;
-  showView("map");        // to the live map as soon as the Go is accepted: the drive is the thing to watch, and HALT is there
+  if (!confirm(`Send the robot to “${lm.name}” (${lmPoseText(lm)})? It drives by itself — be ready to HALT (top left, or Esc twice).`)) return;
+  showView("map");        // to the live map as soon as the Go is accepted: the drive is the thing to watch (HALT is in the header on every view)
   try { await post(`/api/landmarks/${encodeURIComponent(lm.id)}/goto`, {}); ok(`goal sent: ${lm.name}`); } catch (e) { err(e); }
 }
 async function lmRename(lm) {

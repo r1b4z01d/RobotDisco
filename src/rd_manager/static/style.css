@@ -344,6 +344,14 @@ nav.views .nav-btn { white-space: nowrap; }
 .card-top .badge-status + .badge-status { margin-left: 6px; }
 .brand { user-select: none; -webkit-user-select: none; cursor: pointer; }
 /* the arm guard's bar: amber while the base is locked, red while the lock is overridden */
+/* HALT: the console's one stop, top left on every view. Above the map editor and the dialogs (z-index 60-70), which cover the header */
+.halt-btn { position: relative; z-index: 90; flex: none; margin-right: 10px; padding: 6px 16px; font-size: 13px; font-weight: 700; letter-spacing: .08em;
+  color: #fff; background: #c0392b; border: 1px solid #e2675a; border-radius: 6px; cursor: pointer; }
+.halt-btn:hover { background: #d64533; }
+.halt-btn:active, .halt-btn.busy { transform: scale(.96); }
+.halt-btn.sent { background: var(--ok); border-color: var(--ok); }
+.halt-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.mapedit-bar { padding-left: 112px; }        /* the editor's bar starts right of HALT */
 .guard-bar { display: flex; align-items: center; gap: 10px; padding: 5px 16px; font-size: 13px; background: #3a2c08; color: #f3d48a; border-bottom: 1px solid #6b5211; }
 .guard-bar[hidden] { display: none; }
 .guard-bar.override { background: #4a1414; color: #ffc9c9; border-bottom-color: #8a2a2a; }

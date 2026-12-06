@@ -41,6 +41,7 @@
   #toolbar { position: absolute; right: 10px; top: 8px; z-index: 2; display: flex; gap: 6px; padding: 4px; background: rgba(0,0,0,.6); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(4px); }
   #toolbar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   #side button.halt { margin-top: auto; width: 100%; padding: 12px; font-size: 16px; font-weight: 700; letter-spacing: .08em; }
+  .in-console #t-halt { display: none; }       /* inside the console the header has the one HALT (static/halt.js) */
   #side button.halt.halted { background: var(--ok); border-color: var(--ok); color: #fff; }
   #out { white-space: pre-wrap; font-size: 11px; color: var(--muted); }
   .row.velodyne { align-items: flex-start; flex-wrap: nowrap; gap: 8px; }
@@ -156,6 +157,7 @@
     <div id="hint">left drag = orbit · right drag = pan · wheel = zoom · tools top-right: click the floor and drag for the heading</div>
   </div>
 </div>
+<script src="/static/halt.js?v=1"></script>
 <script src="/static/cams.js?v=4"></script>
 <script src="/static/drivepad.js?v=3"></script>
 <script src="/static/swatches.js"></script>

@@ -10,6 +10,8 @@
 <body>
   <header>
     <nav class="views" id="view-nav">
+      <!-- the one stop of the console: here on every view, above anything that opens over the page (static/halt.js) -->
+      <button id="hdr-halt" class="halt-btn" type="button" title="STOP ALL MOTION: cancel driving, the route, the policy run, a gesture and the arm stream, and send zero velocity. Also: Escape twice, from anywhere in the console.">HALT</button>
       <button class="nav-btn active" data-view="map">Live</button>
       <button class="nav-btn" data-view="maps">Maps</button>
       <button class="nav-btn" data-view="landmarks">Landmarks</button>
@@ -356,6 +358,7 @@
   </main>
 
   <div id="toast" class="toast" hidden></div>
+  <script src="/static/halt.js?v=1"></script>
   <script src="/app.js"></script>
 </body>
 </html>

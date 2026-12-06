@@ -24,6 +24,7 @@
   #menu a:hover { background: #1d2026; }
   #menu a.on { background: #1d2026; border-left-color: #2f6fed; color: #fff; }
   #menu button { margin-top: 10px; }
+  .in-console .own-halt { display: none; }       /* inside the console the header has the one HALT (static/halt.js) */
   #sections { flex: 1 1 0; min-width: 0; }
   #sections > .card { margin-top: 0; }
   @media (max-width: 700px) {
@@ -54,7 +55,7 @@
   table.expr button.pic:hover { border-color: #4f8cff; } table.expr button.pic:active { transform: scale(0.94); } table.expr button.pic.primary { border-color: #4f8cff; background: #1c2a44; } table.expr .nm { min-width: 110px; text-align: center; } table.expr button { min-width: 34px; }
   #door-form td { padding: 4px 12px 4px 0; } #door-form input[type=number] { width: 80px; }
 </style>
-<link rel="stylesheet" href="/static/hand.css?v=1"></head>
+<link rel="stylesheet" href="/static/hand.css?v=1"><script src="/static/halt.js?v=1"></script></head>
 <body><main>
 <h2>Backdoor <span style="font-size:13px;font-weight:400;color:#8a94a6">— Dev Tools &amp; Configs</span></h2>
 <div class="shell">
@@ -68,7 +69,7 @@
   <a href="#odometry">Odometry</a>
   <a href="#arm">UR5e</a>
   <a href="#wled">WLED</a>
-  <button class="danger" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Evaluation): here whatever section is open">HALT</button>
+  <button class="danger own-halt" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Evaluation): here whatever section is open">HALT</button>
 </nav>
 <div id="sections">
 <div class="card" id="sec-arm">
@@ -130,7 +131,7 @@
     <select id="done"><option value="">Run To The Cap</option><option value="closed">Done When Closed</option><option value="open">Done When Open</option></select>
     <label><input type="checkbox" id="record"> record</label>
     <button class="primary" onclick="runPolicy()">Run</button><button class="danger" onclick="post('/api/policy/stop', {})">Stop</button>
-    <button class="danger" onclick="post('/api/halt', {})">HALT</button>
+    <button class="danger own-halt" onclick="post('/api/halt', {})">HALT</button>
   </div>
   <pre id="policy" class="mono"></pre>
 </div>

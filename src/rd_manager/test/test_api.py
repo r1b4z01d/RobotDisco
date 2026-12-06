@@ -499,3 +499,27 @@ def test_hidden_views_close_their_streams(client):
         assert "window.frameElement.getClientRects().length > 0" in text and "onScreen" in text, path
     teleop = client.get("/static/pages/robot/robot.js").text
     assert "feeds.forEach(f => f.drop())" in teleop and "es.close()" in teleop
+
+
+def test_one_halt_in_the_header(client):
+    """HALT has one home: the top left of the console's header, on every view, with Escape twice as its key. The
+    pages the console embeds load the same script, which hides their own HALT inside the console (opened in their
+    own tab they keep it) and hands Escape to the console. The stop takes no body, so the second send to the
+    manager's other port (a bare beacon) is a stop too."""
+    index = client.get("/").text
+    nav = index[index.index('<nav class="views"'):index.index("</nav>")]
+    assert 'id="hdr-halt"' in nav and nav.index('id="hdr-halt"') < nav.index('class="nav-btn')       # first in the header
+    assert "/static/halt.js" in index and index.index("/static/halt.js") < index.index("/app.js")
+    script = client.get("/static/halt.js").text
+    assert "sendBeacon" in script and '"/api/halt"' in script and "Escape" in script and "in-console" in script
+    assert "resume" not in script                                                # it only ever stops
+    for path, own in (("/live/3d", ".in-console #t-halt"), ("/live/", ".in-console #halt"), ("/backdoor/", ".in-console .own-halt"), ("/teleop/", None), ("/folks/", None)):
+        page = client.get(path).text
+        assert "/static/halt.js" in page, path
+        assert own is None or own in page, path
+    assert client.get("/backdoor/").text.count("own-halt") == 3                  # the rule, the menu's button and Evaluation's
+    assert "z-index: 90" in client.get("/style.css").text.split(".halt-btn {")[1][:200]      # above the map editor and dialogs
+    # no body is the beacon's form. This rig has no ROS and its robot does not answer: the stop says it stopped nothing
+    for r in (client.post("/api/halt"), client.post("/api/halt", json={})):
+        assert r.status_code == 200 and r.json()["ok"] is False and "did not answer" in r.json()["error"]
+    assert "nothing was stopped" in script

@@ -422,6 +422,14 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     @app.post("/api/halt")
     def api_halt(body: dict = Body(default={})):
         did = B.halt() if B else ["no ROS bridge"]
+        if not B and robot_url:                       # the GPU box's console: its HALT is the robot's
+            try:
+                import urllib.request
+                req = urllib.request.Request(robot_url.rstrip("/") + "/api/halt", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=2.0) as r:
+                    did = ["on the robot: " + " · ".join(json.loads(r.read()).get("did") or ["sent"])]
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "did": [], "error": f"no ROS bridge here and the robot's console did not answer: {str(e)[:100]}", "sim": sim}
         if runner.busy:
             did.append(runner.stop())
         for hook in halt_hooks:                       # the panels' stop sign
