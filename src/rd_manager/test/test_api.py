@@ -682,6 +682,8 @@ def test_live_picture_is_clear_until_a_tool_is_armed(client):
     assert '<div id="hint" hidden></div>' in page and "tools top-right" not in page
     assert '$("#hint").hidden = t === "orbit"' in page and "the robot will drive there" in page
     assert page.index('id="follow"') < page.index('id="presets"') < page.index('id="out"')
+    # the presets are drawn as the switches are: the word, underlined while its set is showing (Bryan, 2026-12-06)
+    assert "#presets button.on { color: var(--fg); border-bottom-color: var(--ok); }" in page
 
 
 def test_header_volume_sits_beside_the_music_buttons(client):
