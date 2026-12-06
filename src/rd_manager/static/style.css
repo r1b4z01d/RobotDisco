@@ -51,6 +51,16 @@ nav.views { justify-self: start; display: flex; gap: 4px; }
 nav.views-right { margin-right: 8px; }      /* the arm / data tabs sit right of the centred brand */
 .nav-btn { background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 6px; padding: 5px 13px; font-size: 13px; cursor: pointer; }
 .nav-btn:hover { color: var(--fg); }
+/* the header's areas (Drive, Places, Skills): closed, an area is one button; open, it is a group holding its views */
+.nav-area { display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: 8px; }
+.area-btn { background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 6px; padding: 5px 13px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.area-btn:hover { color: var(--fg); }
+.nav-area .area-views { display: none; }
+.nav-area.open { border-color: var(--line); background: var(--panel); }
+.nav-area.open .area-views { display: inline-flex; gap: 2px; padding-right: 2px; }
+.nav-area.open .area-btn { color: var(--muted); padding-right: 6px; cursor: default; }
+.nav-area .nav-btn[hidden] { display: none; }
+@media (max-width: 1650px) { .area-btn { padding-left: 9px; padding-right: 9px; } }
 .nav-btn.active { color: var(--fg); background: var(--panel-2); border-color: var(--line); }
 .view { flex: 1; display: flex; min-height: 0; width: 100%; }
 .view[hidden] { display: none; }

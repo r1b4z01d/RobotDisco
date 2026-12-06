@@ -863,10 +863,27 @@ $("#lm-name").addEventListener("keydown", (e) => { if (e.key === "Enter") lmAdd(
 
 // ---- view switching (Datasets / Models / Evals) ----
 const VIEWS = ["skills", "datasets", "models", "evals", "robot", "routes", "landmarks", "map", "maps", "services", "folks", "backdoor"];
+// ---- the header's areas: Drive, Places and Skills each hold several views. The area of the view that is up is open
+// (its views in the header); a click on a closed one opens the view last used there. Views, hashes and buttons are
+// what they were: this is only which buttons are in sight.
+const AREA_OF = {};
+document.querySelectorAll(".nav-area").forEach((a) => a.querySelectorAll(".nav-btn").forEach((b) => { AREA_OF[b.dataset.view] = a.dataset.area; }));
+const areaLast = (() => { try { return JSON.parse(localStorage.getItem("nav.last") || "{}") || {}; } catch (e) { return {}; } })();
+function navAreas(v) {
+  const area = AREA_OF[v];
+  document.querySelectorAll(".nav-area").forEach((a) => a.classList.toggle("open", a.dataset.area === area));
+  if (area && areaLast[area] !== v) { areaLast[area] = v; try { localStorage.setItem("nav.last", JSON.stringify(areaLast)); } catch (e) { /* storage blocked */ } }
+}
+document.querySelectorAll(".area-btn").forEach((b) => b.addEventListener("click", () => {
+  const area = b.closest(".nav-area"); if (area.classList.contains("open")) return;
+  const views = [...area.querySelectorAll(".nav-btn")].filter((x) => !x.hidden).map((x) => x.dataset.view);
+  showView(views.includes(areaLast[area.dataset.area]) ? areaLast[area.dataset.area] : views[0]);
+}));
 function showView(v) {
   state.view = v;
   VIEWS.forEach((name) => { $("#view-" + name).hidden = name !== v; });
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  navAreas(v);
   if (v === "datasets" && typeof datasetsFirstOpen === "function") datasetsFirstOpen();
   if (v === "skills") loadSkills();
   if (v === "models") loadModels();

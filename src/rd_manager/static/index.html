@@ -14,17 +14,35 @@
     <nav class="views" id="view-nav">
       <!-- the one stop of the console: here on every view, above anything that opens over the page (static/halt.js) -->
       <button id="hdr-halt" class="halt-btn" type="button" title="STOP ALL MOTION: cancel driving, the route, the policy run, a gesture and the arm stream, and send zero velocity. Also: Escape twice, from anywhere in the console.">HALT</button>
-      <button class="nav-btn active" data-view="map">Live</button>
-      <button class="nav-btn" data-view="maps">Maps</button>
-      <button class="nav-btn" data-view="landmarks">Landmarks</button>
-      <button class="nav-btn" data-view="routes" hidden>Routes</button><!-- hidden for now (Bryan, 2026-11-20): the route editor is still at #routes -->
-      <button class="nav-btn" data-view="folks">Folks</button>
-      <button class="nav-btn" data-view="robot">VLA Teleop</button>
-      <button class="nav-btn" data-view="skills">Skills</button>
-      <button class="nav-btn" data-view="datasets">Datasets</button>
-      <button class="nav-btn" data-view="models">Models</button>
-      <button class="nav-btn" data-view="evals">Evals</button>
-      <button class="nav-btn" data-view="services">Services</button>
+      <!-- the views, by what a person is doing: driving the robot, teaching it places, the people it knows, its skills,
+           the system. An area shows its views while one of them is up; a click on a closed area opens the view last
+           used there. Every view keeps its button, its data-view and its #hash. Backdoor has no tab: the title opens it. -->
+      <span class="nav-area open" data-area="drive">
+        <button class="area-btn" type="button" data-area="drive" title="drive: watch and steer the robot, or drive the arm by hand">Drive</button>
+        <span class="area-views">
+          <button class="nav-btn active" data-view="map">Live</button>
+          <button class="nav-btn" data-view="robot">VLA Teleop</button>
+        </span>
+      </span>
+      <span class="nav-area" data-area="places">
+        <button class="area-btn" type="button" data-area="places" title="places: the maps, and the named places on them">Places</button>
+        <span class="area-views">
+          <button class="nav-btn" data-view="maps">Maps</button>
+          <button class="nav-btn" data-view="landmarks">Landmarks</button>
+          <button class="nav-btn" data-view="routes" hidden>Routes</button><!-- hidden for now (Bryan, 2026-11-20): the route editor is still at #routes -->
+        </span>
+      </span>
+      <button class="nav-btn" data-view="folks" title="people: the faces the robot knows">Folks</button>
+      <span class="nav-area" data-area="skills">
+        <button class="area-btn" type="button" data-area="skills" title="skills: what the robot can be asked to do, and the data, models and runs behind each">Skills</button>
+        <span class="area-views">
+          <button class="nav-btn" data-view="skills">Overview</button>
+          <button class="nav-btn" data-view="datasets">Datasets</button>
+          <button class="nav-btn" data-view="models">Models</button>
+          <button class="nav-btn" data-view="evals">Evals</button>
+        </span>
+      </span>
+      <button class="nav-btn" data-view="services" title="system: the robot's services and their logs">Services</button>
     </nav>
     <div class="brand">Robot Disco <span>V5</span></div>
     <div class="hdr-right">

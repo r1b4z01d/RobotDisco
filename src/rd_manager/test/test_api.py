@@ -656,3 +656,20 @@ def test_skills_view(client):
     assert '"/api/skills"' in script and 'const VIEWS = ["skills",' in script
     for said in ("judged by you", "scored by the run", "success with the deployed model", "no landmark task asks for it yet"):
         assert said in script, said
+
+
+def test_navigation_by_areas(client):
+    """The header groups the views by what a person is doing. Every view keeps its button, its data-view and its
+    #hash (links, the health list's buttons and the screenshots depend on them); Routes stays hidden and Backdoor
+    stays off the tabs, opened by the title (Bryan, 2026-11-20 and 2026-12-04)."""
+    index, script = client.get("/").text, client.get("/app.js").text
+    nav = index[index.index('<nav class="views"'):index.index("</nav>")]
+    import re
+    areas = {m.group(1): re.findall(r'data-view="(\w+)"', m.group(2)) for m in re.finditer(r'<span class="nav-area[^"]*" data-area="(\w+)">(.*?)</span>\s*</span>', nav, re.S)}
+    assert areas == {"drive": ["map", "robot"], "places": ["maps", "landmarks", "routes"], "skills": ["skills", "datasets", "models", "evals"]}
+    assert re.findall(r'data-view="(\w+)"', nav) == ["map", "robot", "maps", "landmarks", "routes", "folks", "skills", "datasets", "models", "evals", "services"]
+    assert 'data-view="routes" hidden' in nav and 'data-view="backdoor"' not in index
+    for label in (">Live<", ">VLA Teleop<", ">Maps<", ">Landmarks<", ">Folks<", ">Datasets<", ">Models<", ">Evals<", ">Services<"):      # the names are as they were
+        assert label in nav, label
+    assert "function navAreas" in script and "navAreas(v);" in script and '"nav.last"' in script
+    assert script.index("const AREA_OF = {}") < script.index("function showView(v) {")          # before the first showView
