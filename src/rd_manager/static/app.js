@@ -1716,6 +1716,21 @@ async function battRefresh() {
   s.className = "mono hdr-batt " + (pct == null ? "muted" : pct <= 10 ? "bad" : pct <= 25 ? "warn" : "muted");
 }
 battRefresh(); setInterval(battRefresh, 5000);
+// ---- GPS (header, every tab): rd_gps -> /gps/state -> /api/gps. The kind of fix, the satellites it uses and how far
+// off the receiver thinks it is. Never the position: the header is in every screenshot.
+async function gpsRefresh() {
+  if (document.visibilityState !== "visible") return;
+  const s = $("#hdr-gps");
+  let g; try { g = await api("/api/gps"); } catch (e) { return; }
+  if (!g || g.error) { s.hidden = true; return; }                       // no GPS unit: no chip at all
+  s.hidden = false;
+  if (!g.receiver) { s.textContent = "🛰 no receiver"; s.className = "mono muted hdr-batt"; s.title = "the GPS receiver is not answering (unplugged?)"; return; }
+  const has = g.fix !== "none";
+  s.textContent = ["🛰", g.label, has ? `${g.satellites} sats` : `${g.visible} in view`, has && g.h_err != null ? `±${g.h_err < 1 ? g.h_err.toFixed(2) : g.h_err.toFixed(1)}m` : ""].filter(Boolean).join(" ");
+  s.title = has ? "GPS: the kind of fix, the satellites used and the receiver's own estimate of its horizontal error" : "GPS: no position yet (the antenna needs open sky)";
+  s.className = "mono hdr-batt " + (!has ? "warn" : "muted");
+}
+gpsRefresh(); setInterval(gpsRefresh, 5000);
 
 // ---- robot speaker volume (header, every tab): the face node on the robot serves /api/volume
 // next to its Folks page; the manager relays. Polled slowly, never while the slider is being dragged.

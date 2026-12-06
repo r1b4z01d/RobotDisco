@@ -31,6 +31,7 @@ RobotDisco/
 │   ├── rd_face/           eyes + mouth, face ID, greeting, Folks data
 │   ├── rd_voice/          ears, wake phrase, brain, skills, landmark tasks
 │   ├── rd_audio/          the one sink watchdog, playback, Kokoro TTS, Say
+│   ├── rd_gps/            the Septentrio GPS receiver through its driver, and its state in words
 │   ├── rd_vla/            recorder, inference server (SmolVLA, GR00T), RunPolicy, teleop
 │   ├── rd_manager/        the web console (FastAPI + rclpy, WebSocket live data)
 │   ├── rd_sim/            Isaac Sim scene + bridge

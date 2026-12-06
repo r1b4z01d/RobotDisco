@@ -26,6 +26,10 @@ ros-jazzy-joy
 ros-jazzy-teleop-twist-joy
 ros-jazzy-robot-localization
 
+# the GPS receiver (rd_gps): Septentrio's own driver for the mosaic-X5
+ros-jazzy-septentrio-gnss-driver
+ros-jazzy-gps-msgs
+
 # sensors (rd_perception)
 ros-jazzy-realsense2-camera
 ros-jazzy-realsense2-description

@@ -15,7 +15,7 @@ _XML_RESTORE = {0xE000 + i: chr(i) for i in range(0x20) if i not in (9, 10, 13)}
 # ends up bound to publishers that no longer exist)
 BASE_STACK = [("rd_base", 8.0), ("rd_perception", 4.0), ("rd_nav", 6.0)]
 ACTIVITY_UNITS = [("rd_nav", "nav"), ("rd_base", "base"), ("rd_perception", "sense"), ("rd_arm", "arm"), ("rd_vla", "vla"),
-                  ("rd_manager", "mgr"), ("rd_voice", "voice"), ("rd_face", "face"), ("rd_audio", "say"), ("vla_infer_server", "infer")]
+                  ("rd_manager", "mgr"), ("rd_voice", "voice"), ("rd_face", "face"), ("rd_audio", "say"), ("rd_gps", "gps"), ("vla_infer_server", "infer")]
 _ROS_LINE = re.compile(r"^\[(INFO|WARN|WARNING|ERROR|FATAL|DEBUG)\]\s*\[(\d{9,}(?:\.\d+)?)\]\s*\[([^\]]+)\]:\s*(.*)$")
 _ROS_LINE2 = re.compile(r"^\[([\w.\-]+)-\d+\]\s*\[(INFO|WARN|WARNING|ERROR|FATAL|DEBUG)\]\s*\[(\d{9,}(?:\.\d+)?)\]\s*\[([^\]]+)\]:\s*(.*)$")
 _PY_LEVEL = re.compile(r"\b(ERROR|CRITICAL|Traceback|WARNING|WARN)\b")

@@ -468,3 +468,11 @@ def test_recover_hand_is_on_the_hand_page(client):
     from rd_manager import ros_bridge
     import inspect
     assert '"/hand/power_cycle"' in inspect.getsource(ros_bridge.RosBridge._subscribe)
+
+
+def test_gps_without_ros(client):
+    """No ROS, no GPS unit: /api/gps says so (the header then shows no chip), and never a made-up position."""
+    r = client.get("/api/gps").json()
+    assert r["receiver"] is False and r["fix"] == "none" and r["error"] == "no ROS" and "lat" not in r
+    page = client.get("/").text
+    assert 'id="hdr-gps"' in page

@@ -1625,6 +1625,15 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             return {"present": False, "error": "no ROS" if not B else "nothing on /battery yet"}
         return {**{k: v for k, v in b.items() if k != "t"}, "age": round(time.time() - b["t"], 1)}
 
+    @app.get("/api/gps")
+    def api_gps():
+        """The GPS as rd_gps last said it (/gps/state): the kind of fix, satellites, the receiver's own estimate of its
+        error and the position; `heard` is how many seconds ago that was. No receiver, no unit or no ROS: receiver false."""
+        g = getattr(B, "gps", None) if B else None
+        if not g or time.time() - g["t"] > 10.0:
+            return {"receiver": False, "fix": "none", "label": "no receiver", "error": "no ROS" if not B else "nothing on /gps/state (is rd_gps running?)"}
+        return {**{k: v for k, v in g.items() if k != "t"}, "heard": round(time.time() - g["t"], 1)}
+
     # ---- music: the Plexamp player on the robot (:32500), the same one the voice assistant plays through
     music = {"skill": None, "status": None, "t": 0.0}
 

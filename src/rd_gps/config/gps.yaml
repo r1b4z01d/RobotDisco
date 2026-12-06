@@ -1,0 +1,41 @@
+# The Septentrio mosaic-X5 through septentrio_gnss_driver (ROSaic 1.5), as rd_gps/launch/gps.launch.py starts it in the
+# namespace /gps. The driver sets the receiver up each time it connects (rover mode, the streams it needs on its own
+# connection) and saves nothing on it: the receiver's own boot configuration is as it was.
+/**:
+  ros__parameters:
+    # the receiver's USB network link: it is always 192.168.3.1 there, and the robot gets an address from it
+    device: tcp://192.168.3.1:28784
+    configure_rx: true
+    persist_configuration: false
+    receiver_type: gnss
+    multi_antenna: false                   # one antenna: a position and a velocity, no heading
+    frame_id: gps_link
+    poi_frame_id: base_link
+    # where the antenna stands on the robot is not in the model yet: positions are the antenna's own
+    get_spatial_config_from_tf: false
+    poi_to_arp: {delta_e: 0.0, delta_n: 0.0, delta_u: 0.0}
+    use_ros_axis_orientation: true
+    datum: Default
+    polling_period: {pvt: 200, rest: 500}  # ms: the position five times a second
+    use_gnss_time: false                   # messages are stamped with the robot's clock
+    ntp_server: true                       # the receiver serves the time on its link (nothing here uses it yet)
+    latency_compensation: true
+    osnma: {mode: "off", ntp_server: "", keep_open: true}
+    publish:
+      auto_publish: false
+      publish_only_valid: false
+      navsatfix: true                      # /gps/navsatfix    sensor_msgs/NavSatFix
+      gpsfix: true                         # /gps/gpsfix       gps_msgs/GPSFix: the fix's kind, satellites, errors, speed
+      twist: true                          # /gps/twist_gnss
+      pvtgeodetic: true                    # the receiver's own blocks, which the three above are made from
+      poscovgeodetic: true
+      velcovgeodetic: true
+      diagnostics: true
+      measepoch: false
+      pvtcartesian: false
+      poscovcartesian: false
+      atteuler: false
+      attcoveuler: false
+      pose: false
+      aimplusstatus: false
+    activate_debug_log: false
