@@ -606,7 +606,7 @@ def test_destructive_actions_are_quiet(client):
 def test_live_operator_view_and_presets(client):
     """Live's 3D view: the picture carries what is the matter, and the numbers (pose, point counts, links, TF and
     frame rates) only with "debug numbers" on. Three presets press the layer switches for driving, mapping and
-    debugging; the switches themselves stay as they are (the underlined labels, Bryan 2026-11)."""
+    debugging; the switches themselves are chips, as every switch of the console is (Bryan, 2026-12-06)."""
     page = client.get("/live/3d").text
     assert 'id="l-debug"' in page and "map3d.debug" in page
     assert page.count("data-preset=") == 3 and all(f'data-preset="{p}"' in page for p in ("driving", "mapping", "debug"))
@@ -620,7 +620,7 @@ def test_live_operator_view_and_presets(client):
     assert "not on the map yet" in status and "polyAlert" in status and "navStatus" in status   # what is the matter: always, in plain words
     for number in ("tf ${stats.tfHz", "${stats.fps} fps", "robot (${pose.x"):
         assert "dbg ? `" + number in status or "(dbg ? `" + number in status, number          # numbers: only in debug
-    assert "border-bottom-color: var(--ok)" in page                              # the switches: still underlined labels
+    assert "border-bottom-color: var(--ok)" not in page                          # the switches: chips now, from system.css
 
 
 def test_one_visual_system(client):
@@ -683,8 +683,8 @@ def test_live_picture_is_clear_until_a_tool_is_armed(client):
     assert '<div id="hint" hidden></div>' in page and "tools top-right" not in page
     assert '$("#hint").hidden = t === "orbit"' in page and "the robot will drive there" in page
     assert page.index('id="follow"') < page.index('id="presets"') < page.index('id="out"')
-    # the presets are drawn as the switches are: the word, underlined while its set is showing (Bryan, 2026-12-06)
-    assert "#presets button.on { color: var(--fg); border-bottom-color: var(--ok); }" in page
+    # the presets are drawn as the switches are: chips, filled while their set is showing (Bryan, 2026-12-06)
+    assert page.count('<button class="chip" data-preset=') == 3
 
 
 def test_header_volume_sits_beside_the_music_buttons(client):
@@ -695,4 +695,34 @@ def test_header_volume_sits_beside_the_music_buttons(client):
     assert "margin-right" not in css[css.index(".music-box {"):].split("}")[0]
     # squeezed, the music box gives up the song's name and never its buttons (they used to slide over the volume)
     assert "grid-template-columns: minmax(0, auto) repeat(3, auto)" in css[css.index(".music-box {"):].split("}")[0]
-    assert ".hdr-batt .batt-more { display: none; }" in css and 'class: "batt-more"' in client.get("/app.js").text
+    assert "batt-more" not in css
+
+
+def test_switches_are_chips_from_one_rule(client):
+    """Every on/off switch of the console is a chip: a pill, outlined while off, filled while on, no tick (Bryan,
+    2026-12-06). The look is one rule in system.css; no page draws its own underlined or boxed switch."""
+    css = client.get("/static/system.css").text
+    rule = css[css.index("html body .chip, html body label.cb:has(> input[type=checkbox]), html body label.tog {"):]
+    assert "border-radius: 999px" in rule.split("}")[0]
+    assert "html body .chip.on, html body label.cb:has(> input[type=checkbox]:checked), html body label.tog:has(> input:checked)" in css
+    assert "::before" not in css and "✓" not in css                                 # no tick: the fill says it
+    for path in ("/live/3d", "/live/", "/backdoor/"):
+        page = client.get(path).text
+        assert "/static/system.css" in page, path
+        assert "border-bottom-color: var(--ok)" not in page and "text-decoration: underline; text-decoration-thickness" not in page, path
+    index = client.get("/").text
+    for box in ('id="maps-seed"', 'id="actlog-wait"', 'id="actlog-follow"'):          # the main page's own switches
+        label = index[index.rindex("<label", 0, index.index(box)):index.index(box)]
+        assert 'class="cb' in label, box
+
+
+def test_battery_is_a_picture_with_the_rest_on_hover(client):
+    """The header's battery: a cell and the percentage; volts, amps and temperature on a card while the pointer is on
+    it, the current as a signed number with no word after it (Bryan, 2026-12-06)."""
+    index, script, css = client.get("/").text, client.get("/app.js").text, client.get("/static/style.css").text
+    assert '<span id="hdr-batt" class="batt" tabindex="0" hidden></span>' in index
+    part = script[script.index("async function battRefresh()"):script.index("battRefresh(); setInterval")]
+    for word in ('"batt-cell"', '"batt-pop"', 'row("Voltage"', 'row("Current"', 'row("Temperature"'):
+        assert word in part, word
+    assert "drawing" not in part and "🔋" not in part
+    assert ".batt:hover .batt-pop, .batt:focus .batt-pop { display: block; }" in css

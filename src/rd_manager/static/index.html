@@ -46,7 +46,8 @@
       <!-- the robot's health in a word: green, amber or red; a click opens the checklist (rd_manager/health.py) -->
       <button id="hdr-health" class="health-chip" type="button" aria-haspopup="true" aria-expanded="false" title="the robot's state: click for the list" hidden><i></i><span id="hdr-health-text">…</span></button>
       <span id="hdr-gps" class="mono muted hdr-batt" hidden>—</span>
-      <span id="hdr-batt" class="mono muted hdr-batt" hidden>—</span>
+      <!-- the battery: a picture and the percentage; volts, amps and temperature while the pointer is on it (Bryan, 2026-12-06) -->
+      <span id="hdr-batt" class="batt" tabindex="0" hidden></span>
       <span id="music-box" class="music-box" title="the music the robot is playing (Plexamp)">
         <span id="music-now" class="mono muted">no music</span>
         <button id="music-prev" class="btn tiny" type="button" title="previous song">⏮</button>
@@ -313,7 +314,7 @@
           <h2>Maps</h2>
           <div class="row-actions">
             <span id="maps-status" class="mono muted">—</span>
-            <label id="maps-seed-label" class="maps-seed" title="Edit via SLAM: resume the map where the robot stands now (AMCL's fix) instead of at the spot the original mapping run started from">
+            <label id="maps-seed-label" class="cb maps-seed" title="Edit via SLAM: resume the map where the robot stands now (AMCL's fix) instead of at the spot the original mapping run started from">
               <input type="checkbox" id="maps-seed" checked> seed from pose
               <span id="maps-seed-pose" class="mono muted"></span>
             </label>
@@ -381,8 +382,8 @@
                 <option value="WARN">warnings +</option>
                 <option value="ERROR">errors</option>
               </select>
-              <label title="only lines about waiting, stopping, failing, recovering"><input type="checkbox" id="actlog-wait"> waiting / problems only</label>
-              <label><input type="checkbox" id="actlog-follow" checked> follow</label>
+              <label class="cb" title="only lines about waiting, stopping, failing, recovering"><input type="checkbox" id="actlog-wait"> waiting / problems only</label>
+              <label class="cb"><input type="checkbox" id="actlog-follow" checked> follow</label>
             </span>
           </div>
           <div id="actlog-body" class="actlog-body" hidden></div>

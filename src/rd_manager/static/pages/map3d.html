@@ -16,15 +16,10 @@
   .row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
   /* labels in Title Case, rows justified across the side panel */
   .row { justify-content: space-between; width: 100%; }
-  label.cb, #toolbar button, #maptools button, .modes button, details.settings summary, #cam-panel label, #sim-panel button { text-transform: capitalize; }
+  label.cb, #toolbar button, #maptools button, .modes button, #side .row > button, details.settings summary, #cam-panel label, #sim-panel button { text-transform: capitalize; }
   .unit { text-transform: none; }
   label.cb { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
-  /* layer toggles: no checkbox — the label itself is the switch, underlined green when active */
-  label.cb:has(input[type=checkbox]) { position: relative; padding: 1px 0 3px; border-bottom: 2px solid transparent; color: var(--muted); user-select: none; cursor: pointer; }
-  label.cb:has(input[type=checkbox]) input[type=checkbox] { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
-  label.cb:has(input[type=checkbox]:checked) { color: var(--fg); border-bottom-color: var(--ok); }
-  label.cb:has(input[type=checkbox]):hover { color: var(--fg); }
-  label.cb:has(input[type=checkbox]:focus-visible) { outline: 1px dashed var(--muted); outline-offset: 2px; }
+  /* layer switches are chips: the look is in /static/system.css, one rule for every page */
   .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
   input[type=number], select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
   input[type=number] { width: 60px; }
@@ -42,11 +37,8 @@
   #toolbar { position: absolute; right: 10px; top: 8px; z-index: 2; display: flex; gap: 6px; padding: 4px; background: rgba(0,0,0,.6); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(4px); }
   #toolbar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   #presets { justify-content: flex-start; margin: 8px 0 2px; }
-  /* drawn as the switches are (Bryan, 2026-12-06): the word, with a line under it while its set is the one showing */
-  #presets button { padding: 1px 0 3px; font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); cursor: pointer; white-space: nowrap; }
-  #presets button:hover { color: var(--fg); background: none; }
-  #presets button:focus-visible { outline: 1px dashed var(--muted); outline-offset: 2px; }
-  #presets button.on { color: var(--fg); border-bottom-color: var(--ok); }
+  #side .row:has(> label.cb > input[type=checkbox]), #cam-panel { justify-content: flex-start; gap: 7px; }
+  /* the presets are drawn as the switches are (Bryan, 2026-12-06): chips, filled while their set is the one showing */
   #status:empty { display: none; }
   #side button.halt { margin-top: auto; width: 100%; padding: 12px; font-size: 16px; font-weight: 700; letter-spacing: .08em; }
   .in-console #t-halt { display: none; }       /* inside the console the header has the one HALT (static/halt.js) */
@@ -67,8 +59,7 @@
   .acc.open .acc-head::before { content: "▾"; }
   .acc .acc-body { display: none; }
   .acc.open .acc-body { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-  .acc .row.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
-  .acc .row.grid > label.cb { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .acc .row.grid { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 7px; }      /* chips, as wide as their words */
 </style>
 <link rel="stylesheet" href="/static/touch.css?v=1">
 <script type="importmap">
@@ -158,9 +149,9 @@
     </div>
     <!-- three sets of the layers above, for three jobs; each presses the switches it names, the rest stay as they are -->
     <div class="row modes" id="presets" title="show the layers for a job: each switch above can still be set by hand">
-      <button data-preset="driving" title="driving: the map, the local costmap, the lidars, the plan and the goal, the stop and slowdown zones; no point cloud, no numbers">driving</button>
-      <button data-preset="mapping" title="mapping: the map as it grows, the grid, the lidars, the tags; no costmaps, plans or goal">mapping</button>
-      <button data-preset="debug" title="debug: every layer, and the numbers (point counts, TF and frame rates, the robot's pose) on the picture">debug</button>
+      <button class="chip" data-preset="driving" title="driving: the map, the local costmap, the lidars, the plan and the goal, the stop and slowdown zones; no point cloud, no numbers">driving</button>
+      <button class="chip" data-preset="mapping" title="mapping: the map as it grows, the grid, the lidars, the tags; no costmaps, plans or goal">mapping</button>
+      <button class="chip" data-preset="debug" title="debug: every layer, and the numbers (point counts, TF and frame rates, the robot's pose) on the picture">debug</button>
     </div>
     <div id="out" class="mono"></div>
     <button id="t-halt" class="danger halt" title="STOP ALL MOTION: cancel the nav2 goal, zero velocity, stop the route runner and the VLA action / eval">HALT</button>

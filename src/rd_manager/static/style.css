@@ -300,6 +300,20 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .hdr-batt { font-size: 12px; flex-shrink: 0; white-space: nowrap; }
 .hdr-batt.warn { color: var(--st-warn); }
 .hdr-batt.bad { color: var(--st-bad); font-weight: 600; }
+/* the battery: a cell that is as full as the pack, the percentage beside it, the rest on a card under it while the
+   pointer is on it (or it has the focus, for a finger). The cell is green, amber from 25 %, red from 10 %. */
+.batt { position: relative; display: inline-flex; align-items: center; gap: 9px; flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--fg); white-space: nowrap; cursor: default; outline: none; }
+.batt[hidden] { display: none; }
+.batt-cell { position: relative; width: 24px; height: 12px; padding: 1px; border: 1.5px solid #c9c9d0; border-radius: 3px; box-sizing: border-box; }
+.batt-cell::after { content: ""; position: absolute; right: -4.5px; top: 2px; width: 2px; height: 5px; background: #c9c9d0; border-radius: 0 1px 1px 0; }
+.batt-cell b { display: block; height: 100%; min-width: 2px; background: var(--st-ok); border-radius: 1px; }
+.batt.warn .batt-cell b { background: var(--st-warn); } .batt.warn { color: var(--st-warn-fg); }
+.batt.bad .batt-cell b { background: var(--st-bad); } .batt.bad { color: var(--st-bad-fg); }
+.batt.unknown { color: var(--muted); } .batt.unknown .batt-cell { border-color: var(--st-off); } .batt.unknown .batt-cell::after { background: var(--st-off); }
+.batt-pop { display: none; position: absolute; top: calc(100% + 10px); right: -8px; z-index: 60; padding: 8px 12px; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 8px 22px rgba(0, 0, 0, .5); font-weight: 400; font-size: 12px; color: var(--fg); }
+.batt:hover .batt-pop, .batt:focus .batt-pop { display: block; }
+.batt-pop div + div { margin-top: 3px; } .batt-pop span { color: var(--muted); margin-right: 6px; }
 .hdr-vol { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .hdr-vol input[type=range] { width: 150px; accent-color: var(--accent); margin: 0; display: block; }
 /* the slider: a drop-down under the percentage, there while the pointer is on the percentage or on the slider, while
@@ -323,9 +337,9 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .actlog-ctl label { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .actlog-ctl select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; font-size: 12px; }
 .actlog-units { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-.actlog-units .chip { border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; font-size: 11px; cursor: pointer; color: var(--muted); user-select: none; }
-.actlog-units .chip.on { color: var(--fg); background: var(--panel-2); border-color: var(--accent); }
-.actlog-units .chip.down { text-decoration: line-through; opacity: .55; }
+html body .actlog-units .chip { padding: 0 8px; font-size: 11px; }      /* the shared chip (system.css), smaller: there is one per unit */
+html body .actlog-units .chip.down { text-decoration: line-through; opacity: .55; }
+html body .actlog-ctl label.cb { padding: 0 8px; font-size: 11px; text-transform: capitalize; }
 .actlog-body { height: 240px; overflow: auto; background: #0f1115; padding: 4px 12px; font: 11px/1.45 var(--mono); resize: vertical; }
 .actlog-body[hidden] { display: none; }
 .al-row { display: flex; gap: 8px; white-space: pre-wrap; word-break: break-word; color: #c8ccd6; }
@@ -354,7 +368,6 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .maps-slam b { color: var(--fg); }
 .maps-job { font-size: 12px; color: var(--muted); padding: 6px 14px 0; }
 .maps-seed { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
-.maps-seed input { accent-color: var(--accent); margin: 0; }
 .maps-seed.off { opacity: .5; }
 #maps-seed-pose { font-size: 11px; }
 /* drawing editor */
@@ -391,7 +404,7 @@ nav.views .nav-btn { white-space: nowrap; }
 @media (max-width: 1650px) { .music-box #music-now { max-width: 240px; } nav.views .nav-btn { padding-left: 9px; padding-right: 9px; } }
 @media (max-width: 1250px) { .music-box #music-now { display: none; } }
 /* a narrow window with the Skills area open: closer tabs, and the battery without its amps and temperature */
-@media (max-width: 1400px) { nav.views .nav-btn, .area-btn { padding-left: 7px; padding-right: 7px; } .hdr-batt .batt-more { display: none; } .music-box #music-now { max-width: 120px; } }
+@media (max-width: 1400px) { nav.views .nav-btn, .area-btn { padding-left: 7px; padding-right: 7px; } .music-box #music-now { max-width: 120px; } }
 /* the Evals table: the run's name may break, the short columns may not */
 #evals-table td:nth-child(2) { word-break: break-all; min-width: 200px; }
 #evals-table td:nth-child(3), #evals-table td:nth-child(4) { white-space: nowrap; }

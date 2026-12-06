@@ -1913,19 +1913,22 @@ async function battRefresh() {
   if (document.visibilityState !== "visible") return;
   const s = $("#hdr-batt");
   let b; try { b = await api("/api/battery"); } catch (e) { return; }
+  const cell = (pct) => el("span", { class: "batt-cell" }, el("b", { style: `width:${Math.max(0, Math.min(100, pct || 0))}%` }));
   if (!b || b.voltage == null || !b.present || b.age > 10) {
-    s.hidden = !(b && b.voltage != null);            // never heard: no chip at all; heard and gone: say so
-    s.textContent = "🔋 ?"; s.className = "mono muted hdr-batt";
+    s.hidden = !(b && b.voltage != null);            // never heard: nothing at all; heard and gone: say so
+    s.replaceChildren(cell(0), "?"); s.className = "batt unknown"; s.title = "no battery reading for a while";
     return;
   }
   const pct = b.percentage == null ? null : Math.round(b.percentage * 100);
-  s.hidden = false;
-  // all of it in the bar, no hover text: 🔋 56% 38.1V -3.9A 30° (a minus = drawing from the pack)
-  // (in a narrow window the amps and the temperature drop out, so the header still fits: .batt-more in style.css)
-  const more = [b.current == null ? "" : `${b.current.toFixed(1)}A`, b.temperature == null ? "" : `${b.temperature.toFixed(0)}°`].filter(Boolean).join(" ");
-  s.replaceChildren(["🔋", pct == null ? "" : `${pct}%`, `${b.voltage.toFixed(1)}V`].filter(Boolean).join(" "),
-                    ...(more ? [el("span", { class: "batt-more" }, " " + more)] : []));
-  s.className = "mono hdr-batt " + (pct == null ? "muted" : pct <= 10 ? "bad" : pct <= 25 ? "warn" : "muted");
+  s.hidden = false; s.removeAttribute("title");
+  // In the bar: the cell and the percentage (the voltage when the pack gives no percentage). The rest on the card
+  // under it while the pointer is on it: volts, amps (a minus = out of the pack), temperature.
+  const row = (name, value) => el("div", {}, el("span", {}, name), value);
+  s.replaceChildren(cell(pct), pct == null ? `${b.voltage.toFixed(1)} V` : `${pct}%`, el("span", { class: "batt-pop" },
+    row("Voltage", `${b.voltage.toFixed(1)} V`),
+    ...(b.current == null ? [] : [row("Current", `${b.current.toFixed(1).replace("-", "−")} A`)]),
+    ...(b.temperature == null ? [] : [row("Temperature", `${b.temperature.toFixed(0)} °C`)])));
+  s.className = "batt" + (pct == null ? "" : pct <= 10 ? " bad" : pct <= 25 ? " warn" : "");
 }
 battRefresh(); setInterval(battRefresh, 5000);
 // ---- GPS (header): rd_gps -> /gps/state -> /api/gps. The kind of fix, the satellites it uses and how far off the

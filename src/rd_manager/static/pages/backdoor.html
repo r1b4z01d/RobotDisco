@@ -10,14 +10,7 @@
   body, button, select { text-transform: capitalize; }
   input, textarea, pre, code, .asis, #ckpt, #ask-echo, #joints { text-transform: none; }
   #sec-hand .hand-title .muted { text-transform: capitalize; }       /* hand.css sets these back to plain under its capital headings */
-  /* switches: no box, the words are the switch, underlined while it is on (the box is still there for the keyboard, unseen) */
-  label.tog { position: relative; cursor: pointer; user-select: none; }
-  label.tog input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
-  label.tog span { color: #9aa3ad; }
-  label.tog:hover span { color: #fff; }
-  label.tog input:checked + span { color: #e6e6e6; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
-  label.tog input:focus-visible + span { outline: 1px dotted #2f6fed; outline-offset: 3px; }
-  label.tog input:disabled + span { opacity: .5; cursor: default; }
+  /* switches (label.tog) are chips: the look is in /static/system.css */
   /* the menu down the left: one section of the page at a time */
   .shell { display: flex; gap: 14px; align-items: flex-start; }
   #menu { flex: 0 0 150px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }

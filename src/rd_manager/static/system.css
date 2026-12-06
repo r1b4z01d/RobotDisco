@@ -20,3 +20,20 @@
 }
 html body { font-family: var(--sans); font-variant-numeric: tabular-nums; }
 html body .mono, html body code, html body pre, html body kbd, html body textarea { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* A switch is a chip (Bryan, 2026-12-06): a rounded pill, an outline while it is off, filled while it is on. No tick:
+   the fill says it. One rule for every page: a label around a checkbox (label.cb, label.tog; the box itself is still
+   there for the keyboard, unseen) and anything with the class chip (.on while it is on). The fill is the accent's
+   tint, not green: green means healthy, not "this switch is on". */
+:root { --chip-line: #3a3d48; --chip-fg: #e8e9ee; --chip-off-fg: #9aa0ad; --chip-on-bg: #1d3944; --chip-on-line: #3f8296; }
+html body .chip, html body label.cb:has(> input[type=checkbox]), html body label.tog {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--chip-line);
+  border-radius: 999px; background: transparent; color: var(--chip-off-fg); font: inherit; font-size: 12.5px; line-height: 1.35;
+  white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; text-decoration: none; }
+html body .chip:hover, html body label.cb:has(> input[type=checkbox]):hover, html body label.tog:hover { color: var(--chip-fg); border-color: #555a69; }
+html body .chip.on, html body label.cb:has(> input[type=checkbox]:checked), html body label.tog:has(> input:checked) {
+  background: var(--chip-on-bg); border-color: var(--chip-on-line); color: var(--chip-fg); }
+html body label.cb > input[type=checkbox], html body label.tog > input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+html body label.cb:has(> input[type=checkbox]:focus-visible), html body label.tog:has(> input:focus-visible), html body .chip:focus-visible { outline: 1px dashed var(--chip-off-fg); outline-offset: 2px; }
+html body label.cb:has(> input[type=checkbox]:disabled), html body label.tog:has(> input:disabled), html body .chip:disabled { opacity: .5; cursor: default; }
+html body label.tog > span { color: inherit; text-decoration: none; }
