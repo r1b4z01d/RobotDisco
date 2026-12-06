@@ -433,8 +433,8 @@ class TestArm(unittest.TestCase):
         self.assertEqual(r.status, GoalStatus.STATUS_SUCCEEDED, r.result.message)
         self.assertIn('mirror', r.result.message)
         # the spread hand: the fingers open and swung apart, as servo angles (curls cannot say sideways)
-        from rd_arm.hand_protocol import flex_abduct_to_offsets, spread_to_abduct
-        self.assertIn([round(v, 1) for v in flex_abduct_to_offsets([0, 0, 0, 0], spread_to_abduct([1, 0, 1, 1]))], angles, angles[-3:])
+        from rd_arm.hand_protocol import SPREAD_POSE
+        self.assertIn(list(SPREAD_POSE), angles, angles[-3:])
         self.assertTrue(any(s['on'] and s.get('spread') == [1.0, 0.0, 1.0, 1.0] for s in states), states)
         seen = [c for i, c in enumerate(curls) if i == 0 or curls[i - 1] != c]
         whole = [c for c in seen if all(v in (0.0, 1.0) for v in c)]              # the smoothed steps between them left out

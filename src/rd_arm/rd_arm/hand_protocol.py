@@ -65,6 +65,25 @@ def spread_to_abduct(spread) -> list[float]:
     return [max(-1.0, min(1.0, float(v))) * sign for v, sign in zip(spread, SPREAD_SIGN)]
 
 
+# The hand spread as wide as its firmware's own spread gesture takes it (HAND_CTRL.h SpreadHand, Side 1): the index
+# at (4, 90), the third finger and the thumb at (-90, -4), which is 47 degrees sideways and a little past open. The
+# middle finger is left open. More than ABDUCT_MAX_DEG, which is what a finger gets at any curl.
+SPREAD_POSE = (4.0, 90.0, -35.0, 35.0, -90.0, -4.0, -90.0, -4.0)
+
+
+def curls_spread_to_offsets(curls, spread) -> list[float]:
+    """Four curls [0,1] and how far each finger is spread, 0 to 1 -> 8 per-servo offsets (deg): each finger part of
+    the way from where its curl puts it to where the firmware's spread gesture does. Spread 0 is curls_to_offsets."""
+    if len(curls) != 4 or len(spread) != 4:
+        raise ValueError(f"need 4 curls + 4 spreads, got {len(curls)} + {len(spread)}")
+    out = curls_to_offsets([float(v) for v in curls])
+    for i, f in enumerate(FINGER_ORDER):
+        s = clamp01(float(spread[i]))
+        for servo in FINGER_TO_SERVO[f]:
+            out[servo] += s * (SPREAD_POSE[servo] - out[servo])
+    return out
+
+
 def flex_abduct_to_offsets(flex, abduct) -> list[float]:
     """Per-finger flex [0,1] and abduction [-1,1] -> 8 per-servo offsets (deg). v1's amazing_hand_client.
 

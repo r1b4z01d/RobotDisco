@@ -129,7 +129,13 @@ def test_waiting_for_a_touch():
         assert first["touch"] == 10.0 and not first["needs_touch"] and after["needs_touch"] and after["touch"] == 0.0
         back = np.asarray(after["q"])
         tips = np.array([G.tool_pose(q)[0] + G.tool_pose(q)[1] @ np.array([0, 0, 0.2]) for q in back])
-        assert tips[:, 0].min() < tips[0, 0] - 0.05 and tips[:, 0].max() < tips[0, 0] + 0.005, name      # it gives way backwards, never forwards
+        if name == "fist_bump":
+            assert tips[:, 0].min() < tips[0, 0] - 0.05 and tips[:, 0].max() < tips[0, 0] + 0.005      # it gives way backwards, never forwards
+        else:                                    # the high five tips towards the other hand (the way its palm faces), never away
+            palm = G.tool_pose(back[0])[1] @ np.array([1.0, 0, 0])
+            along = (tips - tips[0]) @ palm
+            assert 0.05 < along.max() < 0.09 and along.min() > -0.005 and np.allclose(back[-1], back[0])
+            assert all(G.check(q)["near_body"] == 0 and G.check(q)["in_keepout"] == 0 for q in back[::4])
     assert all(not s["touch"] and not s["needs_touch"] for n in ("palm_up", "groove", "count") for s in G.compile(n)["segments"])
 
 

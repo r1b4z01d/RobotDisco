@@ -69,5 +69,11 @@ def test_a_spread_is_away_from_the_middle_finger_on_the_robots_hand():
     o = flex_abduct_to_offsets([0, 0, 0, 0], spread_to_abduct([1, 0, 1, 1]))
     sideways = [(o[i] + o[i + 1]) / 2 for i in (0, 2, 4, 6)]
     assert sideways == [ABDUCT_MAX_DEG, 0.0, -ABDUCT_MAX_DEG, -ABDUCT_MAX_DEG]
+    # the mirror's spread goes as far as the firmware's own spread gesture, and no further
+    from rd_arm.hand_protocol import SPREAD_POSE, curls_spread_to_offsets, curls_to_offsets
+    assert curls_spread_to_offsets([0, 0, 0, 0], [1, 0, 1, 1]) == list(SPREAD_POSE) == curls_spread_to_offsets([0.3, 0, 0.3, 0.3], [5, 0, 1, 1])
+    assert curls_spread_to_offsets([0.2, 1, 0.5, 0], [0, 0, 0, 0]) == curls_to_offsets([0.2, 1, 0.5, 0])
+    half = curls_spread_to_offsets([0, 0, 0, 0], [0.5, 0, 0, 0.5])
+    assert [(half[i] + half[i + 1]) / 2 for i in (0, 2, 4, 6)] == [23.5, 0.0, 0.0, -23.5] and all(-90.0 <= v <= 90.0 for v in half)
     from rd_arm import gestures
     assert gestures.THUMB_SIDE == spread_to_abduct([0, 0, 0, 1])[3]              # the thumbs up's thumb goes the same way out

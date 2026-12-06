@@ -64,7 +64,7 @@ the controller as one trajectory, MoveIt plans back. Three things are added:
   again when it ends, however it ends.
 - **A touch.** The fist bump and the high five hold the hand out for ten seconds (phase `waiting`) and feel for a
   touch: the force at the flange leaving its value at rest by `touch_force` (4 N; at rest it wanders 0.4 N). Touched,
-  the hand gives way backwards; not touched, the arm just goes back.
+  the fist gives way backwards and the high five's hand tips towards the other hand; not touched, the arm just goes back.
 
 The hand is held out over the robot's own body, 0.9 to 1.25 m above `base_link` (the chassis top is at 0.8 m, the
 lidar on it reaches 0.92 m): palm up, the fist and the raised hand are over the middle of the top. Everything stays

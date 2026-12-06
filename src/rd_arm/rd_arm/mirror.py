@@ -34,7 +34,7 @@ from std_msgs.msg import Float32MultiArray, String
 from std_srvs.srv import SetBool
 
 from . import hand_pose
-from .hand_protocol import flex_abduct_to_offsets, spread_to_abduct
+from .hand_protocol import curls_spread_to_offsets
 
 OPEN = [0.0, 0.0, 0.0, 0.0]
 
@@ -76,6 +76,7 @@ class HandMirror(Node):
         self._frame = None
         self._have = threading.Event()
         self._until = 0.0
+        self._widest = [0.0] * 4
         self._state = {"on": False, "hand": False, "curls": OPEN, "fps": 0.0, "note": ""}
         self.get_logger().info("hand mirror ready (off)")
 
@@ -116,6 +117,7 @@ class HandMirror(Node):
             self.proc, self.on, self._frame = proc, True, None
             self._state = {"on": True, "hand": False, "curls": OPEN, "fps": 0.0, "note": "waiting for the camera"}
         self._have.clear()
+        self._widest = [0.0] * 4
         self.sub = self.create_subscription(Image, g("image_topic"), self.on_image, qos_profile_sensor_data, callback_group=self.cb)
         self.thread = threading.Thread(target=self.run, args=(proc,), daemon=True)
         self.thread.start()
@@ -151,7 +153,8 @@ class HandMirror(Node):
         self.curls_pub.publish(Float32MultiArray(data=OPEN))
         self._state = {"on": False, "hand": False, "curls": OPEN, "spread": OPEN, "fps": 0.0, "note": why}
         self.state_pub.publish(String(data=json.dumps(self._state)))
-        self.get_logger().info(f"mirror off: {why}")
+        # how far it read the fingers spread at most, to set hand_pose's angles for "wide" by
+        self.get_logger().info(f"mirror off: {why}; the widest spread it read [index, middle, third, thumb]: {self._widest}")
 
     def tick(self):
         if self.on and time.monotonic() > self._until:
@@ -210,7 +213,8 @@ class HandMirror(Node):
                 last_hand, opened = now, False
                 if moved[0] is not None or moved[1] is not None:
                     if any(steady_spread.sent or OPEN):      # a finger out sideways: only servo angles can say that
-                        self.offsets_pub.publish(Float32MultiArray(data=flex_abduct_to_offsets(steady.sent, spread_to_abduct(steady_spread.sent))))
+                        self.offsets_pub.publish(Float32MultiArray(data=curls_spread_to_offsets(steady.sent, steady_spread.sent)))
+                        self._widest = [max(a, b) for a, b in zip(self._widest, steady_spread.sent)]
                     else:
                         self.curls_pub.publish(Float32MultiArray(data=steady.sent))
             elif not opened and now - last_hand > lost_sec:
