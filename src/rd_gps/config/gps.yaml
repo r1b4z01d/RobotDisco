@@ -11,7 +11,9 @@
     multi_antenna: false                   # one antenna: a position and a velocity, no heading
     frame_id: gps_link
     poi_frame_id: base_link
-    # where the antenna stands on the robot is not in the model yet: positions are the antenna's own
+    # positions are the antenna's own. Where it stands on the robot is the frame gps_link in the model
+    # (rd_description/urdf/gps.xacro); with one antenna the receiver cannot take that offset out itself, because it
+    # does not know which way the robot faces
     get_spatial_config_from_tf: false
     poi_to_arp: {delta_e: 0.0, delta_n: 0.0, delta_u: 0.0}
     use_ros_axis_orientation: true

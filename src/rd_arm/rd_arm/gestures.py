@@ -61,13 +61,19 @@ COUNTS = (FIST, (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0)
 
 POSES = {
     "palm_up":      [2.000, -1.760, -0.380, -1.002, 1.142, 0.785],     # hand flat over the middle of the body, palm up, fingers forward
-    "roof_low":     [2.299, -1.175, -1.322, -0.645, 0.843, 0.785],     # the same 12 cm further back (behind the lidar) and lower: 9 cm over the top
-    "roof_high":    [2.299, -1.362, -0.859, -0.920, 0.843, 0.785],     # ... and 10 cm higher
-    "hand_up":      [4.389, -1.444, 0.548, -0.675, 1.571, 1.108],      # hand upright over the body, palm to the front
+    # the same 12 cm further back (behind the lidar) and lower, 9 cm over the top; and 4 cm to the left of the middle
+    # since 2026-12-05, when the GPS antenna went into the top's back right corner: in the middle the hand passed
+    # 8 cm from the corner the antenna is in, now 11 cm
+    "roof_low":     [2.479, -1.185, -1.317, -0.640, 0.663, 0.785],
+    "roof_high":    [2.479, -1.372, -0.853, -0.916, 0.663, 0.785],     # ... and 10 cm higher
+    # hand upright over the body, palm to the front. 4 cm further back since 2026-12-05 (it was [4.389, -1.444, 0.548,
+    # -0.675, 1.571, 1.108]): with the GPS antenna in the top's back right corner MoveIt had the forearm in its box
+    "hand_up":      [4.354, -1.554, 0.671, -0.689, 1.571, 1.143],
     "thumb_up":     [4.494, -1.431, 0.299, 0.008, 2.160, 2.712],        # the open thumb pointing straight up
-    # where the high five waits: hand_up 5 cm further back and 2 cm lower. hand_up itself has no room: 4 cm higher is
-    # the end of the arm's reach, and 2 cm lower MoveIt has the forearm in the chassis's keep-out (the first five_low,
-    # 6 cm straight under hand_up, was refused on the robot: this file's points do not stand for the links' width).
+    # where the high five waits: 1 cm further back than hand_up and 2 cm lower (5 cm further back than hand_up was
+    # until the antenna moved it). The first hand_up had no room: 4 cm higher was the end of the arm's reach, and 2 cm
+    # lower MoveIt had the forearm in the chassis's keep-out (the first five_low, 6 cm straight under it, was refused
+    # on the robot: this file's points do not stand for the links' width).
     # Further back there is room above: from here 6 cm straight up
     "five_low":     [4.343, -1.630, 0.822, -0.763, 1.571, 1.154],
     # the fist with its palm down (Bryan, 2026-12-05; it was turned 45 degrees off palm up before). Palm down the hand
@@ -146,13 +152,15 @@ ARM_BASE = (-0.52, 0.0, 0.03)            # the arm's base in base_link (rd_descr
 ARM_YAW = math.pi / 2 + math.pi          # ... and the DH frame is the URDF base turned half round (ur base_link_inertia)
 # config/keepout.yaml's boxes (x, y, z ranges in base_link): the body and the lidar on top of it as they are, 3 cm added
 KEEPOUT = (((-0.235, 0.29), (-0.231, 0.231), (0.0, 0.83)),          # the chassis, with the camera on its front
-           ((0.058, 0.222), (-0.082, 0.082), (0.83, 0.95)))         # the top lidar
+           ((0.058, 0.222), (-0.082, 0.082), (0.83, 0.95)),         # the top lidar
+           ((-0.235, -0.075), (-0.231, -0.071), (0.83, 0.86)))      # the GPS antenna, in the top's back right corner
 FOOTPRINT = ((-0.6, 0.45), (-0.32, 0.32))
 HAND_YAW = math.radians(225.0)                                   # the hand on the flange: turned this much about the tool's axis (rd_description: the same mount)
 HAND_BOX = ((-0.03, 0.08), (-0.06, 0.05), (0.0, 0.2))           # the hand in its own frame: palm side +x, fingers +z
 # the body itself and what stands on it, with nothing added (chassis 0.41 x 0.40 x 0.8 m, the camera in front, the
 # lidar on top): what the hand keeps BODY_CLEARANCE from
-BODY = (((-0.205, 0.26), (-0.201, 0.201), (-0.16, 0.80)), ((0.088, 0.192), (-0.052, 0.052), (0.80, 0.92)))
+BODY = (((-0.205, 0.26), (-0.201, 0.201), (-0.16, 0.80)), ((0.088, 0.192), (-0.052, 0.052), (0.80, 0.92)),
+        ((-0.205, -0.105), (-0.201, -0.101), (0.80, 0.83)))            # the antenna: 69 mm across, 22 mm tall, somewhere in this corner
 BODY_CLEARANCE = 0.08
 
 

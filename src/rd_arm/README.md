@@ -19,7 +19,7 @@ ros2 service call /arm/stream std_srvs/srv/SetBool "{data: true}"  # then /arm/t
 | `config/ur_controllers.yaml` | jsb, io/status, speed scaling, FT, scaled JTC (robot) / JTC (rig), `forward_position_controller` (inactive until streaming) | driver defaults, `ur_` prefix |
 | `moveit.launch.py` + `config/robot.srdf`, `kinematics.yaml`, `ompl_planning.yaml`, `moveit_controllers.yaml` | move_group on the whole-robot model: chassis, lidars, platform and hand are obstacles; OMPL always, and with `cumotion:=true` Isaac ROS cuMotion as the default pipeline (a `cumotion_container` with the planner and its static planning scene server) | none (staged ramps by hand) |
 | `config/ur5e_hand.xrdf` | cuMotion's robot description: NVIDIA's `ur5e.xrdf` with rd_description's `ur_` names plus the hand's spheres; its base frame is `base_link`, MoveIt's planning frame, because cuMotion takes the scene's collision objects in its own base frame as they come | |
-| `config/keepout.yaml` | the boxes the Wave server adds to the planning scene: the body and the lidar on it at their real size plus 3 cm (until 2026-12-05 one box to 1.43 m: v1's rule, nothing passes above the body) | `ur_motion.py` stage orders |
+| `config/keepout.yaml` | the boxes the Wave server adds to the planning scene: the body, the lidar on it and the GPS antenna at their real size plus 3 cm (until 2026-12-05 one box to 1.43 m: v1's rule, nothing passes above the body) | `ur_motion.py` stage orders |
 | `rd_arm/arm_power.py` | `ArmPower` service: dashboard power-up / protective-stop + fault recovery / power-off, then the driver's `resend_robot_program`. It does not set the tool voltage: PolyScope keeps the hand's 12 V (`robot.yaml arm.tool_voltage` is 12, never 24) | `ur_power.py`, `ur_dashboard.py`, eval_hw's startup |
 | `rd_arm/wave_server.py` | `Wave` action: MoveIt plan to the recording's first sample, the samples as one trajectory at `speed_scale` with the finger wiggle, MoveIt plan back to `home` / `start` / `none` | `ur_motion.py` (servoJ) |
 | `rd_arm/gestures.py` | the tail's gestures (receive, raise the roof, thumbs up, point, fist bump, high five, groove, count) as steps between a few poses with the hand over the robot; the wave server plays them by name (`motion: thumbs_up`, `point:-45`, `count:3`); Groove and Raise the roof sway on the music's beat (`/audio/beat`, rd_audio's `tempo.py`): two beats to a Groove sway from 90 to 180 BPM and a Raise the roof push on every beat up to about 145, started so that the hand is at an end of its swing on a beat; both take a run length (`groove:30`), which the console's Expressions header sends; the wave server learns from each such sway how far the arm runs behind and allows for it (`beat_trim` adjusts by eye) | new |
@@ -74,8 +74,9 @@ inside the footprint. The arm stands on the rear deck and is nearly at full stre
 further forward than the middle of the body. Pointing is the exception: the level hand turns round the arm's column
 over the rear deck and at some bearings reaches up to 18 cm outside the footprint.
 
-**The keep-out and the hand's box.** `config/keepout.yaml` is what the planner keeps the arm out of: two boxes, the
-chassis (with the camera on its front) and the lidar on top, each as it really is plus 3 cm. Until 2026-12-05 it
+**The keep-out and the hand's box.** `config/keepout.yaml` is what the planner keeps the arm out of: three boxes, the
+chassis (with the camera on its front), the lidar on top and the GPS antenna in the top's back right corner, each as
+it really is plus 3 cm. Until 2026-12-05 it
 was one box 0.7 x 0.7 m reaching 1.43 m ("nothing passes above the chassis"), which also stood in for the hand,
 because the planner could not see the hand at all. The hand now has a collision box of its own in the URDF
 (`rd_description/urdf/amazing_hand.xacro`), so every planned move (home, stow, the wave, a gesture) keeps the hand

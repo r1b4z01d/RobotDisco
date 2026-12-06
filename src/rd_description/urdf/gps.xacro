@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <!-- The GPS antenna (rd_gps): a Tallysman TW7972, 69 mm across and 22 mm tall (its datasheet), held by its
+         magnet on the top plate, the plane the Velodyne stands on, in the back right corner, its cable leaving
+         towards the corner (Bryan, 2026-12-05).
+         ITS PLACE IS NOT MEASURED: the middle of the antenna is taken as 6 cm in from the back edge and 6 cm in
+         from the right edge of the 0.41 x 0.40 m top (room for the cable's plug in the corner), the frame 1.5 cm
+         above the plate. Good to a few centimetres, which a plain GPS fix never notices; measure it before RTK is
+         relied on.
+         The frame's axes are base_link's (what uses it wants only where it is). No collision shape here: the arm
+         keeps away from it by the box in rd_arm/config/keepout.yaml (gps_keepout). -->
+    <joint name="gps_joint" type="fixed">
+        <parent link="base_link"/>
+        <child link="gps_link"/>
+        <origin xyz="-0.145 -0.141 0.815" rpy="0 0 0"/>
+    </joint>
+
+    <link name="gps_link">
+        <visual>
+            <origin xyz="0 0 -0.004"/>
+            <geometry>
+                <cylinder radius="0.0345" length="0.022"/>
+            </geometry>
+            <material name="black"/>
+        </visual>
+    </link>
+
+</robot>

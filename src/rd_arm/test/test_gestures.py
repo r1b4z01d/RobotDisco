@@ -253,3 +253,22 @@ def test_groove_and_raise_the_roof_keep_time_with_the_music():
     assert G.compile("receive", 120)["segments"] == G.compile("receive")["segments"] and G.compile("receive", 120)["beat"] is None
     amp, period, cycles = G.beat_sway((0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8, 120)
     assert period == 1.0 and cycles == 10 and G.SWAY_LEAST <= amp[4] / 0.22 <= 1.0
+
+
+def test_the_gps_antenna_has_its_box():
+    """The antenna's frame in the model (rd_description/urdf/gps.xacro) is inside the box the arm keeps out of, and
+    Raise the roof, which goes lowest over the back of the top, keeps the hand's clearance from it."""
+    import re
+    from pathlib import Path
+    xacro = (Path(__file__).parents[2] / "rd_description" / "urdf" / "gps.xacro").read_text()
+    x, y, z = (float(v) for v in re.search(r'<origin xyz="([-\d. ]+)"', xacro).group(1).split())
+    body, keep = G.BODY[2], G.KEEPOUT[2]
+    assert all(lo < v < hi for v, (lo, hi) in zip((x, y, z), body)), (x, y, z, body)
+    assert x < 0 and y < 0                                       # the back right corner
+    assert body[0][0] == G.BODY[0][0][0] and body[1][0] == G.BODY[0][1][0] and body[2][0] == G.BODY[0][2][1]    # in the corner, on the top
+    assert keep[2][0] == G.KEEPOUT[0][2][1]                      # its keep-out box stands on the chassis's
+
+    def gap(p):
+        return float(np.linalg.norm([max(lo - v, 0.0, v - hi) for v, (lo, hi) in zip(p, body)]))
+    for q in _all(G.compile("raise_roof")):
+        assert min(gap(p) for p in G.hand_points(q)) > 0.09

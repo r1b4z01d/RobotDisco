@@ -1,6 +1,6 @@
 # rd_gps
 
-The robot's GPS: a Septentrio mosaic-X5 on USB, through Septentrio's own ROS driver (`septentrio_gnss_driver`, apt),
+The robot's GPS: a Septentrio mosaic-X5 on USB with a Tallysman TW7972 antenna, through Septentrio's own ROS driver (`septentrio_gnss_driver`, apt),
 and a small node that says the state of the fix in a few words.
 
     ros2 launch rd_gps gps.launch.py [sim_mode:=true]
@@ -32,8 +32,10 @@ configuration stays whatever it was. Unplugged, the driver keeps trying and the 
 | `/gps/pvtgeodetic`, `/gps/poscovgeodetic`, `/gps/velcovgeodetic` | `septentrio_gnss_driver/*` | the receiver's own blocks |
 | `/gps/state` | `std_msgs/String` (JSON) | once a second: `receiver`, `fix` (`none`, `gps`, `sbas`, `dgps`, `rtk_float`, `rtk_fixed`), `label`, `satellites`, `visible`, `h_err`, `v_err`, `hdop`, `speed`, `lat`, `lon`, `alt`, `age` |
 
-The messages' frame is `gps_link`. The antenna's place on the robot is not in the model yet, so positions are the
-antenna's own and no transform is published for it.
+The messages' frame is `gps_link`, which the robot's model has on the top plate in its back right corner
+(`rd_description/urdf/gps.xacro`; estimated, not measured). Positions are the antenna's own: with one antenna the
+receiver does not know which way the robot faces, so whatever uses the position takes the offset out with that frame.
+The arm keeps away from the antenna by a box in `rd_arm/config/keepout.yaml`.
 
 One antenna: there is a position and a velocity, and no heading while the robot stands still.
 
@@ -41,7 +43,8 @@ One antenna: there is a position and a velocity, and no heading while the robot 
 
 - RTK corrections (an NTRIP caster's address and login go in `rtk_settings` in `config/gps.yaml`; the login must not
   be committed).
-- The antenna's place in the robot's model, and anything that uses the position (`robot_localization` is installed).
+- The antenna's place in the model is an estimate: measure it before RTK is relied on.
+- Anything that uses the position (`robot_localization` is installed).
 - The receiver can serve the time (`ntp_server: true` switches that on); the robot's clock does not use it yet.
 
 ## Where the robot is, is private

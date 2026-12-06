@@ -3,6 +3,8 @@
 # The robot's body as it really is, with what stands on it (Bryan, 2026-12-05: "the actual size of the bot"):
 #   chassis_keepout   the chassis, 0.41 x 0.40 m and 0.8 m tall in base_link, with the camera on its front (to 0.26 m)
 #   lidar_keepout     the lidar on top of it, 10 cm across at x 0.14, up to 0.92 m
+#   gps_keepout       the GPS antenna in the top's back right corner (rd_description/urdf/gps.xacro): 69 mm across
+#                     and 22 mm tall. Where in the corner is not measured, so the box is the corner's 10 x 10 cm
 # each with 3 cm added on every side and on top, because the arm's own calibration has not been read out of it yet
 # (nominal dimensions: the tool can be a centimetre or two from where the planner thinks it is). The URDF has the
 # chassis as a box already, but its lidars as small cylinders and the camera as nothing.
@@ -21,3 +23,7 @@ objects:
     frame: base_link
     box: [0.164, 0.164, 0.12]     # x 0.058..0.222, |y| 0.082, z 0.83..0.95
     center: [0.14, 0.0, 0.89]
+  - id: gps_keepout
+    frame: base_link
+    box: [0.16, 0.16, 0.03]       # x -0.235..-0.075, y -0.231..-0.071, z 0.83..0.86
+    center: [-0.155, -0.151, 0.845]
