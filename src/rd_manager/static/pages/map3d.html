@@ -120,8 +120,8 @@
       <label class="cb" title="the robot's face, drawn on its front"><input type="checkbox" id="l-face" checked> face</label>
       <label class="cb" title="the LED matrix panels, drawn on the robot's sides from the WLED's live pixels"><input type="checkbox" id="l-panels" checked> panels</label>
     </div>
-    <section class="acc open" data-acc="navigation">
-    <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Navigation</h3>
+    <section class="acc open" data-acc="navigation"><!-- the heading reads Layers (Bryan, 2026-12-06); the key stays, so a remembered fold stays -->
+    <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Layers</h3>
     <div class="acc-body">
     <div class="row grid">
       <label class="cb"><input type="checkbox" id="l-plan" checked><span class="sw" data-key="plan" style="background:#39d353"></span>plan</label>
@@ -727,7 +727,7 @@ async function loadRoutes() {
   await loadRoute(s.value);                                  // default (none): pick a route from the list to show it
 }
 $("#routes").onchange = () => loadRoute($("#routes").value);
-// the Scene / Sensors / Navigation sections fold on a click of their heading (Enter / Space too); folds are remembered per browser
+// the Scene / Sensors / Layers sections fold on a click of their heading (Enter / Space too); folds are remembered per browser
 { let closed = []; try { closed = JSON.parse(localStorage.getItem("map3d.closed") || "[]"); } catch (e) { /* no storage */ }
   for (const sec of document.querySelectorAll("#side .acc")) {
     const head = sec.querySelector(".acc-head"), key = sec.dataset.acc;
