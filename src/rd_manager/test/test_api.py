@@ -666,8 +666,9 @@ def test_navigation_by_areas(client):
     nav = index[index.index('<nav class="views"'):index.index("</nav>")]
     import re
     areas = {m.group(1): re.findall(r'data-view="(\w+)"', m.group(2)) for m in re.finditer(r'<span class="nav-area[^"]*" data-area="(\w+)">(.*?)</span>\s*</span>', nav, re.S)}
-    assert areas == {"drive": ["map", "robot"], "places": ["maps", "landmarks", "routes"], "skills": ["skills", "datasets", "models", "evals"]}
-    assert re.findall(r'data-view="(\w+)"', nav) == ["map", "robot", "maps", "landmarks", "routes", "folks", "skills", "datasets", "models", "evals", "services"]
+    # VLA Teleop is under Skills (Bryan, 2026-12-06); Live, alone in its area, is a plain tab as Folks and Services are
+    assert areas == {"places": ["maps", "landmarks", "routes"], "skills": ["skills", "robot", "datasets", "models", "evals"]}
+    assert re.findall(r'data-view="(\w+)"', nav) == ["map", "maps", "landmarks", "routes", "folks", "skills", "robot", "datasets", "models", "evals", "services"]
     assert 'data-view="routes" hidden' in nav and 'data-view="backdoor"' not in index
     for label in (">Live<", ">VLA Teleop<", ">Maps<", ">Landmarks<", ">Folks<", ">Datasets<", ">Models<", ">Evals<", ">Services<"):      # the names are as they were
         assert label in nav, label
@@ -692,3 +693,6 @@ def test_header_volume_sits_beside_the_music_buttons(client):
     rule = css[css.index("#vol-pct { text-align"):].split("}")[0]
     assert "width" not in rule
     assert "margin-right" not in css[css.index(".music-box {"):].split("}")[0]
+    # squeezed, the music box gives up the song's name and never its buttons (they used to slide over the volume)
+    assert "grid-template-columns: minmax(0, auto) repeat(3, auto)" in css[css.index(".music-box {"):].split("}")[0]
+    assert ".hdr-batt .batt-more { display: none; }" in css and 'class: "batt-more"' in client.get("/app.js").text

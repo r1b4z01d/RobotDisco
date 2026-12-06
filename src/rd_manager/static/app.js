@@ -1921,9 +1921,10 @@ async function battRefresh() {
   const pct = b.percentage == null ? null : Math.round(b.percentage * 100);
   s.hidden = false;
   // all of it in the bar, no hover text: 🔋 56% 38.1V -3.9A 30° (a minus = drawing from the pack)
-  s.textContent = ["🔋", pct == null ? "" : `${pct}%`, `${b.voltage.toFixed(1)}V`,
-                   b.current == null ? "" : `${b.current.toFixed(1)}A`,
-                   b.temperature == null ? "" : `${b.temperature.toFixed(0)}°`].filter(Boolean).join(" ");
+  // (in a narrow window the amps and the temperature drop out, so the header still fits: .batt-more in style.css)
+  const more = [b.current == null ? "" : `${b.current.toFixed(1)}A`, b.temperature == null ? "" : `${b.temperature.toFixed(0)}°`].filter(Boolean).join(" ");
+  s.replaceChildren(["🔋", pct == null ? "" : `${pct}%`, `${b.voltage.toFixed(1)}V`].filter(Boolean).join(" "),
+                    ...(more ? [el("span", { class: "batt-more" }, " " + more)] : []));
   s.className = "mono hdr-batt " + (pct == null ? "muted" : pct <= 10 ? "bad" : pct <= 25 ? "warn" : "muted");
 }
 battRefresh(); setInterval(battRefresh, 5000);

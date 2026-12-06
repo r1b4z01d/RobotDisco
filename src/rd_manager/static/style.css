@@ -368,7 +368,10 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 .mapedit-view.pan { cursor: grab; }
 
 /* the Live tab's voice box: typed text in, as if heard; what the assistant heard and answered next to it */
-.music-box { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* a grid, so the box can give up the song's name and never its buttons: the name's column may shrink to nothing, and
+   the box's smallest width is then the three buttons (as a flex row it shrank past them and they sat on the volume) */
+.music-box { display: grid; grid-template-columns: minmax(0, auto) repeat(3, auto); align-items: center; gap: 6px; }
+.music-box #music-now { grid-column: 1; } .music-box #music-prev { grid-column: 2; } .music-box #music-toggle { grid-column: 3; } .music-box #music-next { grid-column: 4; }
 .music-box #music-now { max-width: 420px; overflow: hidden; white-space: nowrap; }
 .music-run { display: inline-block; }
 .music-run.scroll { animation: music-slide 10s ease-in-out infinite alternate; }
@@ -387,6 +390,8 @@ table.svc pre.svc-log { margin: 0; padding: 8px 12px; max-height: 320px; overflo
 nav.views .nav-btn { white-space: nowrap; }
 @media (max-width: 1650px) { .music-box #music-now { max-width: 240px; } nav.views .nav-btn { padding-left: 9px; padding-right: 9px; } }
 @media (max-width: 1250px) { .music-box #music-now { display: none; } }
+/* a narrow window with the Skills area open: closer tabs, and the battery without its amps and temperature */
+@media (max-width: 1400px) { nav.views .nav-btn, .area-btn { padding-left: 7px; padding-right: 7px; } .hdr-batt .batt-more { display: none; } .music-box #music-now { max-width: 120px; } }
 /* the Evals table: the run's name may break, the short columns may not */
 #evals-table td:nth-child(2) { word-break: break-all; min-width: 200px; }
 #evals-table td:nth-child(3), #evals-table td:nth-child(4) { white-space: nowrap; }

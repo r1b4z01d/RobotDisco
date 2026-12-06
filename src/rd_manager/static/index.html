@@ -16,15 +16,10 @@
            Top left is its place (Bryan, 2026-12-06): the far right is the mute button's -->
       <button id="hdr-halt" class="halt-btn" type="button" title="STOP ALL MOTION: cancel driving, the route, the policy run, a gesture and the arm stream, and send zero velocity. Also: Escape twice, from anywhere in the console.">HALT</button>
       <!-- the views, by what a person is doing: driving the robot, teaching it places, the people it knows, its skills,
-           the system. An area shows its views while one of them is up; a click on a closed area opens the view last
-           used there. Every view keeps its button, its data-view and its #hash. Backdoor has no tab: the title opens it. -->
-      <span class="nav-area open" data-area="drive">
-        <button class="area-btn" type="button" data-area="drive" title="drive: watch and steer the robot, or drive the arm by hand">Drive</button>
-        <span class="area-views">
-          <button class="nav-btn active" data-view="map">Live</button>
-          <button class="nav-btn" data-view="robot">VLA Teleop</button>
-        </span>
-      </span>
+           the system. An area (Places, Skills) shows its views while one of them is up; a click on a closed area opens
+           the view last used there. Every view keeps its button, its data-view and its #hash. Backdoor has no tab: the
+           title opens it. VLA Teleop is under Skills (Bryan, 2026-12-06): it is where a skill's data is recorded. -->
+      <button class="nav-btn active" data-view="map" title="drive: watch and steer the robot">Live</button>
       <span class="nav-area" data-area="places">
         <button class="area-btn" type="button" data-area="places" title="places: the maps, and the named places on them">Places</button>
         <span class="area-views">
@@ -38,6 +33,7 @@
         <button class="area-btn" type="button" data-area="skills" title="skills: what the robot can be asked to do, and the data, models and runs behind each">Skills</button>
         <span class="area-views">
           <button class="nav-btn" data-view="skills">Overview</button>
+          <button class="nav-btn" data-view="robot" title="drive the arm by hand and record episodes for a skill">VLA Teleop</button>
           <button class="nav-btn" data-view="datasets">Datasets</button>
           <button class="nav-btn" data-view="models">Models</button>
           <button class="nav-btn" data-view="evals">Evals</button>
