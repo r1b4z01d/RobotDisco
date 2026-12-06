@@ -482,16 +482,18 @@ class WaveServer(Node):
             return
         w = 2 * math.pi / period
         basis = np.stack([np.sin(w * t[full]), np.cos(w * t[full]), np.ones(int(full.sum()))], axis=1)
-        phase = []
+        phase, size = [], []
         for x in (want[full, j], got[full, j]):
             a, b, _ = np.linalg.lstsq(basis, x, rcond=None)[0]
             phase.append(math.atan2(b, a))
+            size.append(math.hypot(a, b))
         behind = ((phase[0] - phase[1] + math.pi) % (2 * math.pi) - math.pi) / w
         if not (0.0 <= start <= 0.5 and -0.05 <= behind <= 0.4):
             self.get_logger().info(f"timed sway: its delays could not be read (began {start * 1000:.0f} ms after it was sent, arm {behind * 1000:.0f} ms behind)")
             return
         self._lags = [0.5 * self._lags[0] + 0.5 * start, 0.5 * self._lags[1] + 0.5 * max(0.0, behind)]
-        self.get_logger().info(f"timed sway: it began {start * 1000:.0f} ms after it was sent and the arm ran {behind * 1000:.0f} ms behind it; "
+        self.get_logger().info(f"timed sway: it began {start * 1000:.0f} ms after it was sent and the arm ran {behind * 1000:.0f} ms behind it, "
+                               f"swinging {100 * size[1] / max(size[0], 1e-9):.0f} % of the {2 * size[0]:.3f} rad asked every {period:.2f} s; "
                                f"the next one allows {sum(self._lags) * 1000:.0f} ms")
 
     def _play_gesture(self, handle, g, cancelled) -> tuple[bool, str, str]:

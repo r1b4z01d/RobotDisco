@@ -133,6 +133,8 @@
 <div class="card" id="sec-expressions">
   <div class="row"><b>Expressions</b> <span id="expr-state" class="mono muted"></span>
     <span style="margin-left:auto; display:flex; gap:8px; align-items:center" title="The beat tracker listens to the music the robot plays (or, when it plays none, to the room) and finds its tempo and where the beats fall. Groove and Raise the roof sway on the beat. Off, it listens to nothing and they sway at their own speed.">
+      <label title="How long Groove and Raise the roof go on when clicked. Default: about 10 and 6 seconds.">run length
+        <select id="expr-run" onchange="exprRun(this)"><option value="">default</option><option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
       <span id="expr-beat" class="mono muted"></span>
       <label><input type="checkbox" id="expr-beat-on" onchange="exprBeat(this)"> beat tracker</label>
     </span></div>
@@ -286,11 +288,18 @@ async function exprLoad() {
   $("expr-panels-state").textContent = d.panels.configured ? "" : "no LED panels configured";
   const last = d.tail.last;                     // how the last gesture asked for here went: the arm's own words when it did not go
   $("expr-tail-state").textContent = !last ? "" : last.ok == null ? `${last.motion}…` : last.ok ? "" : `${last.motion}: ${last.message}`;
+  const run = $("expr-run");                    // how long the swaying gestures go on
+  if (document.activeElement !== run) run.value = d.run_length ? String(d.run_length) : "";
   const beat = d.beat || {};                    // the beat tracker, at the right of the title bar
   const box = $("expr-beat-on");
   if (document.activeElement !== box) box.checked = !!beat.enabled;
   $("expr-beat").textContent = !beat.enabled ? "off" : !beat.running ? "not running" : beat.bpm ? `♪ ${beat.bpm.toFixed(1)} BPM · ${beat.listening}`
     : beat.listening ? `no steady beat · ${beat.listening}` : "silence";
+}
+async function exprRun(sel) {
+  await post("/api/expressions/run_length", { seconds: sel.value ? Number(sel.value) : null });
+  sel.blur();
+  exprLoad();
 }
 async function exprBeat(box) {
   await post("/api/expressions/beat", { on: box.checked });

@@ -812,11 +812,26 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     # the beat tracker (rd_audio/tempo.py): its switch is kept here and said to it (latched) at start and on a change
     beat_file = Path(data_dir) / "beat_tracker.json"
 
-    def _beat_on() -> bool:
+    def _beat_kept() -> dict:
+        """What the Expressions title bar keeps: {enabled: the beat tracker's switch, run_length: seconds the
+        swaying gestures go on for, or None for their own length}."""
         try:
-            return bool(json.loads(beat_file.read_text()).get("enabled", True))
+            d = json.loads(beat_file.read_text())
+            run = d.get("run_length")
+            return {"enabled": bool(d.get("enabled", True)), "run_length": float(run) if isinstance(run, (int, float)) and 3 <= run <= 120 else None}
         except (OSError, ValueError, AttributeError):
-            return True
+            return {"enabled": True, "run_length": None}
+
+    def _beat_keep(**values) -> None:
+        try:
+            tmp = beat_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps({**_beat_kept(), **values}) + "\n")
+            tmp.replace(beat_file)
+        except OSError as e:
+            raise HTTPException(500, f"it could not be kept: {e}")
+
+    def _beat_on() -> bool:
+        return _beat_kept()["enabled"]
 
     def _beat_state() -> dict:
         """{enabled, running: the tracker is heard from, bpm: the music's tempo or None, listening: "speaker" |
@@ -836,16 +851,21 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         on = body.get("on")
         if not isinstance(on, bool):
             raise HTTPException(400, "on: true or false")
-        try:
-            tmp = beat_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"enabled": on}) + "\n")
-            tmp.replace(beat_file)
-        except OSError as e:
-            raise HTTPException(500, f"the switch could not be kept: {e}")
+        _beat_keep(enabled=on)
         live = bool(B and hasattr(B, "set_beat_tracker"))
         if live:
             B.set_beat_tracker(on)
         return {"ok": True, "enabled": on, "live": live}
+
+    @app.post("/api/expressions/run_length")
+    def api_expressions_run_length(body: dict = Body(...)):
+        """{seconds}: how long Groove and Raise the roof go on when clicked, 3 to 120; null = their own length
+        (about 10 and 6 seconds). Kept across restarts."""
+        sec = body.get("seconds")
+        if sec is not None and not (isinstance(sec, (int, float)) and not isinstance(sec, bool) and 3 <= sec <= 120):
+            raise HTTPException(400, "seconds: 3 to 120, or null")
+        _beat_keep(run_length=float(sec) if sec is not None else None)
+        return {"ok": True, "run_length": _beat_kept()["run_length"]}
 
     @app.post("/api/arm/wave")
     def api_arm_wave(body: dict = Body(default={})):
@@ -1437,7 +1457,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             signals = None
         return {"face": {"running": running, "rows": face},
                 "panels": {"configured": bool(panels_url), "showing": st["showing"], "signals": signals, "rows": panels},
-                "tail": {"rows": tail, "last": dict(tail_last) or None}, "beat": _beat_state()}
+                "tail": {"rows": tail, "last": dict(tail_last) or None}, "beat": _beat_state(), "run_length": _beat_kept()["run_length"]}
 
     @app.get("/api/panels/expressions/{name}.png")
     def api_panel_expression_png(name: str, scale: int = 2):
@@ -1502,7 +1522,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         if group == "tail" and name == "wave":
             return api_arm_wave({})
         if group == "tail" and name in {g["name"] for g in _gestures()}:
-            return api_arm_wave({"motion": name})
+            run = _beat_kept()["run_length"] if name in ("groove", "raise_roof") else None       # the title bar's run length
+            return api_arm_wave({"motion": f"{name}:{run:g}" if run else name})
         raise HTTPException(404, f"nothing to trigger for {group} / {name}")
 
     @app.post("/api/people/{pid}/{action}")

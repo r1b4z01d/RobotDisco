@@ -198,9 +198,13 @@ def test_groove_and_raise_the_roof_keep_time_with_the_music():
             c = G.compile(name, bpm)
             beats = c["beat"] / (60.0 / bpm)
             assert abs(math.log2(beats) - round(math.log2(beats))) < 1e-9, (name, bpm, c["beat"])      # 1/2, 1, 2, 4 beats
-            assert 0.66 <= c["beat"] <= 1.34, (name, bpm, c["beat"])
-            if 90 < bpm < 180:
-                assert c["beat"] == pytest.approx(2 * 60.0 / bpm)          # the hand at one end of its swing on every beat
+            if name == "groove":
+                assert 0.66 <= c["beat"] <= 1.34, (name, bpm, c["beat"])
+                if 90 < bpm < 180:
+                    assert c["beat"] == pytest.approx(2 * 60.0 / bpm)      # the hand at one end of its swing on every beat
+            else:                                                          # a push up on every beat, up to about 145 BPM
+                assert 0.43 <= c["beat"] <= 0.81, (name, bpm, c["beat"])
+                assert c["beat"] == pytest.approx((1 if 80 < bpm < 145 else 2 if bpm > 145 else c["beat"] * bpm / 60.0) * 60.0 / bpm)
             # the sway is a segment of its own, which the wave server starts on the beat: a quarter of a sway in,
             # the hand is at the end of its first swing
             assert [s.get("on_beat") for s in c["segments"]][-1] == pytest.approx(c["beat"] / 4)
@@ -208,12 +212,22 @@ def test_groove_and_raise_the_roof_keep_time_with_the_music():
             q = np.array([p for seg in c["segments"] for p in seg["q"]])
             speed = np.abs(np.diff(q, axis=0)) * G.RATE
             assert speed.max() <= G.PUMP + 1e-6
-            assert (np.abs(np.diff(speed, axis=0)) * G.RATE).max() <= G.SWAY_ACCEL * 1.6, (name, bpm)     # the eased start and end add a little
+            hardest = G.SWAY_ACCEL if name == "groove" else G.ROOF_ACCEL
+            assert (np.abs(np.diff(speed, axis=0)) * G.RATE).max() <= hardest * 1.6, (name, bpm)          # the eased start and end add a little
             assert abs(G.seconds(c) - G.seconds(plain)) < 1.2                                            # about as long as without music
             for p in q[::5]:
                 r = G.check(p)
                 assert r["in_keepout"] == 0 and r["near_body"] == 0, (name, bpm, r)
         assert G.compile(name, 75)["segments"] == G.compile(name, 150)["segments"]                        # the half and the double
+    # for as long as asked (the console's run length), with music and without
+    for name in ("groove", "raise_roof"):
+        for bpm in (None, 125):
+            for sec in (5, 20, 60):
+                sway = G.compile(f"{name}:{sec}", bpm)["segments"][-1]["q"]
+                assert abs((len(sway) - 1) / G.RATE - sec) < 1.4, (name, bpm, sec)
+        for bad in ("2", "500", "long", "nan"):
+            with pytest.raises(ValueError):
+                G.compile(f"{name}:{bad}")
     # the other gestures do not sway and take no notice
     assert G.compile("palm_up", 120)["segments"] == G.compile("palm_up")["segments"] and G.compile("palm_up", 120)["beat"] is None
     amp, period, cycles = G.beat_sway((0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8, 120)

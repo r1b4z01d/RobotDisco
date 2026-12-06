@@ -404,6 +404,16 @@ def test_expressions(client, tmp_path):
     assert client.post("/api/expressions/beat", json={"on": True}).json()["enabled"] is True
     page = client.get("/static/pages/backdoor.html").text
     assert 'id="expr-beat-on"' in page and "/api/expressions/beat" in page
+    # the run length of the swaying gestures: their own to start with; kept beside the switch, neither losing the other
+    assert d["run_length"] is None and 'id="expr-run"' in page and "/api/expressions/run_length" in page
+    for bad in (2, 500, "long", True):
+        assert client.post("/api/expressions/run_length", json={"seconds": bad}).status_code == 400
+    assert client.post("/api/expressions/run_length", json={"seconds": 30}).json()["run_length"] == 30
+    assert client.post("/api/expressions/beat", json={"on": False}).json()["enabled"] is False
+    d2 = client.get("/api/expressions").json()
+    assert d2["run_length"] == 30 and d2["beat"]["enabled"] is False
+    assert client.post("/api/expressions/run_length", json={"seconds": None}).json()["run_length"] is None
+    assert client.post("/api/expressions/beat", json={"on": True}).json()["enabled"] is True
     # a thumbnail for every picture: a PNG of one panel, 32 x 48 LEDs (Sound's is a drawing of equaliser bars: the
     # effect itself is the WLED's own)
     for n in names:

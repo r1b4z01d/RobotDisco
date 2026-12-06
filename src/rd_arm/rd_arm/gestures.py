@@ -85,12 +85,16 @@ MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (t
 # which did not look like keeping time ("not really tracking", Bryan's first try). 10 is a quarter of what the
 # UR's own joint moves allow.
 SWAY_ACCEL, SWAY_LEAST = 10.0, 0.5       # rad/s2, and the least share of a sway's size
+# Raise the roof is a push up on every beat: at two beats to a push it "looks like 1/2 the speed" (Bryan, on the
+# arm at 125 BPM). A push a beat is a small one (4 cm of its 10 at 125 BPM, 6 at 100), so it may be harder and
+# smaller than the Groove's sway; past about 145 BPM it is two beats to a push again.
+ROOF_ACCEL, ROOF_LEAST = 16.0, 0.3
 BPM_RANGE = (40.0, 240.0)
 GESTURES = {
     "palm_up": dict(label="Palm up", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for five seconds",
                     steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("hold", 5.0)]),
     "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up over the robot, pushed up and down, in time with the music when it has a steady beat",
-                       steps=[("hand", OPEN), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4), ("hold", 0.3)]),      # 10 cm up and down
+                       steps=[("hand", OPEN), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4, ROOF_ACCEL, ROOF_LEAST), ("hold", 0.3)]),      # 10 cm up and down
     # no lift in it: up there the arm is nearly straight, and 3 cm of height is half a radian of elbow
     "thumbs_up": dict(label="Thumbs up", glyph="\U0001F44D", what="a fist with the thumb up, held for three seconds",
                       steps=[("hand", THUMB_OUT), ("go", "thumb_up", MOVE), ("hold", 3.0), ("hand", OPEN)]),
@@ -110,7 +114,8 @@ GESTURES = {
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE)]),                         # the hold is added by compile()
 }
 ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 4",
-            "mirror": "for how many seconds, 5 to 120"}
+            "mirror": "for how many seconds, 5 to 120", "groove": "for how many seconds, 3 to 120", "raise_roof": "for how many seconds, 3 to 120"}
+SWAYING = ("groove", "raise_roof")         # the two that go on as long as asked (the console's run length)
 MIRROR_SEC = 30.0
 
 # ---- where things are: the UR5e's nominal geometry (a, d, alpha per joint), its base on the robot, the hand as a box
@@ -224,19 +229,20 @@ def _move(q0, q1, speed: float, accel: float = 1.5) -> list:
     return out
 
 
-def beat_sway(amplitude, period: float, cycles: float, bpm) -> tuple:
+def beat_sway(amplitude, period: float, cycles: float, bpm, accel: float = SWAY_ACCEL, least: float = SWAY_LEAST) -> tuple:
     """A sway in time with the music: (amplitude, period, cycles) for a tempo in beats per minute; as given for no
-    tempo (None, 0) or one outside BPM_RANGE."""
+    tempo (None, 0) or one outside BPM_RANGE. `accel` is the hardest a joint may be asked (rad/s2) and `least` the
+    least share of the sway's size it is worth doing at."""
     peak = max(abs(float(a)) for a in amplitude)
     if not bpm or not BPM_RANGE[0] <= float(bpm) <= BPM_RANGE[1] or peak <= 0.0:
         return list(amplitude), float(period), float(cycles)
 
     def share(t: float) -> float:            # how much of the swing fits in a period of t seconds
-        return min(1.0, PUMP * t / (2 * math.pi * peak), SWAY_ACCEL * t * t / (4 * math.pi ** 2 * peak))
+        return min(1.0, PUMP * t / (2 * math.pi * peak), accel * t * t / (4 * math.pi ** 2 * peak))
     t = 60.0 / float(bpm)
-    while share(t / 2) >= SWAY_LEAST:
+    while share(t / 2) >= least:
         t /= 2
-    while share(t) < SWAY_LEAST:
+    while share(t) < least:
         t *= 2
     k = share(t)
     return [float(a) * k for a in amplitude], t, float(max(2, round(period * cycles / t)))
@@ -299,6 +305,14 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
         if not 5.0 <= sec <= 120.0:                # also false for nan
             raise ValueError("mirror: 5 to 120 seconds")
         steps += [("hold", sec)]
+    elif name in SWAYING and arg:
+        try:
+            sec = float(arg)
+        except ValueError:
+            raise ValueError(f"{name}: {arg!r} is not a number of seconds") from None
+        if not 3.0 <= sec <= 120.0:                # also false for nan
+            raise ValueError(f"{name}: 3 to 120 seconds")
+        steps = [(s[0], s[1], s[2], sec / float(s[2])) + tuple(s[4:]) if s[0] == "sway" else s for s in steps]
     elif arg:
         raise ValueError(f"{name} takes no argument")
     pre_hand, start, segments = None, None, []
@@ -328,7 +342,7 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             seg["q"] += [list(q)] * int(round(float(step[1]) * RATE))
         elif kind == "sway":
             amp = [(b - a) / 2 for a, b in zip(POSES["roof_low"], POSES["roof_high"])] if step[1] == "roof" else step[1]
-            amp, period, cycles = beat_sway(amp, float(step[2]), float(step[3]), bpm)
+            amp, period, cycles = beat_sway(amp, float(step[2]), float(step[3]), bpm, *[float(v) for v in step[4:6]])
             if bpm and BPM_RANGE[0] <= float(bpm) <= BPM_RANGE[1]:
                 beat = period
                 if len(seg["q"]) > 1 or seg["hand"]:           # what came before is its own segment: this one waits for the beat

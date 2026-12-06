@@ -1061,7 +1061,7 @@ class RosBridge:
 
     def wave(self, motion: str = "wave", return_to: str = "home", speed_scale: float = 1.0) -> dict:
         from rd_interfaces.action import Wave
-        ok, msg, _ = self._call_action(self.wave_client, Wave.Goal(motion=motion, return_to=return_to, speed_scale=float(speed_scale), wiggle_fingers=True), 120.0, "_wave_handle")
+        ok, msg, _ = self._call_action(self.wave_client, Wave.Goal(motion=motion, return_to=return_to, speed_scale=float(speed_scale), wiggle_fingers=True), 200.0, "_wave_handle")      # a two minute run and the way there and back
         return {"ok": ok, "message": msg}
 
     def say(self, text: str, wait: bool = False) -> dict:
