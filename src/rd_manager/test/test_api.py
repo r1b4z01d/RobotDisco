@@ -666,13 +666,13 @@ def test_navigation_by_areas(client):
     nav = index[index.index('<nav class="views"'):index.index("</nav>")]
     import re
     areas = {m.group(1): re.findall(r'data-view="(\w+)"', m.group(2)) for m in re.finditer(r'<span class="nav-area[^"]*" data-area="(\w+)">(.*?)</span>\s*</span>', nav, re.S)}
-    # VLA Teleop is under Skills (Bryan, 2026-12-06); Live, alone in its area, is a plain tab as Folks and Services are
-    assert areas == {"places": ["maps", "landmarks", "routes"], "skills": ["skills", "robot", "datasets", "models", "evals"]}
-    assert re.findall(r'data-view="(\w+)"', nav) == ["map", "maps", "landmarks", "routes", "folks", "skills", "robot", "datasets", "models", "evals", "services"]
+    # VLA Teleop is under Skills, and Live has two places, Inside and Outside (Bryan, 2026-12-06)
+    assert areas == {"live": ["map", "outside"], "places": ["maps", "landmarks", "anchors", "routes"], "skills": ["skills", "robot", "datasets", "models", "evals"]}
+    assert re.findall(r'data-view="(\w+)"', nav) == ["map", "outside", "maps", "landmarks", "anchors", "routes", "folks", "skills", "robot", "datasets", "models", "evals", "services"]
     assert 'data-view="routes" hidden' in nav and 'data-view="backdoor"' not in index
-    for label in (">Live<", ">VLA Teleop<", ">Maps<", ">Landmarks<", ">Folks<", ">Datasets<", ">Models<", ">Evals<", ">Services<"):      # the names are as they were
+    for label in (">Live<", ">Inside<", ">Outside<", ">Anchors<", ">VLA Teleop<", ">Maps<", ">Landmarks<", ">Folks<", ">Datasets<", ">Models<", ">Evals<", ">Services<"):      # the names are as they were
         assert label in nav, label
-    assert "function navAreas" in script and "navAreas(v);" in script and '"nav.last"' in script
+    assert "function navAreas" in script and "navAreas(tab);" in script and '"nav.last"' in script
     assert script.index("const AREA_OF = {}") < script.index("function showView(v) {")          # before the first showView
 
 
@@ -726,3 +726,40 @@ def test_battery_is_a_picture_with_the_rest_on_hover(client):
         assert word in part, word
     assert "drawing" not in part and "🔋" not in part
     assert ".batt:hover .batt-pop, .batt:focus .batt-pop { display: block; }" in css
+
+
+def test_live_outside_is_a_view_of_the_same_page_and_holds_no_coordinates(client):
+    """Live has two places. Outside is the Live view with the 3D page told to put the house's map away and show the
+    GPS: it has no view of its own, and it changes nothing on the robot (no map is activated, nothing restarts). The
+    GPS answers the pages get never hold the position (it is where the robot lives)."""
+    index, script, page = client.get("/").text, client.get("/app.js").text, client.get("/live/3d").text
+    assert 'id="view-outside"' not in index and 'data-view="outside"' in index
+    assert 'const isView = (v) => VIEWS.includes(v) || v === "outside";' in script and "rdPlace: state.place" in script
+    assert '<h2>3D</h2>' not in page
+    for mark in ("body.outside .inside-only { display: none !important; }", 'id="gps-panel" class="outside-only"', "/api/gps/track", 'id="toolbar" class="inside-only"'):
+        assert mark in page, mark
+    for cid in ("l-map", "l-global", "l-plan", "l-goal", "l-particles", "l-apriltags"):      # the house map's switches are put away outside
+        assert f'<label class="cb inside-only"' in page[page.rindex("<label", 0, page.index(f'id="{cid}"')):page.index(f'id="{cid}"')], cid
+    for cid in ("l-local", "l-velodyne", "l-s1", "l-robot", "l-footprint", "follow"):         # what is around the robot stays
+        assert "inside-only" not in page[page.rindex("<label", 0, page.index(f'id="{cid}"')):page.index(f'id="{cid}"')], cid
+    part = page[page.index("const gpsDraw"):page.index("placeChanged();")]
+    assert "activate" not in part.lower() and "/api/maps" not in part and ".lat" not in part and ".lon" not in part
+    track = client.get("/api/gps/track").json()                     # no ROS in the test: an empty path, and no receiver
+    assert track["points"] == [] and track["started"] is False and track["gps"]["receiver"] is False
+    assert client.post("/api/gps/track/reset").json() == {"ok": True}
+    import inspect
+    from rd_manager import server
+    src = inspect.getsource(server)
+    assert 'if k not in ("t", "lat", "lon", "alt")' in src          # /api/gps: the state, never the position
+
+
+def test_anchors_have_a_tab_of_their_own(client):
+    """The taught AprilTags are a tab under Places, no longer the second list of the Landmarks page (Bryan, 2026-12-06)."""
+    index, script = client.get("/").text, client.get("/app.js").text
+    lm = index[index.index('id="view-landmarks"'):index.index("<!-- /view-landmarks -->")]
+    an = index[index.index('id="view-anchors"'):index.index("<!-- /view-anchors -->")]
+    assert 'id="tag-list"' not in lm and 'id="btn-tag-teach"' not in lm
+    assert 'id="tag-list"' in an and 'id="btn-tag-teach"' in an and 'id="tag-status"' in an and index.count('id="tag-list"') == 1
+    assert '"anchors"' in script[script.index("const VIEWS"):script.index("];", script.index("const VIEWS"))]
+    assert 'if (v === "anchors") loadAnchorsView();' in script
+    assert "tagRefresh" not in script[script.index("function loadLandmarksView()"):script.index("async function lmAdd()")]

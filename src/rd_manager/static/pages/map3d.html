@@ -20,6 +20,14 @@
   .unit { text-transform: none; }
   label.cb { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
   /* layer switches are chips: the look is in /static/system.css, one rule for every page */
+  /* Inside / Outside (the console's Live tabs): outside there is no house map, so what is drawn on it is put away, and
+     the GPS has a panel of its own. Nothing but this page's picture changes: not the active map, not navigation. */
+  body.outside .inside-only { display: none !important; }
+  body:not(.outside) .outside-only { display: none !important; }
+  #gps-panel { display: flex; flex-direction: column; gap: 6px; }
+  #gps-fix { font-size: 13px; } #gps-fix.none { color: var(--muted); }
+  #gps-path { width: 100%; aspect-ratio: 11 / 8; background: #15171c; border: 1px solid var(--line); border-radius: 8px; display: block; }
+  #gps-dist { font-size: 12px; color: var(--muted); }
   .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
   input[type=number], select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
   input[type=number] { width: 60px; }
@@ -71,14 +79,21 @@
 <body>
 <div id="app">
   <div id="side">
+    <section id="gps-panel" class="outside-only">
+      <h3>GPS</h3>
+      <div id="gps-fix" class="none">—</div>
+      <canvas id="gps-path" width="550" height="400" title="the path the GPS has seen since the first good fix, north up, in metres from where it began. One antenna: no heading while the robot stands still"></canvas>
+      <div id="gps-dist" class="mono">—</div>
+      <div class="row" style="justify-content:flex-start"><button id="gps-reset" title="forget the path and start it again from where the robot is now">reset path</button></div>
+    </section>
     <section class="acc open" data-acc="scene">
     <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Scene</h3>
     <div class="acc-body">
     <div class="row grid">
-      <label class="cb"><input type="checkbox" id="l-map" checked> map</label>
-      <label class="cb" title="draw the nav map with its colours inverted (dark free space, light walls)"><input type="checkbox" id="l-invert" checked> invert map</label>
-      <label class="cb"><input type="checkbox" id="l-grid"> grid</label>
-      <label class="cb"><input type="checkbox" id="l-global" checked><span class="sw" data-key="cm_global" style="background:#ff3caa"></span>global costmap</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-map" checked> map</label>
+      <label class="cb inside-only" title="draw the nav map with its colours inverted (dark free space, light walls)"><input type="checkbox" id="l-invert" checked> invert map</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-grid"> grid</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-global" checked><span class="sw" data-key="cm_global" style="background:#ff3caa"></span>global costmap</label>
       <label class="cb"><input type="checkbox" id="l-local" checked><span class="sw" data-key="cm_local" style="background:#8c32ff"></span>local costmap</label>
       <label class="cb">opacity <input type="number" id="cmalpha" value="15" min="5" max="100" step="5"> <span class="unit">%</span></label>
     </div>
@@ -117,14 +132,14 @@
     <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Layers</h3>
     <div class="acc-body">
     <div class="row grid">
-      <label class="cb"><input type="checkbox" id="l-plan" checked><span class="sw" data-key="plan" style="background:#39d353"></span>plan</label>
-      <label class="cb"><input type="checkbox" id="l-localplan" checked><span class="sw" data-key="localplan" style="background:#4fd6ff"></span>local plan</label>
-      <label class="cb"><input type="checkbox" id="l-goal" checked><span class="sw" data-key="goal" style="background:#ff4040"></span>goal</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-plan" checked><span class="sw" data-key="plan" style="background:#39d353"></span>plan</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-localplan" checked><span class="sw" data-key="localplan" style="background:#4fd6ff"></span>local plan</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-goal" checked><span class="sw" data-key="goal" style="background:#ff4040"></span>goal</label>
       <label class="cb"><input type="checkbox" id="l-footprint" checked><span class="sw" data-key="footprint" style="background:#b98cff"></span>footprint</label>
       <label class="cb"><input type="checkbox" id="l-stop" checked><span class="sw" data-key="stop" style="background:#ff4040"></span>stop polygon</label>
       <label class="cb"><input type="checkbox" id="l-slowdown" checked><span class="sw" data-key="slowdown" style="background:#ffa040"></span>slowdown polygon</label>
-      <label class="cb"><input type="checkbox" id="l-particles"><span class="sw" data-key="particles" style="background:#8ab4ff"></span>AMCL particles</label>
-      <label class="cb" title="AprilTag landmarks: taught map poses (amber) and tags the camera sees right now (green)"><input type="checkbox" id="l-apriltags" checked><span class="sw" data-key="apriltags" style="background:#ffd166"></span>AprilTags</label>
+      <label class="cb inside-only"><input type="checkbox" id="l-particles"><span class="sw" data-key="particles" style="background:#8ab4ff"></span>AMCL particles</label>
+      <label class="cb inside-only" title="AprilTag landmarks: taught map poses (amber) and tags the camera sees right now (green)"><input type="checkbox" id="l-apriltags" checked><span class="sw" data-key="apriltags" style="background:#ffd166"></span>AprilTags</label>
     </div>
     <div class="row" style="display:none"><!-- hidden (Bryan, 2026-12-06): the route switch and its list. The elements stay for the script; no route is chosen, so none is drawn -->
       <label class="cb"><input type="checkbox" id="l-route" checked><span class="sw" data-key="route" style="background:#fabe17"></span>route</label>
@@ -147,7 +162,7 @@
       <label class="cb"><input type="checkbox" id="follow" checked> follow robot</label><label class="cb" title="the numbers on the picture: the robot's pose, point counts, the model's links, TF and frame rates. Faults are shown either way"><input type="checkbox" id="l-debug"> nerd stats</label><span id="drive-panel" style="display:contents"></span>
     </div>
     <!-- three sets of the layers above, for three jobs; each presses the switches it names, the rest stay as they are -->
-    <div class="row modes" id="presets" title="show the layers for a job: each switch above can still be set by hand">
+    <div class="row modes inside-only" id="presets" title="show the layers for a job: each switch above can still be set by hand">
       <button class="chip" data-preset="driving" title="driving: the map, the local costmap, the lidars, the plan and the goal, the stop and slowdown zones; no point cloud, no numbers">driving</button>
       <button class="chip" data-preset="mapping" title="mapping: the map as it grows, the grid, the lidars, the tags; no costmaps, plans or goal">mapping</button>
       <button class="chip" data-preset="debug" title="debug: every layer, and the numbers (point counts, TF and frame rates, the robot's pose) on the picture">debug</button>
@@ -158,7 +173,7 @@
   <div id="view">
     <canvas id="c"></canvas>
     <div id="status">starting…</div>
-    <div id="toolbar"><button id="t-orbit" class="on" title="left drag = orbit · right drag = pan · wheel = zoom">orbit</button><button id="t-goal" title="click the floor, drag for the heading, release = publish /goal_pose">nav goal</button><button id="t-init" title="click the floor, drag for the heading, release = publish /initialpose">initial pose</button><button id="t-cone" hidden title="simulation: click the floor to drop a cone; drag a cone to move it (in any tool); shift-click a cone to remove it">cone</button></div>
+    <div id="toolbar" class="inside-only"><button id="t-orbit" class="on" title="left drag = orbit · right drag = pan · wheel = zoom">orbit</button><button id="t-goal" title="click the floor, drag for the heading, release = publish /goal_pose">nav goal</button><button id="t-init" title="click the floor, drag for the heading, release = publish /initialpose">initial pose</button><button id="t-cone" hidden title="simulation: click the floor to drop a cone; drag a cone to move it (in any tool); shift-click a cone to remove it">cone</button></div>
     <div id="hint" hidden></div>
   </div>
 </div>
@@ -172,7 +187,19 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import URDFLoader from '/static/vendor/urdf/URDFLoader.js';
 
 const $ = (s) => document.querySelector(s);
-const on = (id) => $(id).checked;
+// Inside or Outside. Outside, the switches of the house map count as off whatever they say, so nothing of it is
+// asked for or drawn; their own state is kept for the way back.
+let outside = new URLSearchParams(location.search).get("place") === "outside";
+const INSIDE_ONLY = new Set(["#l-map", "#l-global", "#l-plan", "#l-localplan", "#l-goal", "#l-particles", "#l-apriltags", "#l-route"]);
+const on = (id) => $(id).checked && !(outside && INSIDE_ONLY.has(id));
+let placeChanged = () => {};                                       // set once the scene exists
+document.body.classList.toggle("outside", outside);
+window.addEventListener("message", (e) => {
+  const place = e.data && e.data.rdPlace;
+  if (place !== "inside" && place !== "outside") return;
+  if ((place === "outside") !== outside) { outside = place === "outside"; document.body.classList.toggle("outside", outside); placeChanged(); }
+});
+try { if (window.parent !== window) window.parent.postMessage({ rdPlaceAsk: true }, "*"); } catch (e) { /* opened alone */ }
 const out = (t) => { $("#out").textContent = t; };
 
 // ---------------------------------------------------------------- renderer / scene / camera
@@ -659,7 +686,7 @@ async function pollTf() {
   if (MAP && d.map_rev && d.map_rev !== MAP.rev && !pollTf.reloading) {        // another map activated, or SLAM's live map
     pollTf.reloading = true;
     fetch("/api/map").then((r) => r.json()).then((m) => { MAP = m; MAP.image = "/map.png?rev=" + m.rev; if (mapMesh) { scene.remove(mapMesh); mapMesh.geometry.dispose(); }
-      mapMesh = groundPlane(MAP, 0, 0.95); scene.add(mapMesh); setMapTexture(); }).finally(() => { pollTf.reloading = false; });
+      mapMesh = groundPlane(MAP, 0, 0.95); scene.add(mapMesh); setMapTexture(); mapMesh.visible = on("#l-map"); }).finally(() => { pollTf.reloading = false; });
   }
   if (d.sim !== isSim) { isSim = !!d.sim; $("#t-cone").hidden = !isSim; $("#sim-panel").hidden = !isSim; }
   stats.tfN++; const now = performance.now(); if (now - stats.tfT > 2000) { stats.tfHz = stats.tfN / ((now - stats.tfT) / 1000); stats.tfN = 0; stats.tfT = now; }
@@ -770,7 +797,7 @@ $("#cam-top").onclick = () => setView(controls.target.clone(), camera.position.d
 $("#cam-robot").onclick = () => { if (pose) setView(robotPos.clone(), 8, 35, pose.yaw * 180 / Math.PI); };   // from in front: its face, not its back
 function applyVisibility() {
   if (mapMesh) mapMesh.visible = on("#l-map");
-  grid.visible = on("#l-grid"); axes.visible = on("#l-grid");
+  grid.visible = axes.visible = on("#l-grid") || outside;         // outside the grid is the ground: there is no map to stand on
   if (robotModel) robotModel.visible = on("#l-robot");
   robotRing.visible = robotHeading.visible = !(robotModel && on("#l-robot"));
   frameAxes.visible = on("#l-frames");
@@ -819,7 +846,7 @@ function animate() {
   // numbers" on: they told the person driving nothing.
   const dbg = on("#l-debug"), clouds_ = Object.entries(stats.cloud).filter(([n]) => on(`#l-${n}`)).map(([n, v]) => [({ s1: "front", s2e: "back" })[n] || n, String(v)]);
   // without a pose every sensor also lacks its place on the map: said once, in plain words, and per sensor only in debug
-  const bits = [simBadge.trim(), pose ? (dbg ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "") : (dbg ? "no robot pose" : "The robot is not on the map yet: set its place with Initial Pose"),
+  const bits = [simBadge.trim(), pose ? (dbg ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "") : (dbg ? "no robot pose" : outside ? "Nothing to draw around the robot: its position is not known (is navigation running?)" : "The robot is not on the map yet: set its place with Initial Pose"),
     ...clouds_.filter(([, v]) => dbg || !(/ pts$/.test(v) || (!pose && /^no TF/.test(v)))).map(([n, v]) => `${n}: ${v}`),
     dbg || !/^URDF: /.test(urdfState) ? urdfState : "", dbg ? `tf ${stats.tfHz.toFixed(0)} Hz` : "", dbg ? `${stats.fps} fps` : "",
     polyAlert ? `⚠ ${polyAlert}` : "", navStatus || ""].filter(Boolean).join(" · ");
@@ -844,6 +871,51 @@ function animate() {
     const sync = () => { const now = cb.checked && window.innerWidth > 0 && window.innerHeight > 0 && !document.hidden; if (now !== shown) { shown = now; set(now); } };
     sync(); setInterval(sync, 1500);
   }
+  // ---- Outside: the GPS's state in words and the path it has seen, north up, in metres from where it began
+  // (/api/gps/track, rd_manager/gps_track.py). No coordinates come to this page, and no heading: one antenna.
+  const gpsDraw = (t) => {
+    const g = t.gps || {}, fix = $("#gps-fix"), usable = g.receiver && g.fix && g.fix !== "none";
+    fix.className = usable ? "" : "none";
+    fix.textContent = !g.receiver ? (g.error === "no ROS" ? "No GPS here: this console is not on the robot" : "No receiver: is the rd_gps service running?")
+      : !usable ? `No fix yet${g.visible ? `: ${g.visible} satellites in view` : ""} (indoors, or just started)`
+      : `${g.label} · ${g.satellites} satellites · ±${g.h_err == null ? "?" : g.h_err < 1 ? g.h_err.toFixed(2) : g.h_err.toFixed(1)} m${g.speed != null && g.speed >= 0.05 ? ` · ${g.speed.toFixed(1)} m/s` : ""}`;
+    $("#gps-dist").textContent = !t.started ? (usable ? "Waiting for a fix good to 5 m before the path starts" : "No path yet")
+      : `${t.from_start_m.toFixed(1)} m from the start · ${t.travelled_m.toFixed(1)} m travelled`;
+    const c = $("#gps-path"), x = c.getContext("2d"), W = c.width, H = c.height, pts = t.points || [], here = t.here;
+    x.clearRect(0, 0, W, H);
+    const all = here ? pts.concat([here]) : pts;
+    // fit the path with a margin, never closer than 10 m across so a parked robot is a dot and not a blown-up wobble
+    const xs = all.map((p) => p[0]).concat([0]), ys = all.map((p) => p[1]).concat([0]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const span = Math.max(10, (Math.max(...xs) - Math.min(...xs)) * 1.25, (Math.max(...ys) - Math.min(...ys)) * 1.25 * W / H);
+    const k = W / span, X = (e) => W / 2 + (e - cx) * k, Y = (n) => H / 2 - (n - cy) * k;
+    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((m) => m * k >= 70) || 1000;
+    x.strokeStyle = "#262a34"; x.lineWidth = 1; x.beginPath();
+    for (let e = Math.ceil((cx - span / 2) / step) * step; e <= cx + span / 2; e += step) { x.moveTo(X(e), 0); x.lineTo(X(e), H); }
+    for (let n = Math.ceil((cy - span * H / W / 2) / step) * step; n <= cy + span * H / W / 2; n += step) { x.moveTo(0, Y(n)); x.lineTo(W, Y(n)); }
+    x.stroke();
+    x.fillStyle = "#9aa0ad"; x.font = "20px sans-serif"; x.textBaseline = "top"; x.fillText("N ↑", 12, 10);
+    x.textBaseline = "bottom"; x.fillText(`${step} m`, 12, H - 18); x.strokeStyle = "#9aa0ad"; x.lineWidth = 3; x.beginPath(); x.moveTo(12, H - 12); x.lineTo(12 + step * k, H - 12); x.stroke();
+    if (!t.started) return;
+    if (pts.length > 1 || here) {
+      x.strokeStyle = "#4fd6ff"; x.lineWidth = 4; x.lineJoin = x.lineCap = "round"; x.beginPath();
+      all.forEach((p, i) => (i ? x.lineTo(X(p[0]), Y(p[1])) : x.moveTo(X(p[0]), Y(p[1])))); x.stroke();
+    }
+    x.strokeStyle = "#9aa0ad"; x.lineWidth = 3; x.beginPath(); x.arc(X(0), Y(0), 9, 0, 2 * Math.PI); x.stroke();          // where it began
+    if (here) { x.fillStyle = "#4fd6ff"; x.beginPath(); x.arc(X(here[0]), Y(here[1]), 9, 0, 2 * Math.PI); x.fill(); }      // where it is
+  };
+  const gpsPoll = async () => {
+    if (!outside || document.hidden || !(window.innerWidth > 0)) return;
+    try {
+      const r = await fetch("/api/gps/track");
+      if (!r.ok) { $("#gps-fix").className = "none"; $("#gps-fix").textContent = "The console did not answer for the GPS (an older console service: it needs a restart)"; return; }
+      gpsDraw(await r.json());
+    } catch (e) { /* keep the last picture */ }
+  };
+  $("#gps-reset").onclick = async () => { try { await fetch("/api/gps/track/reset", { method: "POST" }); } catch (e) { /* the next poll shows it */ } gpsPoll(); };
+  setInterval(gpsPoll, 1000);
+  placeChanged = () => { setTool("orbit"); applyVisibility(); pollCostmaps().catch(() => {}); gpsPoll(); };
+  placeChanged();
   if (window.initCams) initCams({ view: $("#view"), panel: $("#cam-panel"), top: 44, skip: ["face"] });   // below the tool buttons
   if (window.initDrivePad) initDrivePad({ view: $("#view"), panel: $("#drive-panel") });
   if (window.initSwatches) initSwatches({ page: "3d", apply: applyColor });

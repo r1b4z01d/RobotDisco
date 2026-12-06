@@ -1698,11 +1698,28 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     @app.get("/api/gps")
     def api_gps():
         """The GPS as rd_gps last said it (/gps/state): the kind of fix, satellites, the receiver's own estimate of its
-        error and the position; `heard` is how many seconds ago that was. No receiver, no unit or no ROS: receiver false."""
+        error; `heard` is how many seconds ago that was. No receiver, no unit or no ROS: receiver false. Never the
+        position: it is where the robot lives, no page needs it, and what a page is given ends up in screenshots."""
         g = getattr(B, "gps", None) if B else None
         if not g or time.time() - g["t"] > 10.0:
             return {"receiver": False, "fix": "none", "label": "no receiver", "error": "no ROS" if not B else "nothing on /gps/state (is rd_gps running?)"}
-        return {**{k: v for k, v in g.items() if k != "t"}, "heard": round(time.time() - g["t"], 1)}
+        return {**{k: v for k, v in g.items() if k not in ("t", "lat", "lon", "alt")}, "heard": round(time.time() - g["t"], 1)}
+
+    # ---- the path outdoors, for Live's Outside view: metres east and north of where it began (rd_manager/gps_track.py)
+    from .gps_track import GpsTrack
+    gps_track = GpsTrack()
+    if B:
+        B.gps_track = gps_track
+
+    @app.get("/api/gps/track")
+    def api_gps_track():
+        """The GPS's state and the path since the first usable fix (or the last reset), with no coordinates in it."""
+        return {**gps_track.state(), "gps": api_gps()}
+
+    @app.post("/api/gps/track/reset")
+    def api_gps_track_reset():
+        gps_track.reset()
+        return {"ok": True}
 
     # ---- music: the Plexamp player on the robot (:32500), the same one the voice assistant plays through
     music = {"skill": None, "status": None, "t": 0.0}

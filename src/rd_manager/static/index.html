@@ -19,12 +19,21 @@
            the system. An area (Places, Skills) shows its views while one of them is up; a click on a closed area opens
            the view last used there. Every view keeps its button, its data-view and its #hash. Backdoor has no tab: the
            title opens it. VLA Teleop is under Skills (Bryan, 2026-12-06): it is where a skill's data is recorded. -->
-      <button class="nav-btn active" data-view="map" title="drive: watch and steer the robot">Live</button>
+      <!-- Live is one view in two places (Bryan, 2026-12-06): Inside, on the house's map, and Outside, with no map and the
+           GPS. Outside is the same page told to put the map away (#outside); it changes nothing on the robot. -->
+      <span class="nav-area open" data-area="live">
+        <button class="area-btn" type="button" data-area="live" title="live: watch and steer the robot">Live</button>
+        <span class="area-views">
+          <button class="nav-btn active" data-view="map" title="inside: the robot on the house's map">Inside</button>
+          <button class="nav-btn" data-view="outside" title="outside: no map; the robot, what its sensors see around it, and the GPS with the path it has taken">Outside</button>
+        </span>
+      </span>
       <span class="nav-area" data-area="places">
-        <button class="area-btn" type="button" data-area="places" title="places: the maps, and the named places on them">Places</button>
+        <button class="area-btn" type="button" data-area="places" title="places: the maps, the named places on them, and the tags that anchor the robot to the map">Places</button>
         <span class="area-views">
           <button class="nav-btn" data-view="maps">Maps</button>
           <button class="nav-btn" data-view="landmarks">Landmarks</button>
+          <button class="nav-btn" data-view="anchors" title="anchors: the AprilTags that put the robot back on the map when a camera sees one">Anchors</button>
           <button class="nav-btn" data-view="routes" hidden>Routes</button><!-- hidden for now (Bryan, 2026-11-20): the route editor is still at #routes -->
         </span>
       </span>
@@ -342,17 +351,24 @@
           </div>
         </div>
         <div id="lm-list" class="lm-list"></div>
-        <!-- AprilTag anchors: the taught tags that put the robot back on the map when a camera sees one -->
-        <div class="panel-head tag-head">
-          <h2>AprilTag anchors</h2>
+      </section>
+    </div><!-- /view-landmarks -->
+
+    <!-- Anchors: the taught AprilTags that put the robot back on the map when a camera sees one. A tab of their own
+         under Places (Bryan, 2026-12-06); they were the second list of the Landmarks page -->
+    <div id="view-anchors" class="view" hidden>
+      <section class="panel grow">
+        <div class="panel-head">
+          <h2>Anchors</h2>
           <div class="row-actions">
             <span id="tag-status" class="mono muted">—</span>
             <button id="btn-tag-teach" class="btn primary" title="record every tag the cameras see now, from the robot's current place on the map. Check the map pose first: a tag taught from a wrong pose pulls the robot wrong">+ Teach tags in view</button>
+            <button id="btn-tag-refresh" class="btn" title="reload">↻</button>
           </div>
         </div>
         <div id="tag-list" class="tag-list"></div>
       </section>
-    </div><!-- /view-landmarks -->
+    </div><!-- /view-anchors -->
 
     <div id="view-map" class="view">
       <section class="panel grow robot-view">

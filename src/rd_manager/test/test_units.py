@@ -508,3 +508,34 @@ def test_skills_tie_data_models_runs_and_the_spoken_task():
     assert out["skills"][0]["deployed"] is None and out["skills"][0]["rate"]["of"] == "all" and out["skills"][0]["rate"]["episodes"] == 5
     assert out["skills"][0]["stage"] == "trained"
     assert build([], [], [], [])["skills"] == []
+
+
+def test_gps_track_is_metres_from_the_start_and_holds_no_coordinates():
+    """The outdoor path: east / north metres from the first usable fix. A rough fix is left out, standing still adds
+    nothing, and nothing in the answer is a latitude or a longitude."""
+    import json
+    from rd_manager.gps_track import GpsTrack
+    clock = [1000.0]
+    tr = GpsTrack(now=lambda: clock[0])
+    fix = lambda lat, lon, err=0.02, **kw: {"receiver": True, "fix": "rtk_fixed", "lat": lat, "lon": lon, "h_err": err, **kw}
+    lat0, lon0 = 12.3456789, 98.7654321                            # invented, nowhere near anything
+    assert tr.state() == {"started": False, "points": [], "here": None, "travelled_m": 0.0, "from_start_m": None, "for_s": None}
+    assert not tr.add(None) and not tr.add({"receiver": False}) and not tr.add(fix(lat0, lon0, fix="none"))
+    assert not tr.add(fix(lat0, lon0, err=40.0)) and not tr.state()["started"]      # indoors: tens of metres off
+    assert tr.add(fix(lat0, lon0))
+    north_10m = lat0 + 10.0 / 111195.0
+    clock[0] += 30
+    for _ in range(5):                                             # standing still, a few centimetres of noise
+        tr.add(fix(lat0 + 1e-7, lon0 - 1e-7))
+    assert tr.state()["points"] == [[0.0, 0.0]] and tr.state()["travelled_m"] == 0.0
+    tr.add(fix(north_10m, lon0))
+    s = tr.state()
+    assert s["points"][-1][0] == 0.0 and abs(s["points"][-1][1] - 10.0) < 0.05 and abs(s["travelled_m"] - 10.0) < 0.1
+    assert abs(s["from_start_m"] - 10.0) < 0.1 and s["for_s"] == 30 and s["started"]
+    tr.add(fix(north_10m + 2.0 / 111195.0, lon0, err=1.5))         # a rougher fix: 2 m is inside its own error, not a step
+    assert len(tr.state()["points"]) == 2 and abs(tr.state()["here"][1] - 12.0) < 0.05
+    text = json.dumps(tr.state())
+    assert set(tr.state()) == {"started", "points", "here", "travelled_m", "from_start_m", "for_s"}
+    assert "12.34" not in text and "98.76" not in text             # neither coordinate, nor a piece of one
+    tr.reset()
+    assert tr.state()["points"] == [] and not tr.state()["started"]

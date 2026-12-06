@@ -268,12 +268,15 @@ class RosBridge:
         n.create_subscription(BatteryState, "/battery", on_battery, 10, callback_group=self.cb)
         # the GPS's state in words, from rd_gps (1 Hz): the header shows the kind of fix on every tab
         self.gps = None
+        self.gps_track = None          # a GpsTrack, when the console keeps the outdoor path (set by the server)
 
         def on_gps(m):
             try:
                 self.gps = {**json.loads(m.data), "t": time.time()}
             except ValueError:
-                pass
+                return
+            if self.gps_track is not None:
+                self.gps_track.add(self.gps)
         n.create_subscription(String, "/gps/state", on_gps, 5, callback_group=self.cb)
         for key in ("state", "heard", "command", "reply"):   # what it heard (speech or typed), took as the command, answered
             n.create_subscription(String, f"/voice/{key}", (lambda k: lambda m: self._voice_set(k, m.data))(key), 10, callback_group=self.cb)

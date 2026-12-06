@@ -33,7 +33,7 @@ _NUMBERS = re.compile(r"\d+(?:\.\d+)?")
 _KNOWN = [
     (("arm",), re.compile(r"Failed to connect to robot on IP|command \d+: timed out|not reachable|Connection to .* (lost|refused)", re.I),
      "Arm unreachable", [{"label": "UR5e controls", "do": "open:backdoor#arm"}]),
-    (("nav",), re.compile(r"this sighting has the robot rolled", re.I), "Tag sightings ignored (a poor view of the tag)", [{"label": "Landmarks", "do": "open:landmarks"}]),
+    (("nav",), re.compile(r"this sighting has the robot rolled", re.I), "Tag sightings ignored (a poor view of the tag)", [{"label": "Anchors", "do": "open:anchors"}]),
     (("sense",), re.compile(r"Failed to send AVPacket|Invalid data found when processing input", re.I), "A camera sent broken pictures", []),
     (("base",), re.compile(r"Failed to acquire lock", re.I), "Base controllers waiting to start", [{"label": "Services", "do": "open:services"}]),
 ]

@@ -784,7 +784,13 @@ async function lmRefresh() {
   await lmLoadMap(d.source);
   lmStatus(d); lmRender(d);
 }
-// ---- AprilTag anchors (the Landmarks page's second list): /api/apriltags
+// ---- Anchors (the taught AprilTags; a tab of their own under Places): /api/apriltags
+var tagTimer = null;
+function loadAnchorsView() {
+  tagRefresh();
+  clearInterval(tagTimer);
+  tagTimer = setInterval(() => { if (state.view === "anchors") tagRefresh(); }, 5000);
+}
 async function tagRefresh() {
   let d;
   try { d = await api("/api/apriltags"); } catch (e) { $("#tag-status").textContent = "○ " + e.message; return; }
@@ -811,15 +817,16 @@ async function tagRefresh() {
     ? [...taught.map(([id, t]) => card(id, t)), ...untaught.map((id) => card(id, null))]
     : [el("div", { class: "placeholder" }, "No tags taught. Park the robot where a camera sees a tag, check its place on the map, and press Teach.")]));
 }
+$("#btn-tag-refresh").onclick = () => tagRefresh();
 $("#btn-tag-teach").onclick = async () => {
   const b = $("#btn-tag-teach"); b.disabled = true;
   try { const r = await post("/api/apriltags/teach", {}); ok(r.message); } catch (e) { err(e); }
   b.disabled = false; tagRefresh();
 };
 function loadLandmarksView() {
-  lmRefresh(); tagRefresh();
+  lmRefresh();
   clearInterval(lmTimer);
-  lmTimer = setInterval(() => { if (state.view === "landmarks") { lmRefresh(); tagRefresh(); } }, 5000);
+  lmTimer = setInterval(() => { if (state.view === "landmarks") lmRefresh(); }, 5000);
 }
 async function lmAdd() {
   const name = $("#lm-name").value.trim();
@@ -862,7 +869,7 @@ $("#btn-lm-refresh").addEventListener("click", () => { lmS.sig = ""; lmRefresh()
 $("#lm-name").addEventListener("keydown", (e) => { if (e.key === "Enter") lmAdd(); });
 
 // ---- view switching (Datasets / Models / Evals) ----
-const VIEWS = ["skills", "datasets", "models", "evals", "robot", "routes", "landmarks", "map", "maps", "services", "folks", "backdoor"];
+const VIEWS = ["skills", "datasets", "models", "evals", "robot", "routes", "landmarks", "anchors", "map", "maps", "services", "folks", "backdoor"];
 // ---- the header's areas: Drive, Places and Skills each hold several views. The area of the view that is up is open
 // (its views in the header); a click on a closed one opens the view last used there. Views, hashes and buttons are
 // what they were: this is only which buttons are in sight.
@@ -879,30 +886,41 @@ document.querySelectorAll(".area-btn").forEach((b) => b.addEventListener("click"
   const views = [...area.querySelectorAll(".nav-btn")].filter((x) => !x.hidden).map((x) => x.dataset.view);
   showView(views.includes(areaLast[area.dataset.area]) ? areaLast[area.dataset.area] : views[0]);
 }));
+// Live is one view in two places: "map" (Inside) and "outside", which is the same view with the 3D page told to put
+// the house's map away. state.view is "map" for both, so everything that asks "is Live up?" is as it was.
+const isView = (v) => VIEWS.includes(v) || v === "outside";
+function livePlaceSend() {
+  try { $("#map-frame").contentWindow.postMessage({ rdPlace: state.place || "inside" }, "*"); } catch (e) { /* no frame yet: it asks when it loads */ }
+}
+window.addEventListener("message", (e) => { if (e.data && e.data.rdPlaceAsk && e.source === $("#map-frame").contentWindow) livePlaceSend(); });
 function showView(v) {
+  const tab = v;                                   // what the header marks and the address says
+  if (v === "outside" || v === "map") state.place = v === "outside" ? "outside" : "inside";
+  if (v === "outside") v = "map";
   state.view = v;
   VIEWS.forEach((name) => { $("#view-" + name).hidden = name !== v; });
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
-  navAreas(v);
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === tab));
+  navAreas(tab);
   if (v === "datasets" && typeof datasetsFirstOpen === "function") datasetsFirstOpen();
   if (v === "skills") loadSkills();
   if (v === "models") loadModels();
   if (v === "evals") loadEvals();
   if (v === "robot") loadRobot();
   if (v === "routes") loadRoutesView();
-  if (v === "map") { loadMapView(); if (typeof actlog !== "undefined" && actlog) actlogRefresh(); }
+  if (v === "map") { loadMapView(); livePlaceSend(); if (typeof actlog !== "undefined" && actlog) actlogRefresh(); }
   if (v === "services") loadServicesView();
   if (v === "folks") loadFolksView();
   if (v === "landmarks") loadLandmarksView();
+  if (v === "anchors") loadAnchorsView();
   if (v === "maps") loadMapsView();
   if (v === "backdoor") { const fr = $("#backdoor-frame"); if (!fr.getAttribute("src")) fr.src = "/backdoor/"; }
   // the header's right side belongs to the robot page while that view is up; the dataset
   // monitor / refresh controls only make sense on the dataset views
-  if (location.hash !== "#" + v) location.hash = "#" + v;
+  if (location.hash !== "#" + tab) location.hash = "#" + tab;
 }
 document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
-window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (VIEWS.includes(v)) showView(v); });
-showView(VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "map");      // Live is the page the console opens on
+window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (isView(v)) showView(v); });
+showView(isView(location.hash.slice(1)) ? location.hash.slice(1) : "map");      // Live is the page the console opens on
 
 // ---- skills: one card per thing the robot can be asked to do (/api/skills, rd_manager/skills.py). The success rate
 // is the big number, with how many runs it stands on and how many of them a person judged; under it the model a
