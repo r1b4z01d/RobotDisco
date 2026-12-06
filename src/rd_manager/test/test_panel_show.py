@@ -322,3 +322,11 @@ def test_the_bridge_keeps_the_hooks_the_server_hands_it():
     assert b.panel_event is None and b.panel_yield is None and b.panel_wants is None       # there from the start
     later = inspect.getsource(RosBridge._subscribe)
     assert not any(f"self.{hook} =" in later for hook in ("panel_event", "panel_yield", "panel_wants"))
+    # the same for everything the server hands the bridge, whatever it is (the GPS's path and ground map were wiped
+    # the same way until 2026-12-06: on the robot the outdoor path never began)
+    import re
+    from rd_manager import server
+    handed = set(re.findall(r"^ {8}B\.(\w+) = ", inspect.getsource(server), re.M))      # set while the app is built, not in a request
+    assert {"gps_track", "gps_map", "panel_wants"} <= handed
+    assert b.gps_track is None and b.gps_map is None
+    assert [h for h in sorted(handed) if re.search(rf"self\.{h} = ", later)] == []

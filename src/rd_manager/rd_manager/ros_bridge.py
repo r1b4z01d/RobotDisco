@@ -93,6 +93,11 @@ class RosBridge:
         # of the state in _subscribe: that runs seconds later on the bridge's own thread, and setting them to None there
         # wiped what the server had handed over, so no tick, cross, question mark or battery ever came up by itself and
         # the heart's turn was never kept (found 2026-12-04, when the battery picture stayed dark).
+        # The same goes for the GPS's two hooks: set in _subscribe they were wiped the same way, so on the robot the
+        # outdoor path never began and the ground map never got an anchor (found 2026-12-06, the first time a console
+        # with a receiver behind it was asked for the map).
+        self.gps_track = None                          # a GpsTrack: the outdoor path (rd_manager/gps_track.py)
+        self.gps_map = None                            # a GeoTiles: the street map / aerial picture under it (rd_manager/geo_tiles.py)
         self.panel_event = None                        # called with an expression's name (and its arguments): one of its own moments
         self.panel_yield = None                        # called with (who, seconds): somebody else has the panels
         self.panel_wants = None                        # is this expression switched on? (name) -> bool
@@ -268,8 +273,6 @@ class RosBridge:
         n.create_subscription(BatteryState, "/battery", on_battery, 10, callback_group=self.cb)
         # the GPS's state in words, from rd_gps (1 Hz): the header shows the kind of fix on every tab
         self.gps = None
-        self.gps_track = None          # a GpsTrack, when the console keeps the outdoor path (set by the server)
-        self.gps_map = None            # a GeoTiles: the street map / aerial picture under the outdoor path (set by the server)
 
         def on_gps(m):
             try:
