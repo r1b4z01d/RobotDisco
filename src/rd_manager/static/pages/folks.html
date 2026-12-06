@@ -8,6 +8,7 @@
   .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 8px; padding: 10px; }
   .card.live { border-color: #2f6fed; }
   img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #0f1115; }
+  .nophoto { width: 100%; aspect-ratio: 1; border-radius: 6px; background: #0f1115; display: flex; align-items: center; justify-content: center; color: #6b7280; font-size: 12px; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 12px; color: #8a94a6; margin: 6px 0; }
   .kv b { color: #e6e6e6; }
   button { width: 100%; margin-top: 4px; background: #2b3340; color: #eee; border: 1px solid #3a4454; border-radius: 6px; padding: 5px; cursor: pointer; }
@@ -24,12 +25,13 @@ const when = (t) => t ? new Date(t * 1000).toLocaleString() : "never";
 const inWords = (s) => s <= 0 ? "now" : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
 async function post(path, body) { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }); return r.json().catch(() => ({})); }
 async function refresh() {
-  let d; try { d = await fetch("/api/people").then((r) => r.json()); } catch (e) { $("status").textContent = "manager unreachable"; return; }
+  let d; try { d = await fetch("/api/people").then((r) => r.json()); } catch (e) { $("status").textContent = "The robot's console does not answer. Trying again…"; return; }
   const live = d.live || {};
   $("status").textContent = `${(d.people || []).length} known` + (live.id ? ` · in view: ${live.name || live.id} (${live.score})` : "");
+  if (!(d.people || []).length) { $("grid").replaceChildren(Object.assign(document.createElement("div"), { className: "nophoto", style: "aspect-ratio: auto; padding: 28px 16px; grid-column: 1 / -1;", textContent: "Nobody known yet. The robot adds a person the first time it sees a face it does not know." })); return; }
   $("grid").replaceChildren(...(d.people || []).map((p) => {
     const c = document.createElement("div"); c.className = "card" + (live.id === p.id ? " live" : "");
-    c.innerHTML = `<img src="/thumb/${p.id}.jpg?t=${Math.round(p.last_seen || 0)}" onerror="this.style.opacity=.2">
+    c.innerHTML = `<img alt="" src="/thumb/${p.id}.jpg?t=${Math.round(p.last_seen || 0)}" onerror="this.outerHTML='<div class=&quot;nophoto&quot;>No photo</div>'">
       <div class="kv"><span>ID</span><b>${p.id}</b><span>Name</span><b>${p.name || "—"}</b><span>Seen</span><b>${p.seen_count} × · ${p.views} views</b>
       <span>Last seen</span><b>${when(p.last_seen)}</b><span>Last hello</span><b>${when(p.last_greeted)}</b><span>Next earliest hello</span><b>${p.last_greeted ? inWords(p.next_hello_in) : "now"}</b></div>`;
     const b = (label, fn, cls) => { const x = document.createElement("button"); x.textContent = label; x.className = cls || ""; x.onclick = fn; c.append(x); };

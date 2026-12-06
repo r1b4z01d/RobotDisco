@@ -548,3 +548,17 @@ def test_health_indicator(client):
     assert '"/api/health"' in script and "pollArmGuard" not in script
     for do in ("stow", "override", "end_override"):
         assert f"  {do}: async" in script, do
+
+
+def test_empty_and_error_states(client):
+    """A card with nothing to list does not say so on every card, and a picture that does not load is a box that says
+    why: never the browser's broken-image icon with the alt text over the labels."""
+    script, cams, folks = client.get("/app.js").text, client.get("/static/cams.js").text, client.get("/folks/").text
+    assert "No tasks here yet" not in script and "if (!rows.length) return null;" in script     # six of eight landmark cards said it
+    assert "(lm.tasks || []).length ? null" in script                                   # "+ Task" with the card's buttons when there are none
+    assert "const imgOr" in script and script.count("imgOr(") == 2                      # landmark photos and map thumbnails
+    assert "img:not([src]) { visibility: hidden; }" in cams and 'img.alt = ""' in cams and "img.onerror" in cams
+    for why in ("No frames from the", "The stream stopped", "Waiting for the first frame"):
+        assert why in cams, why
+    assert "naturalWidth" in cams and "getImageData" not in cams                        # judged by frames, not by dark pixels
+    assert "No photo" in folks and "Nobody known yet" in folks and "opacity=.2" not in folks

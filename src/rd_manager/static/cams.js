@@ -18,7 +18,9 @@
     #cams figure.cam .box img { display: block; width: 100%; height: 100%; object-fit: contain; }
     #cams figure.cam .grip { height: 7px; margin: 2px 0 0; border-radius: 3px; cursor: ns-resize; background: repeating-linear-gradient(90deg, #4a4f5c 0 3px, transparent 3px 6px) center / 24px 2px no-repeat; }
     #cams figure.cam .grip:hover, #cams figure.cam.resizing .grip { background-color: rgba(255,255,255,.12); }
-    #cams figure.cam.dead .box img { opacity: .25; }
+    #cams figure.cam .box img:not([src]) { visibility: hidden; }      /* no stream: no broken-image icon, no alt text over the tile */
+    #cams figure.cam .why { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 6px 10px; font-size: 11px; line-height: 1.35; color: #9aa0ad; }
+    #cams figure.cam .why[hidden] { display: none; }
     #cams figure.cam.dead figcaption { color: #c93c3c; }
   `;
   const H_DEFAULT = 150, H_BIG = 420, H_MIN = 40, H_MAX = 900;
@@ -45,8 +47,13 @@
       f.fig.classList.toggle("dead", !f.cam.alive);
       f.cap.textContent = f.cam.label + (f.cam.alive ? "" : " · no frames");
       const want = on && open && f.cam.alive && shown;
-      if (want && !f.img.dataset.on) { f.img.src = f.cam.url + "?fps=10"; f.img.dataset.on = "1"; }
+      if (want && !f.img.dataset.on) { f.img.src = f.cam.url + "?fps=10"; f.img.dataset.on = "1"; f.failed = false; f.started = Date.now(); }
       if (!want && f.img.dataset.on) { f.img.removeAttribute("src"); delete f.img.dataset.on; }
+      // why a tile is blank, in words: judged by frames arriving, never by how dark the picture is
+      const why = !f.cam.alive ? `No frames from the ${f.cam.label} camera: nothing is publishing ${f.cam.topic || "its topic"} (unplugged, or its service is stopped).`
+        : f.failed ? "The stream stopped. Trying again…"
+        : want && !f.img.naturalWidth && Date.now() - (f.started || 0) > 4000 ? "Waiting for the first frame…" : "";
+      f.why.textContent = why; f.why.hidden = !why;
     }
     // panel size: the height is what you set; the width follows the frame's aspect ratio (4:3 until a frame arrived)
     function size(f, h, persist) {
@@ -66,12 +73,15 @@
         const fig = document.createElement("figure"); fig.className = "cam"; fig.classList.toggle("closed", !!closed[c.name]);
         const cap = document.createElement("figcaption"); cap.textContent = c.label; cap.title = "click to fold / unfold this feed";
         const box = document.createElement("div"); box.className = "box"; box.title = "click to enlarge / shrink · drag the handle below to resize";
-        const img = document.createElement("img"); img.alt = c.label;
+        const img = document.createElement("img"); img.alt = "";
+        const why = document.createElement("div"); why.className = "why"; why.hidden = true;
         const grip = document.createElement("div"); grip.className = "grip"; grip.title = "drag to resize";
-        box.appendChild(img); fig.append(cap, box, grip); strip.appendChild(fig);
-        const f = figs[c.name] = { cb, fig, box, img, cap, cam: c, h: H_DEFAULT };
+        box.append(img, why); fig.append(cap, box, grip); strip.appendChild(fig);
+        const f = figs[c.name] = { cb, fig, box, img, cap, why, cam: c, h: H_DEFAULT };
+        // a stream that breaks: say so and start it again, not the broken-image icon
+        img.onerror = () => { if (!img.dataset.on) return; f.failed = true; img.removeAttribute("src"); delete img.dataset.on; apply(c.name); setTimeout(() => apply(c.name), 3000); };
         size(f, sizes[c.name] || H_DEFAULT, false);
-        img.onload = () => size(f, f.h, false);                       // first frame: adopt the real aspect ratio
+        img.onload = () => { f.failed = false; size(f, f.h, false); apply(c.name); };      // first frame: adopt the real aspect ratio
         cap.onclick = () => { fig.classList.toggle("closed"); closed[c.name] = fig.classList.contains("closed"); store("cams.closed", closed); apply(c.name); };
         box.onclick = () => size(f, f.h >= H_BIG ? H_DEFAULT : H_BIG, true);
         grip.onpointerdown = (e) => {                                  // vertical drag = resize
@@ -85,7 +95,7 @@
       }
     }
     async function poll() {
-      try { const d = await fetch("/api/cameras").then((r) => r.json()); build(d.cameras || []); } catch (e) { /* server away: keep what we have */ }
+      try { const d = await fetch("/api/cameras").then((r) => r.json()); build(d.cameras || []); for (const n of Object.keys(figs)) apply(n); } catch (e) { /* server away: keep what we have */ }
       setTimeout(poll, 5000);
     }
     // after the page's own first loads (scripts, map, model): the streams are long-lived connections

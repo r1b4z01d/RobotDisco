@@ -24,6 +24,10 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 
+// A picture that does not load is replaced by a box of its size that says so, never the browser's broken-image icon
+// with the alt text across the card.
+const imgOr = (img, cls, why) => { img.addEventListener("error", () => img.replaceWith(el("div", { class: cls }, why)), { once: true }); return img; };
+
 // ---- net ----
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -588,7 +592,7 @@ function lmCard(lm, d) {
   const t = encodeURIComponent(lm.updated || "");
   const photo = (file, label) => file
     ? el("a", { href: `/api/landmarks/img/${file}?t=${t}`, target: "_blank", title: `${label} — open full size` },
-        el("img", { class: "lm-img", src: `/api/landmarks/img/${file}?t=${t}`, alt: label }))
+        imgOr(el("img", { class: "lm-img", src: `/api/landmarks/img/${file}?t=${t}`, alt: "" }), "lm-img lm-none muted", `the ${label} photo did not load`))
     : el("div", { class: "lm-img lm-none muted" }, `no ${label} photo`);
   const cams = lm.cameras || [];
   return el("div", { class: "card lm-card" + (here ? "" : " other-map") },
@@ -603,6 +607,8 @@ function lmCard(lm, d) {
       el("button", { class: "btn", onclick: () => lmRename(lm) }, "Rename…"),
       el("button", { class: "btn", title: "take the photos again from where the robot is now", onclick: () => lmRecapture(lm, false) }, "↻ Photos"),
       el("button", { class: "btn", title: "update this landmark to where the robot is now (pose and photos)", onclick: () => lmRecapture(lm, true) }, "⌖ Update"),
+      (lm.tasks || []).length ? null
+        : el("button", { class: "btn", title: "tie a policy run to this place: “Robot Disco, <task>” drives here and runs it", onclick: () => lmTaskEdit(lm, null) }, "+ Task"),
       el("span", { class: "muted lm-when" }, `${lm.created || ""}${cams.length && cams.length < 3 ? " · photos: " + cams.join(", ") : ""}`),
       el("button", { class: "btn danger", onclick: () => lmDelete(lm) }, "Delete")));
 }
@@ -629,9 +635,10 @@ function lmTasks(lm, d) {
     el("span", { class: "mono muted lm-task-sum", title: lmTaskSummary(t) }, lmTaskSummary(t)),
     el("button", { class: "btn tiny", title: "edit", onclick: () => lmTaskEdit(lm, t) }, "✎"),
     el("button", { class: "btn tiny danger", title: "remove this task", onclick: () => lmTaskDelete(lm, t) }, "×")));
+  if (!rows.length) return null;           // nothing to list: no row saying so on every card; "+ Task" is with the card's buttons
   return el("div", { class: "lm-tasks" },
     el("div", { class: "lm-tasks-head" },
-      el("span", { class: "muted" }, rows.length ? `Tasks here (say “Robot Disco, <task>”)` : "No tasks here yet"),
+      el("span", { class: "muted" }, `Tasks here (say “Robot Disco, <task>”)`),
       el("button", { class: "btn tiny", title: "tie a policy run to this place", onclick: () => lmTaskEdit(lm, null) }, "+ Task")),
     ...rows);
 }
@@ -1482,7 +1489,7 @@ function mapCard(m, d) {
       m.posegraph ? el("span", { class: "tag", title: "made with SLAM: its posegraph is kept, so it can be continued (Edit via SLAM)" }, "SLAM") : null),
     m.error ? el("div", { class: "muted" }, m.error)
       : el("a", { href: `/api/maps/${m.name}.png?t=${Math.round(m.mtime || 0)}`, target: "_blank", title: "open the map image full size" },
-          el("img", { class: "map-thumb", src: `/api/maps/${m.name}.png?t=${Math.round(m.mtime || 0)}`, alt: m.name })),
+          imgOr(el("img", { class: "map-thumb", src: `/api/maps/${m.name}.png?t=${Math.round(m.mtime || 0)}`, alt: "" }), "map-thumb lm-none muted", "the map's picture did not load")),
     el("div", { class: "card-meta" },
       el("span", {}, el("b", {}, fmtMapSize(m)), ` · ${m.width || "?"} × ${m.height || "?"} cells @ ${m.resolution} m`),
       el("span", {}, `origin ${m.origin ? m.origin.map((v) => v.toFixed(2)).join(", ") : "?"}`),
