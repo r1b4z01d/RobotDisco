@@ -17,10 +17,16 @@ from typing import Optional
 
 RANK = {"off": 0, "ok": 1, "warn": 2, "bad": 3}
 ON_DEMAND = {"rd_slam", "plexamp", "vla_infer_server"}       # units that are started when wanted: stopped is not a fault
+STALE_ARM_S = 30.0            # the arm's status is asked for every few seconds: older than this, nothing is answering
+STALE_BATTERY_S = 10.0        # the monitor reports about once a second (the header's chip uses the same limit)
 
 
 def _item(key: str, name: str, level: str, text: str, detail: str = "", actions: Optional[list] = None) -> dict:
     return {"key": key, "name": name, "level": level, "text": text, "detail": detail or "", "actions": actions or []}
+
+
+def _ago(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 120 else f"{seconds / 60:.0f} min" if seconds < 7200 else f"{seconds / 3600:.0f} h"
 
 
 def _clock(seconds: float) -> str:
@@ -32,6 +38,13 @@ def arm_item(status: Optional[dict], joints: bool) -> Optional[dict]:
     if not status:                       # nothing heard from the arm's status yet (None: no ROS here)
         return None
     ur = [{"label": "UR5e controls", "do": "open:backdoor#arm"}]
+    age = status.get("age")
+    if isinstance(age, (int, float)) and age > STALE_ARM_S:          # an old answer is not an answer: never green on it
+        return _item("arm", "Arm", "bad", "No answer about the arm's state: its service (rd_arm) is not responding.",
+                     f"last answer from /arm/power {age:.0f} s ago" if not status.get("pending") else "no answer from /arm/power yet",
+                     [{"label": "Services", "do": "open:services"}] + ur)
+    if status.get("pending"):                                        # asked a moment ago, not answered yet
+        return None
     mode, safety = str(status.get("robot_mode") or ""), str(status.get("safety_status") or "")
     raw = " / ".join(x for x in (mode, safety, str(status.get("message") or "")) if x)
     if safety and safety not in ("NORMAL", "REDUCED"):
@@ -81,6 +94,9 @@ def battery_item(batt: Optional[dict]) -> Optional[dict]:
     if batt is None:
         return None
     pct = batt.get("percentage")
+    age = batt.get("age")
+    if isinstance(age, (int, float)) and age > STALE_BATTERY_S:      # the monitor went quiet: its last number is not the battery's now
+        return _item("battery", "Battery", "warn", f"No reading from the battery monitor for {_ago(age)}.", f"last message {age:.0f} s ago" + (f", it said {float(pct) * (100.0 if float(pct) <= 1.0 else 1.0):.0f}%" if pct is not None else ""))
     if not batt.get("present") or pct is None:
         return _item("battery", "Battery", "warn", "No reading from the battery monitor.", f"the monitor says present: {bool(batt.get('present'))}, percentage: {pct}; its last message was {batt.get('age')} s ago" if batt.get("age") is not None else "nothing heard from the monitor")
     pct = float(pct) * (100.0 if float(pct) <= 1.0 else 1.0)

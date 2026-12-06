@@ -745,7 +745,7 @@ async function lmTaskRun(lm, t) {
   } catch (e) { err(e); }
 }
 async function lmTaskDelete(lm, t) {
-  if (!confirm(`Remove task “${t.name}” from ${lm.name}?`)) return;
+  if (!confirm(`Remove task “${t.name}” from ${lm.name}?\nThis cannot be undone.`)) return;
   try { await api(`/api/landmarks/${encodeURIComponent(lm.id)}/tasks/${encodeURIComponent(t.id)}`, { method: "DELETE" }); ok(`removed ${t.name}`); } catch (e) { err(e); }
   lmRefresh();
 }
@@ -803,7 +803,7 @@ async function tagRefresh() {
       ? el("span", { class: "tag warn", title: "the camera finds it in only a few of its frames: Teach will refuse it and it cannot correct the pose. Is it flat on its wall, lit, and whole in the picture? Stand closer or squarer to it" }, `in ${Math.round(seen[id].share * 100)}% of frames · ${seen[id].range_m} m`)
       : el("span", { class: "tag", title: "a camera sees it now" }, `in view · ${seen[id].range_m} m`)) : null,
     t ? moreMenu([{ label: "Forget tag…", danger: true, title: "forget this tag (do this before moving it)", run: async () => {
-      if (!confirm(`Forget tag ${id}? The robot will no longer use it to find itself until it is taught again.`)) return;
+      if (!confirm(`Forget tag ${id}? The robot will no longer use it to find itself until it is taught again.\nIts taught place is deleted: this cannot be undone, only taught again.`)) return;
       try { await api(`/api/apriltags/${id}`, { method: "DELETE" }); ok(`tag ${id} forgotten`); } catch (e) { err(e); }
       tagRefresh();
     } }]) : null);
@@ -853,7 +853,7 @@ async function lmRecapture(lm, pose) {
   lmRefresh();
 }
 async function lmDelete(lm) {
-  if (!confirm(`Delete landmark “${lm.name}”?`)) return;
+  if (!confirm(`Delete landmark “${lm.name}”, its photos and its tasks?\nThis cannot be undone.`)) return;
   try { await api(`/api/landmarks/${encodeURIComponent(lm.id)}`, { method: "DELETE" }); ok(`deleted ${lm.name}`); } catch (e) { err(e); }
   lmRefresh();
 }
@@ -1110,7 +1110,7 @@ $("#evals-sel-all").addEventListener("change", (e) => {
 });
 $("#btn-eval-del-selected").addEventListener("click", async () => {
   const names = evalGroupRuns(state.evalGroup).map((r) => r.name).filter((n) => state.evalSel.has(n));
-  if (!names.length || !confirm(`Delete ${names.length} eval run${names.length === 1 ? "" : "s"}?`)) return;
+  if (!names.length || !confirm(`Delete ${names.length} eval run${names.length === 1 ? "" : "s"} and ${names.length === 1 ? "its" : "their"} videos?\nThis cannot be undone.`)) return;
   let done = 0;
   for (const n of names) { try { await post(`/api/evals/${encodeURIComponent(n)}/delete`, { confirm: true }); done++; } catch (e) { err(e); } }
   ok(`deleted ${done} run${done === 1 ? "" : "s"}`); state.evalSel = new Set(); loadEvals();
@@ -1146,7 +1146,7 @@ async function doRenameEval(name) {
   try { await post(`/api/evals/${encodeURIComponent(name)}/rename`, { new_name: v.new_name }); ok("renamed"); loadEvals(); } catch (e) { err(e); }
 }
 async function doDeleteEval(name) {
-  if (!confirm(`Delete eval "${name}"?`)) return;
+  if (!confirm(`Delete eval "${name}" and its video?\nThis cannot be undone.`)) return;
   try { await post(`/api/evals/${encodeURIComponent(name)}/delete`, { confirm: true }); ok(`deleted ${name}`); loadEvals(); } catch (e) { err(e); }
 }
 async function newEval() {
@@ -1663,7 +1663,7 @@ async function mapActivate(m) {
   mapsRefresh();
 }
 async function mapDelete(m) {
-  if (!confirm(`Delete map ${m.name} and its files? Routes and landmarks made on it stay, tagged with its name.`)) return;
+  if (!confirm(`Delete map ${m.name} and its files? Routes and landmarks made on it stay, tagged with its name.\nThis cannot be undone.`)) return;
   try { const d = await api(`/api/maps/${m.name}`, { method: "DELETE" }); ok(`deleted ${(d.deleted || []).join(", ")}`); } catch (e) { return err(e); }
   mapsRefresh();
 }

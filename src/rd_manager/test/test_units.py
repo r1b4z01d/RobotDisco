@@ -460,3 +460,19 @@ def test_activity_folds_a_repeating_problem_into_one_incident():
     out = incidents(rows)
     assert [(r["since"], r["t"], r["count"]) for r in out] == [(10.0, 30.0, 3), (5000.0, 5010.0, 2)] and "title" not in out[0]
     assert out[0]["msg"].endswith("22 Hz")
+
+
+def test_health_never_green_on_an_old_answer():
+    """The arm's status and the battery's reading are last answers: one that is old says nothing about now."""
+    from rd_manager.health import arm_item, battery_item, summarize
+    fine = {"robot_mode": "RUNNING", "safety_status": "NORMAL", "program_running": True}
+    assert arm_item({**fine, "age": 4.0}, True)["level"] == "ok"
+    old = arm_item({**fine, "age": 95.0}, True)
+    assert old["level"] == "bad" and "not responding" in old["text"] and "95 s ago" in old["detail"] and old["actions"][0]["do"] == "open:services"
+    assert arm_item({"pending": True, "age": 3.0}, False) is None                    # asked a moment ago: not yet a fault
+    assert arm_item({"pending": True, "age": 40.0}, False)["level"] == "bad"          # never answered
+    batt = {"present": True, "percentage": 0.62, "voltage": 38.0, "current": -2.0}
+    assert battery_item({**batt, "age": 0.4})["level"] == "ok"
+    gone = battery_item({**batt, "age": 300.0})
+    assert gone["level"] == "warn" and gone["text"] == "No reading from the battery monitor for 5 min." and "62%" in gone["detail"]
+    assert summarize(arm_status={**fine, "age": 95.0}, joints=True, battery={**batt, "age": 300.0})["level"] == "bad"

@@ -537,11 +537,13 @@ def test_one_halt_in_the_header(client):
 
 
 def test_health_indicator(client):
-    """The header's health indicator and its list take the place of the banner with the raw error. Without ROS there
-    is no robot to ask: the supervisor's units are the list. The bar that is left is the arm guard's override."""
+    """The header's health indicator and its list take the place of the banner with the raw error. The bar that is
+    left is the arm guard's override."""
     h = client.get("/api/health").json()
     assert h["ros"] is False and h["guard"] == {"running": False, "locked": False}
-    assert [i["key"] for i in h["items"]] == ["services"] and h["level"] in ("ok", "warn", "bad")
+    # this console has no ROS and stands for a robot elsewhere (the GPU box's): the health is the robot's to say, and
+    # a robot that does not answer is a fault, never "all good" from this machine's own services
+    assert h["via"] == "robot" and [i["key"] for i in h["items"]] == ["robot"] and h["level"] == "bad" and h["headline"] == "Robot not answering"
     index, script = client.get("/").text, client.get("/app.js").text
     assert 'id="hdr-health"' in index and 'id="health-pop"' in index and 'id="arm-guard-stow"' not in index
     assert 'class="guard-bar override"' in index                                  # the bar: only the override, in red
@@ -592,4 +594,10 @@ def test_destructive_actions_are_quiet(client):
     assert ".btn.danger.quiet:not(:hover)" in css and ".more-menu" in css
     assert 'label: "Undo"' in script and "/restore`" in script
     assert script.count("confirm(`Delete") >= 6
+    for what in ("Delete landmark", "Delete map", "Delete eval", "Delete the ENTIRE dataset", "Delete model", "Forget tag", "Remove task"):      # each confirm says it is for good
+        line = next(ln for ln in script.splitlines() if "confirm(`" + what in ln)
+        assert "annot be undone" in line, what
+    index = client.get("/").text
+    for f in ("halt.js", "touch.css"):                                          # stamped: an old stop script must not stay in a browser
+        assert f"/static/{f}?v=1\"" not in index and f"/static/{f}?v=" in index, f
     assert '<summary title="more: forget this person">⋯</summary>' in folks and "This cannot be undone." in folks and 'b("Forget"' not in folks

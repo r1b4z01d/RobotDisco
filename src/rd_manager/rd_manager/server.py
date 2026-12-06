@@ -142,18 +142,20 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         html = (STATIC / "index.html").read_text()
         for name in ("app.js", "style.css"):
             html = html.replace(f'"/{name}"', f'"/{name}?v={int((STATIC / name).stat().st_mtime)}"')
-        return html
+        return _stamp_static(html)                    # halt.js and touch.css: a stale stop script must not stay in a browser
+
+    def _stamp_static(html: str) -> str:
+        """Every script and stylesheet the page loads from /static, stamped with that file's modification time."""
+        def stamp(m):
+            f = STATIC / m.group(2)
+            return f'{m.group(1)}/static/{m.group(2)}?v={int(f.stat().st_mtime)}"' if f.is_file() else m.group(0)
+        return re.sub(r'((?:src|href)=")/static/([^"?]+\.(?:js|css))(?:\?v=[^"]*)?"', stamp, html)
 
     def _page(*parts: str) -> str:
         """A page from static/pages with every script and stylesheet it loads from /static stamped with that file's
         modification time, as the index is: with the fixed ?v=1 the arm page kept an old hand.js in the browser after
         the fingers were remapped (2026-11-20)."""
-        html = (STATIC / "pages").joinpath(*parts).read_text()
-
-        def stamp(m):
-            f = STATIC / m.group(2)
-            return f'{m.group(1)}/static/{m.group(2)}?v={int(f.stat().st_mtime)}"' if f.is_file() else m.group(0)
-        return re.sub(r'((?:src|href)=")/static/([^"?]+\.(?:js|css))(?:\?v=[^"]*)?"', stamp, html)
+        return _stamp_static((STATIC / "pages").joinpath(*parts).read_text())
 
     @app.get("/live/", response_class=HTMLResponse)
     @app.get("/live", response_class=HTMLResponse)
@@ -536,7 +538,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     # ---- the header's health indicator and its checklist (rd_manager/health.py): one poll for the page, built from
     # what the manager already knows. The two parts that cost a call (supervisor, the hand's probe) are asked at
     # most every few seconds, however many consoles are open.
-    health_cache = {"sv": (0.0, None), "hand": (0.0, None)}
+    health_cache = {"sv": (0.0, None), "hand": (0.0, None), "robot": (0.0, None), "asked": 0.0}
 
     def _health_part(fn):
         try:
@@ -556,9 +558,27 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """{level: ok | warn | bad | off, headline, problems, items: [{key, name, level, text, detail, actions}], guard}:
         the robot's state in plain words, for the header's indicator. `guard` is the arm guard as /api/arm/guard gives it."""
         from .health import summarize
+        if not B and robot_url:                        # the GPU box's console: the robot's health is the robot's to say
+            def ask():
+                import urllib.request
+                with urllib.request.urlopen(robot_url.rstrip("/") + "/api/health", timeout=2.5) as r:
+                    return json.loads(r.read())
+            got = _health_cached("robot", ask, 3.0)
+            if got and "items" in got:
+                return {**got, "via": "robot"}
+            from .health import _item
+            return {"level": "bad", "headline": "Robot not answering", "problems": 1, "ros": False, "guard": {"running": False, "locked": False}, "via": "robot",
+                    "items": [_item("robot", "Robot", "bad", "The robot's console does not answer: the robot is off, or off this network.", robot_url)]}
         guard = _health_part(B.arm_guard_state) if B else None
+        arm_status = None
+        if B:
+            health_cache["asked"] = health_cache["asked"] or time.time()
+            arm_status_refresh(8.0)
+            # nothing heard yet: a stand-in dated from the first ask, so "no answer" is said once it has gone on too long
+            st = B.arm_status or {"pending": True, "message": "no answer from /arm/power", "t": health_cache["asked"]}
+            arm_status = {**st, "age": time.time() - float(st.get("t") or 0.0)}
         out = summarize(
-            arm_status=(B.arm_status if B else None), joints=bool(B and any(k.startswith("ur_") for k in B.joints)), guard=guard,
+            arm_status=arm_status, joints=bool(B and any(k.startswith("ur_") for k in B.joints)), guard=guard,
             hand=_health_cached("hand", api_hand, 8.0) if B else None,
             battery=_health_part(api_battery) if B else None,
             cameras=_health_part(lambda: api_cameras()["cameras"]) if B else None,
@@ -688,6 +708,23 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
 
     teleop_page = {"exposure": {}, "exposure_t": 0.0, "status_t": 0.0, "status_busy": False}
 
+    def arm_status_refresh(every: float) -> None:
+        """Ask the arm's dashboard for its state (B.arm_status), off this thread, at most every `every` seconds. The
+        teleop page asks while it is open and the header's health indicator asks otherwise: with neither the last
+        answer would stand for ever."""
+        now = time.time()
+        if not B or now - teleop_page["status_t"] <= every or teleop_page["status_busy"]:
+            return
+        teleop_page["status_t"], teleop_page["status_busy"] = now, True
+
+        def poll():
+            try:
+                B.arm_power(0, 5.0)
+            except Exception:  # noqa: BLE001
+                pass
+            teleop_page["status_busy"] = False
+        threading.Thread(target=poll, daemon=True).start()
+
     def _teleop_last(t: dict) -> dict:
         """The last saved episode with its rating and notes from the dataset's annotations sidecar."""
         last = dict(t.get("last") or {})
@@ -700,16 +737,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """The state v1's robot page renders, composed from the teleop node, the arm, the hand and the cameras."""
         t = B.teleop_state() if B else {"running": False}
         now = time.time()
-        if B and now - teleop_page["status_t"] > 3.0 and not teleop_page["status_busy"]:     # the dashboard, off this thread
-            teleop_page["status_t"], teleop_page["status_busy"] = now, True
-
-            def poll():
-                try:
-                    B.arm_power(0, 5.0)
-                except Exception:  # noqa: BLE001
-                    pass
-                teleop_page["status_busy"] = False
-            threading.Thread(target=poll, daemon=True).start()
+        arm_status_refresh(3.0)
         if now - teleop_page["exposure_t"] > 2.0:
             teleop_page["exposure_t"] = now
             try:
