@@ -67,6 +67,7 @@
   <a href="#home">Home Assistant</a>
   <a href="#odometry">Odometry</a>
   <a href="#arm">UR5e</a>
+  <a href="#wled">WLED</a>
   <button class="danger" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Evaluation): here whatever section is open">HALT</button>
 </nav>
 <div id="sections">
@@ -189,6 +190,29 @@
   </div>
   <div class="row"><span class="muted">Custom Names:</span></div>
   <div class="row"><textarea id="ha-aliases" class="mono" rows="4" cols="60" spellcheck="false" placeholder="reading lamp = light.den_lamp&#10;the tree = switch.outlet_3"></textarea></div>
+</div>
+<div class="card" id="sec-wled">
+  <div class="row"><b>WLED</b> <span id="wled-state" class="mono muted asis">…</span>
+    <a id="wled-open" class="asis" style="color: #8ab4ff" target="_blank" rel="noopener" hidden title="the WLED controller's own page, in a new tab">Open WLED ↗</a></div>
+  <div id="wled-body" hidden>
+    <div class="row">
+      <label class="tog" title="the panels on or off (the WLED's own power switch)"><input type="checkbox" id="wled-on" onchange="wledSet({on: this.checked})"><span>On</span></label>
+      <span class="muted" title="the WLED's master brightness: everything the panels show goes through it, the robot's pictures too. Kept, and put back after the WLED restarts.">Brightness</span>
+      <input type="range" id="wled-bri" min="1" max="255" step="1" oninput="wledSlide(this, 'brightness')" onchange="wledSlide(this, 'brightness', true)" aria-label="global brightness">
+      <span id="wled-bri-pct" class="mono asis"></span>
+    </div>
+    <div class="row">
+      <span class="muted">Effect</span> <select id="wled-fx" onchange="wledSet({effect: +this.value})" aria-label="effect"></select>
+      <span class="muted">Palette</span> <select id="wled-pal" onchange="wledSet({palette: +this.value})" aria-label="palette"></select>
+      <span class="muted">Colour</span> <input type="color" id="wled-col" onchange="wledSet({color: this.value})" aria-label="colour" style="padding: 0; width: 44px; height: 30px">
+    </div>
+    <div class="row">
+      <span class="muted">Speed</span> <input type="range" id="wled-sx" min="0" max="255" oninput="wledSlide(this, 'speed')" onchange="wledSlide(this, 'speed', true)" aria-label="effect speed">
+      <span class="muted">Intensity</span> <input type="range" id="wled-ix" min="0" max="255" oninput="wledSlide(this, 'intensity')" onchange="wledSlide(this, 'intensity', true)" aria-label="effect intensity">
+    </div>
+    <div class="row" id="wled-presets-row" hidden><span class="muted">Presets</span> <span id="wled-presets" style="display: contents"></span></div>
+    <div class="row"><span id="wled-note" class="muted"></span></div>
+  </div>
 </div>
 <div class="card" id="sec-voice"><div class="row"><b>Ask</b> <form onsubmit="askRobot(event)" style="display:contents"><input id="ask" placeholder="what time is it" size="40" autocomplete="off" spellcheck="false" title="typed text reaches the voice assistant as if it had been heard, with the wake phrase already in front"><button type="submit">Say to robot</button></form>
   <span id="ask-echo" class="mono muted"></span></div>
@@ -418,6 +442,59 @@ async function refresh() {
   } catch (e) { $("arm-status").textContent = "manager unreachable"; }
 }
 fetch("/api/models").then((r) => r.json()).then((m) => { for (const r of m.runs || []) { const o = document.createElement("option"); o.value = r.run; o.textContent = `${r.run} (${r.last || "?"})`; $("ckpt").append(o); } }).catch(() => {});
+// ---- WLED: the panels' controller. Power, the global brightness, effect, palette, colour, speed, intensity, presets.
+let wledBusy = 0, wledTimer = null, wledLast = null;
+function wledOptions(sel, list, value) {
+  const sig = list.length + ':' + (list[0] || [])[1];
+  if (sel.dataset.sig !== sig) { sel.replaceChildren(...list.map(([id, name]) => new Option(name, id))); sel.dataset.sig = sig; }
+  if (document.activeElement !== sel) sel.value = value == null ? '' : String(value);       // mixed across the panels: nothing picked
+}
+function wledShow(d) {
+  wledLast = d;
+  const st = $('wled-state'), open = $('wled-open');
+  open.hidden = !d.url; if (d.url) open.href = d.url;
+  $('wled-body').hidden = !d.reachable;
+  if (!d.configured) { st.textContent = 'no LED panels configured'; st.className = 'mono muted asis'; return; }
+  if (!d.reachable) { st.textContent = 'not answering' + (d.error ? ' — ' + d.error : ''); st.className = 'mono warn asis'; return; }
+  st.className = 'mono ok asis';
+  st.textContent = [d.name + ' ' + (d.version || ''), d.matrix ? d.matrix[0] + ' × ' + d.matrix[1] : '', d.fps != null ? d.fps + ' fps' : '',
+    d.milliamps != null ? (d.milliamps / 1000).toFixed(2) + ' A' : ''].filter(Boolean).join(' · ');
+  if (Date.now() < wledBusy) return;                    // a slider is being dragged: what comes back is behind it
+  $('wled-on').checked = !!d.on;
+  $('wled-bri').value = d.brightness; $('wled-bri-pct').textContent = Math.round(d.brightness / 2.55) + '%';
+  wledOptions($('wled-fx'), d.effects || [], d.effect); wledOptions($('wled-pal'), d.palettes || [], d.palette);
+  if (d.speed != null) $('wled-sx').value = d.speed;
+  if (d.intensity != null) $('wled-ix').value = d.intensity;
+  if (d.color && document.activeElement !== $('wled-col')) $('wled-col').value = d.color;
+  const pr = d.presets || [];
+  $('wled-presets-row').hidden = !pr.length;
+  $('wled-presets').replaceChildren(...pr.map((p) => { const b = document.createElement('button'); b.textContent = p.name; b.className = 'asis' + (p.id === d.preset ? ' primary' : '');
+    b.title = 'apply preset ' + p.id; b.onclick = () => wledSet({preset: p.id}); return b; }));
+  $('wled-note').textContent = (d.live ? 'The robot is drawing on the panels now' + (d.live_from ? ' (' + d.live_from + ')' : '') + ': an effect picked here shows when it lets go. ' : '')
+    + 'Brightness is kept, and put back after the WLED restarts. Effect, palette and colour last until then.';
+}
+async function wledLoad() {
+  if ($('sec-wled').hidden || document.visibilityState !== 'visible') return;      // only while the section is up
+  try { wledShow(await (await fetch('/api/wled')).json()); } catch (e) { $('wled-state').textContent = 'the manager is not answering'; }
+}
+async function wledSet(body) {
+  try {
+    const r = await fetch('/api/wled', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) { $('wled-state').textContent = d.detail || 'failed'; $('wled-state').className = 'mono warn asis'; return; }
+    wledShow(d);
+  } catch (e) { $('wled-state').textContent = String(e); }
+}
+// a slider: the panels follow while it is dragged (at most seven sends a second), and the last value is always sent
+function wledSlide(el, key, done) {
+  wledBusy = Date.now() + 1500;
+  if (key === 'brightness') $('wled-bri-pct').textContent = Math.round(el.value / 2.55) + '%';
+  clearTimeout(wledTimer);
+  const send = () => { wledBusy = Date.now() + 600; wledSet({[key]: +el.value}); };
+  if (done) send(); else wledTimer = setTimeout(send, 140);
+}
+setInterval(wledLoad, 3000);
+
 // The menu: one section at a time. /backdoor/#hand opens the hand; with no name in the address, the one last opened.
 const SECTIONS = [...document.querySelectorAll('#menu a')].map((a) => a.getAttribute('href').slice(1));
 function showSection(name) {
@@ -425,6 +502,7 @@ function showSection(name) {
   for (const s of SECTIONS) $('sec-' + s).hidden = s !== name;
   for (const a of document.querySelectorAll('#menu a')) a.classList.toggle('on', a.getAttribute('href') === '#' + name);
   try { localStorage.setItem('backdoor.section', name); } catch (e) { /* storage blocked */ }
+  if (name === 'wled') wledLoad();
 }
 function sectionWanted() {
   let last = '';

@@ -308,3 +308,81 @@ def test_navigation_restart_puts_the_robot_back_on_the_map():
     b = Bridge(takes=99)
     ok, log, _ = run(b, tries=2)
     assert not ok and len(b.sent) == 2 and "did not take the pose" in log[-1]
+
+
+# ---- the WLED's own settings (rd_manager/wled_control.py): the Backdoor page's WLED section
+class _FakeWled:
+    """A WLED's JSON API, as far as wled_control asks it: two panels, a brightness, an uptime."""
+    def __init__(self):
+        self.state = {"on": True, "bri": 11, "ps": 1, "seg": [
+            {"id": 0, "n": "Right", "start": 0, "stop": 32, "fx": 183, "pal": 11, "sx": 128, "ix": 128, "col": [[217, 255, 0], [0, 0, 0], [0, 0, 0]]},
+            {"id": 1, "n": "Left", "start": 32, "stop": 64, "fx": 183, "pal": 11, "sx": 128, "ix": 128, "col": [[217, 255, 0], [0, 0, 0], [0, 0, 0]]},
+            {"id": 2, "start": 0, "stop": 0}]}
+        self.uptime, self.posts, self.down = 500, [], False
+
+    def __call__(self, url, body=None, timeout=3.0):
+        if self.down:
+            raise OSError("no route to host")
+        path = url.split("//", 1)[1].split("/", 1)[1]
+        info = {"name": "WLED", "ver": "0.15.1", "uptime": self.uptime, "live": True, "lm": "DDP", "lip": "10.0.0.2",
+                "leds": {"count": 3072, "fps": 15, "pwr": 120, "matrix": {"w": 64, "h": 48}}}
+        if body is not None:
+            assert path == "json/state"
+            self.posts.append(body)
+            for s in body.get("seg", []):
+                self.state["seg"][s["id"]].update({k: v for k, v in s.items() if k != "id"})
+            self.state.update({k: v for k, v in body.items() if k != "seg"})
+            return {"success": True}
+        return {"json/si": {"state": self.state, "info": info}, "json/state": self.state, "json/info": info,
+                "json/eff": ["Solid", "Blink", "RSVD", "Akemi"], "json/pal": ["Default", "* Color 1", "Party"],
+                "presets.json": {"0": {}, "1": {"n": "Solid", "bri": 11}}}[path]
+
+
+def test_wled_status_and_settings(tmp_path):
+    import pytest
+    from rd_manager.wled_control import WledControl
+    fake = _FakeWled()
+    w = WledControl("http://wled/", tmp_path / "wled.json", http=fake, now=lambda: 10_000.0)
+    d = w.status()
+    assert d["reachable"] and d["url"] == "http://wled/" and d["on"] and d["brightness"] == 11 and d["matrix"] == [64, 48]
+    assert d["effect"] == 183 and d["palette"] == 11 and d["color"] == "#d9ff00" and d["live"] and d["live_from"] == "DDP 10.0.0.2"
+    assert d["effects"] == [[3, "Akemi"], [1, "Blink"], [0, "Solid"]]          # by name, without the reserved slot
+    assert d["presets"] == [{"id": 1, "name": "Solid"}] and [s["name"] for s in d["segments"]] == ["Right", "Left"]
+    # an effect and a colour go to every panel, and to nothing else
+    assert w.set({"effect": 1, "color": "#102030"}) == {"seg": [{"id": 0, "fx": 1, "col": [[16, 32, 48]]}, {"id": 1, "fx": 1, "col": [[16, 32, 48]]}]}
+    assert w.status()["effect"] == 1 and w.status()["color"] == "#102030"
+    fake.state["seg"][1]["fx"] = 3
+    assert w.status()["effect"] is None                                         # the panels differ: no one value
+    assert w.set({"on": False, "preset": 1}) == {"on": False, "ps": 1}
+    for bad in ({"brightness": 0}, {"brightness": 300}, {"effect": "x"}, {"color": "red"}, {}):
+        with pytest.raises(ValueError):
+            w.set(bad)
+    fake.down = True
+    assert w.status()["reachable"] is False and "no route" in w.status()["error"]
+    assert WledControl("").status() == {"configured": False, "reachable": False}
+
+
+def test_wled_brightness_is_kept_across_its_restarts(tmp_path):
+    """The WLED comes up in its boot preset: the brightness set in the console is put back, once per restart, and a
+    value changed on the WLED's own page meanwhile is left alone until then."""
+    import json
+    from rd_manager.wled_control import WledControl
+    fake, clock = _FakeWled(), [10_000.0]
+    w = WledControl("http://wled", tmp_path / "wled.json", http=fake, now=lambda: clock[0])
+    assert w.keep_brightness() is None and fake.posts == []                      # nothing was ever set here
+    w.set({"brightness": 40})
+    assert fake.state["bri"] == 40 and json.loads((tmp_path / "wled.json").read_text())["brightness"] == 40
+    clock[0] += 300; fake.uptime += 300
+    fake.state["bri"] = 90                                                       # changed on the WLED's own page
+    assert w.keep_brightness() is None and fake.state["bri"] == 90               # the same run of the WLED: left alone
+    clock[0] += 600; fake.uptime = 12; fake.state["bri"] = 11                    # it restarted: its boot preset
+    assert w.keep_brightness() == 40 and fake.state["bri"] == 40
+    assert w.keep_brightness() is None                                           # once per restart
+    # a manager started later knows both the value and the run that has it
+    again = WledControl("http://wled", tmp_path / "wled.json", http=fake, now=lambda: clock[0])
+    assert again.kept == 40 and again.keep_brightness() is None
+    clock[0] += 900; fake.uptime = 5; fake.state["bri"] = 11
+    fake.down = True
+    assert again.keep_brightness() is None                                       # not answering yet: tried again later
+    fake.down = False
+    assert again.keep_brightness() == 40

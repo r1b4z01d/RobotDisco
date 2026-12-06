@@ -115,7 +115,7 @@ def test_odometry_check_without_ros(client):
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 8
+    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 9
     names = re.findall(r'<a href="#[a-z]+">([^<]+)</a>', page)
     assert names == sorted(names, key=str.lower)                               # the menu is in alphabetical order
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
@@ -476,3 +476,14 @@ def test_gps_without_ros(client):
     assert r["receiver"] is False and r["fix"] == "none" and r["error"] == "no ROS" and "lat" not in r
     page = client.get("/").text
     assert 'id="hdr-gps"' in page
+
+
+def test_wled_section(client):
+    """The Backdoor page's WLED section: power, the global brightness, effect, palette, colour, presets and a link to
+    the WLED's own page. This rig has no panels: the API says so and takes no settings."""
+    page = client.get("/static/pages/backdoor.html").text
+    assert '<a href="#wled"' in page and 'id="sec-wled"' in page
+    for part in ('id="wled-open"', 'id="wled-on"', 'id="wled-bri"', 'id="wled-fx"', 'id="wled-pal"', 'id="wled-col"', 'id="wled-presets"'):
+        assert part in page, part
+    assert client.get("/api/wled").json() == {"configured": False, "reachable": False}
+    assert client.post("/api/wled", json={"brightness": 40}).status_code == 503

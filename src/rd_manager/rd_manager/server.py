@@ -2076,6 +2076,29 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         with urllib.request.urlopen(req, timeout=3.0) as r:
             return json.loads(r.read() or b"{}")
 
+    # ---- the WLED's own settings (rd_manager/wled_control.py): the Backdoor page's WLED section
+    from .wled_control import WledControl
+    wled = WledControl(panels_url, Path(data_dir) / "wled.json", log=print)
+    wled.start()
+
+    @app.get("/api/wled")
+    def api_wled():
+        """Where the WLED is and what it is set to: power, brightness, effect, palette, colour, presets."""
+        return wled.status()
+
+    @app.post("/api/wled")
+    def api_wled_set(body: dict = Body(...)):
+        """{on, brightness (1-255, kept across the WLED's restarts), effect, palette, speed, intensity, color, preset}."""
+        if not panels_url:
+            raise HTTPException(503, "no LED panels configured")
+        try:
+            sent = wled.set(body)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"the WLED is not answering: {str(e)[:120]}")
+        return {"ok": True, "sent": sent, **wled.status()}
+
     @app.post("/api/panels/heart")
     def api_panels_heart():
         """The heart on both panels for a few seconds (the one a known face gets), then back to their own effect."""
