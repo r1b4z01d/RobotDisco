@@ -71,7 +71,6 @@
 <body>
 <div id="app">
   <div id="side">
-    <h2>3D</h2>
     <section class="acc open" data-acc="scene">
     <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Scene</h3>
     <div class="acc-body">
@@ -127,7 +126,7 @@
       <label class="cb"><input type="checkbox" id="l-particles"><span class="sw" data-key="particles" style="background:#8ab4ff"></span>AMCL particles</label>
       <label class="cb" title="AprilTag landmarks: taught map poses (amber) and tags the camera sees right now (green)"><input type="checkbox" id="l-apriltags" checked><span class="sw" data-key="apriltags" style="background:#ffd166"></span>AprilTags</label>
     </div>
-    <div class="row">
+    <div class="row" style="display:none"><!-- hidden (Bryan, 2026-12-06): the route switch and its list. The elements stay for the script; no route is chosen, so none is drawn -->
       <label class="cb"><input type="checkbox" id="l-route" checked><span class="sw" data-key="route" style="background:#fabe17"></span>route</label>
       <select id="routes"></select>
     </div>
@@ -743,9 +742,9 @@ $("#l-invert").onchange = setMapTexture;
 // it, so its own handler runs and what it remembers is remembered. What a preset does not name stays as it is (the
 // inverted map, the face and the panels on the robot, follow, the cameras).
 const PRESETS = {
-  driving: { on: ["map", "local", "s1", "s2e", "robot", "plan", "localplan", "goal", "footprint", "stop", "slowdown", "route"], off: ["grid", "global", "velodyne", "frames", "particles", "apriltags", "debug"] },
-  mapping: { on: ["map", "grid", "s1", "s2e", "robot", "footprint", "stop", "slowdown", "apriltags"], off: ["global", "local", "velodyne", "frames", "plan", "localplan", "goal", "particles", "route", "debug"] },
-  debug: { on: ["map", "grid", "global", "local", "velodyne", "s1", "s2e", "robot", "frames", "plan", "localplan", "goal", "footprint", "stop", "slowdown", "particles", "apriltags", "route", "debug"], off: [] },
+  driving: { on: ["map", "local", "s1", "s2e", "robot", "plan", "localplan", "goal", "footprint", "stop", "slowdown"], off: ["grid", "global", "velodyne", "frames", "particles", "apriltags", "debug"] },
+  mapping: { on: ["map", "grid", "s1", "s2e", "robot", "footprint", "stop", "slowdown", "apriltags"], off: ["global", "local", "velodyne", "frames", "plan", "localplan", "goal", "particles", "debug"] },
+  debug: { on: ["map", "grid", "global", "local", "velodyne", "s1", "s2e", "robot", "frames", "plan", "localplan", "goal", "footprint", "stop", "slowdown", "particles", "apriltags", "debug"], off: [] },
 };
 function presetMark() {                       // the preset whose switches all stand as it sets them
   for (const b of document.querySelectorAll("#presets button")) {
