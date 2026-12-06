@@ -20,6 +20,7 @@
       <button class="nav-btn" data-view="routes" hidden>Routes</button><!-- hidden for now (Bryan, 2026-11-20): the route editor is still at #routes -->
       <button class="nav-btn" data-view="folks">Folks</button>
       <button class="nav-btn" data-view="robot">VLA Teleop</button>
+      <button class="nav-btn" data-view="skills">Skills</button>
       <button class="nav-btn" data-view="datasets">Datasets</button>
       <button class="nav-btn" data-view="models">Models</button>
       <button class="nav-btn" data-view="evals">Evals</button>
@@ -131,6 +132,20 @@
     </div><!-- /view-datasets -->
 
     <!-- ===== Models view ===== -->
+    <!-- ===== Skills view: what the robot can be asked to do, and how well it does it ===== -->
+    <div id="view-skills" class="view" hidden>
+      <section class="panel grow">
+        <div class="panel-head">
+          <h2>Skills</h2>
+          <div class="row-actions">
+            <span id="skills-summary" class="muted"></span>
+            <button id="btn-skills-refresh" class="btn">↻ Refresh</button>
+          </div>
+        </div>
+        <div id="skills-list" class="skills-grid"></div>
+      </section>
+    </div><!-- /view-skills -->
+
     <div id="view-models" class="view" hidden>
       <section class="panel grow">
         <div class="panel-head">

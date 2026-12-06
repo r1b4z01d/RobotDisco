@@ -172,6 +172,26 @@ tbody tr.playing { background: rgba(47,179,201,.12); }
 .same-cols[hidden] { display: none; }
 .same-cols b { color: var(--fg); font-weight: 600; }
 th.sortable { cursor: pointer; white-space: nowrap; } th.sortable:hover, th.sortable.on { color: var(--fg); }
+/* skills: one card per thing the robot can be asked to do; the success rate is the big number */
+.skills-grid { flex: 1; overflow-y: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; align-content: start; }
+.skill-card { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.skill-card .card-top { display: flex; align-items: center; gap: 10px; }
+.skill-card .card-name { font-size: 16px; font-weight: 600; }
+.skill-sub { font-size: 12px; margin-top: -4px; }
+.skill-rate { display: flex; align-items: center; gap: 14px; }
+.skill-rate .big { font-size: 44px; font-weight: 700; line-height: 1; min-width: 104px; color: var(--st-off-fg); }
+.skill-rate.ok .big { color: var(--st-ok); } .skill-rate.warn .big { color: var(--st-warn); } .skill-rate.bad .big { color: var(--st-bad); }
+.skill-rate-text { font-size: 13px; } .skill-rate-text .muted { font-size: 12px; }
+.skill-marks { display: flex; flex-wrap: wrap; gap: 4px; }
+.skill-marks .mark { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--st-off); box-sizing: border-box; }
+.skill-marks .mark.pass { background: var(--st-ok); border-color: var(--st-ok); }
+.skill-marks .mark.part { background: var(--st-warn); border-color: var(--st-warn); }
+.skill-marks .mark.fail { border-color: var(--st-bad); }
+.skill-marks .mark.judged { box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 3px var(--fg); margin: 0 2px; }
+.skill-facts { display: grid; grid-template-columns: 74px 1fr; gap: 6px 10px; font-size: 13px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.skill-facts .k { color: var(--muted); }
+.skill-facts a { color: var(--accent); text-decoration: none; } .skill-facts a:hover { text-decoration: underline; }
+.skill-models { display: flex; flex-direction: column; gap: 3px; }
 /* player */
 .player { border-top: 1px solid var(--line); flex: 3 1 0; min-height: 200px; display: flex; flex-direction: column; }  /* 3/4 height */
 .player-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); }

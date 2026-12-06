@@ -476,3 +476,35 @@ def test_health_never_green_on_an_old_answer():
     gone = battery_item({**batt, "age": 300.0})
     assert gone["level"] == "warn" and gone["text"] == "No reading from the battery monitor for 5 min." and "62%" in gone["detail"]
     assert summarize(arm_status={**fine, "age": 95.0}, joints=True, battery={**batt, "age": 300.0})["level"] == "bad"
+
+
+def test_skills_tie_data_models_runs_and_the_spoken_task():
+    """One record per instruction. The deployed model is the one a landmark's task names, never a guess; the big
+    number is that model's runs, with how many a person judged; spellings of one instruction are one skill."""
+    from rd_manager.skills import build, key_of
+    assert key_of("  Pickup   Tigger ") == key_of("pickup tigger")
+    datasets = [{"name": "picks", "episodes": 40, "tasks": ["pickup tigger"]}, {"name": "beds", "episodes": 12, "tasks": ["place tigger in the banana bed"]}]
+    models = [{"name": "picks_smolvla", "dataset": "local/picks", "status": "done", "policy": "smolvla"},
+              {"name": "picks_groot", "dataset": "local/picks", "status": "training", "policy": "groot"}]
+    run = lambda i, model, ok, judged=False, task="Pickup tigger": {"name": f"run{i}", "created": 100.0 + i, "task": task, "model": model, "model_key": model + "@020000",
+                                                                    "episodes": 1, "successes": 1 if ok else 0, "judged": judged or None}
+    evals = [run(1, "picks_smolvla", True), run(2, "picks_smolvla", False, True), run(3, "picks_smolvla", True, True), run(4, "picks_groot", False),
+             run(5, "old_model", True, task="pickup tigger"), {"name": "r6", "created": 200.0, "task": None, "model": "x", "episodes": 1, "successes": 1}]
+    landmarks = [{"id": "left-bookshelf", "name": "Left Bookshelf", "tasks": [{"name": "pickup tigger", "model": "picks_smolvla", "task": "Pickup tigger"}]}, {"id": "door", "name": "Door"}]
+    out = build(datasets, models, evals, landmarks, served="/mnt/data/outputs/train/picks_smolvla/checkpoints/020000/pretrained_model")
+    assert out["evals_without_task"] == 1 and [s["key"] for s in out["skills"]] == ["pickup tigger", "place tigger in the banana bed"]       # in use first
+    s = out["skills"][0]
+    assert s["name"] == "pickup tigger" and s["stage"] == "in use" and s["episodes"] == 40 and s["runs"] == 5
+    assert s["deployed"] == {"model": "picks_smolvla", "landmark": "Left Bookshelf", "serving_now": True}
+    assert s["rate"] == {"successes": 2, "episodes": 3, "pct": 67, "runs": 3, "judged": 2, "self_scored": 1, "of": "deployed"}       # the deployed model's runs only
+    assert [h["name"] for h in s["history"]] == ["run1", "run2", "run3"] and s["history"][1]["judged"] is True
+    by = {m["name"]: m for m in s["models"]}
+    assert list(by)[0] == "picks_smolvla" and by["picks_smolvla"]["deployed"] and by["picks_groot"]["rate"]["pct"] == 0 and by["picks_groot"]["status"] == "training"
+    assert by["old_model"]["dataset"] == "" and by["old_model"]["rate"]["pct"] == 100              # run on it, trained on other data
+    bed = out["skills"][1]
+    assert bed["deployed"] is None and bed["rate"] is None and bed["stage"] == "data only" and bed["history"] == []      # nothing guessed
+    # no landmark task: the number is every run of the skill, and says so
+    out = build(datasets, models, evals, [], served="")
+    assert out["skills"][0]["deployed"] is None and out["skills"][0]["rate"]["of"] == "all" and out["skills"][0]["rate"]["episodes"] == 5
+    assert out["skills"][0]["stage"] == "trained"
+    assert build([], [], [], [])["skills"] == []

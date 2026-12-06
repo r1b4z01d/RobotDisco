@@ -11,7 +11,7 @@
    Fonts: one sans-serif for words, one monospace for values and logs. Digits are even-width in both, so a number
    that changes does not shake the line it is on. */
 :root {
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;      /* the console's own stack, as it always was */
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --st-ok: #2fbf5b;   --st-ok-bg: #12331d;   --st-ok-fg: #9fe3a6;
   --st-warn: #ffb347; --st-warn-bg: #3d2c0c; --st-warn-fg: #f3c874;

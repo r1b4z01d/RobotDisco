@@ -2033,6 +2033,18 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     def api_evals():
         return {"evals": evals.list(), "dir": str(evals.dir)}
 
+    @app.get("/api/skills")
+    def api_skills():
+        """What the robot can be asked to do and how well it does it: one record per instruction, tying its datasets,
+        models, eval runs and the landmark task that asks for it (rd_manager/skills.py)."""
+        from .skills import build
+        ds = api_datasets()
+        ms = api_models()
+        out = build(ds.get("datasets") or [], ms.get("models") or [], evals.list(), _health_part(landmarks.all) or [], ms.get("served") or "")
+        if ds.get("error"):
+            out["error"] = ds["error"]
+        return out
+
     @app.post("/api/evals")
     def api_eval_create(payload: dict = Body(...)):
         return _run(evals.create, _guard(str(payload.get("name", ""))), payload.get("fields") or payload)

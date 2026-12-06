@@ -862,12 +862,13 @@ $("#btn-lm-refresh").addEventListener("click", () => { lmS.sig = ""; lmRefresh()
 $("#lm-name").addEventListener("keydown", (e) => { if (e.key === "Enter") lmAdd(); });
 
 // ---- view switching (Datasets / Models / Evals) ----
-const VIEWS = ["datasets", "models", "evals", "robot", "routes", "landmarks", "map", "maps", "services", "folks", "backdoor"];
+const VIEWS = ["skills", "datasets", "models", "evals", "robot", "routes", "landmarks", "map", "maps", "services", "folks", "backdoor"];
 function showView(v) {
   state.view = v;
   VIEWS.forEach((name) => { $("#view-" + name).hidden = name !== v; });
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
   if (v === "datasets" && typeof datasetsFirstOpen === "function") datasetsFirstOpen();
+  if (v === "skills") loadSkills();
   if (v === "models") loadModels();
   if (v === "evals") loadEvals();
   if (v === "robot") loadRobot();
@@ -885,6 +886,61 @@ function showView(v) {
 document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
 window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (VIEWS.includes(v)) showView(v); });
 showView(VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "map");      // Live is the page the console opens on
+
+// ---- skills: one card per thing the robot can be asked to do (/api/skills, rd_manager/skills.py). The success rate
+// is the big number, with how many runs it stands on and how many of them a person judged; under it the model a
+// spoken request runs, the data, each model's own score and the last runs as a row of marks. Datasets, Models and
+// Evals are the detail behind it: the card's links open them on the right entry.
+const SKILL_STAGE = { "in use": ["ok", "in use"], trained: ["", "trained, not asked for yet"], "data only": ["", "data only"], "runs only": ["", "runs only"] };
+function skillRateText(r) {
+  if (!r) return "not run yet";
+  const who = r.judged === r.runs ? "all judged by you" : r.judged ? `${r.judged} judged by you, ${r.self_scored} scored by the run itself` : "scored by the runs themselves, none judged by you";
+  return `${r.successes} of ${r.episodes} ${r.episodes === 1 ? "run" : "runs"} passed · ${who}`;
+}
+function skillOpenEvals(modelName) {
+  showView("evals");
+  const pick = () => { const g = (state.evalGroups || []).find((x) => String(x.model_key).split("@")[0] === modelName); if (g && state.evalGroup !== g.model_key) { state.evalGroup = g.model_key; state.evalSel = new Set(); state.evalPlaying = null; loadEvals(); } };
+  pick(); setTimeout(pick, 1200);                 // the groups may still be loading
+}
+function skillCard(s) {
+  const r = s.rate, level = !r ? "off" : r.pct >= 80 ? "ok" : r.pct >= 50 ? "warn" : "bad";
+  const [stageCls, stageText] = SKILL_STAGE[s.stage] || ["", s.stage];
+  const dep = s.deployed;
+  const marks = el("div", { class: "skill-marks", title: "the last runs, oldest first: filled = passed, hollow = failed; a ring = judged by you" },
+    ...s.history.map((h) => el("span", { class: "mark " + (h.successes >= h.episodes ? "pass" : h.successes ? "part" : "fail") + (h.judged ? " judged" : ""),
+      title: `${h.name}\n${fmtDate(h.created)} · ${h.model || "no model recorded"} · ${h.successes}/${h.episodes}` + (h.judged ? " · your verdict" : " · scored by the run") })));
+  return el("div", { class: "card skill-card" },
+    el("div", { class: "card-top" }, el("span", { class: "card-name" }, s.name), el("span", { class: "tag " + stageCls }, stageText)),
+    s.name.toLowerCase() !== s.instruction.toLowerCase() ? el("div", { class: "muted skill-sub" }, `instruction: “${s.instruction}”`) : null,
+    el("div", { class: "skill-rate " + level },
+      el("span", { class: "big" }, r ? `${r.pct}%` : "—"),
+      el("span", { class: "skill-rate-text" }, el("div", {}, r ? (r.of === "deployed" ? "success with the deployed model" : "success across every model run on it") : "success rate"),
+        el("div", { class: "muted" }, skillRateText(r)))),
+    s.history.length ? marks : null,
+    el("div", { class: "skill-facts" },
+      el("span", { class: "k" }, "Deployed"),
+      dep ? el("span", {}, el("b", {}, dep.model || "no model named"), ` · “Robot Disco, ${s.asked[0].say}” at ${dep.landmark}`,
+          dep.serving_now ? el("span", { class: "tag ok", style: "margin-left:8px", title: "the inference server has this model's checkpoint loaded now" }, "serving now") : null)
+        : el("span", { class: "muted" }, "no landmark task asks for it yet (Landmarks → + Task)"),
+      el("span", { class: "k" }, "Data"),
+      s.datasets.length ? el("span", {}, ...s.datasets.flatMap((d, i) => [i ? " · " : "", el("a", { href: "#datasets", onclick: (ev) => { ev.preventDefault(); showView("datasets"); selectDataset(d.name); } }, d.name), ` ${d.episodes} episodes`]))
+        : el("span", { class: "muted" }, "no dataset records this instruction"),
+      el("span", { class: "k" }, "Models"),
+      s.models.length ? el("div", { class: "skill-models" }, ...s.models.map((m) => el("div", {},
+          el("a", { href: "#evals", title: "this model's runs", onclick: (ev) => { ev.preventDefault(); skillOpenEvals(m.name); } }, m.name),
+          m.deployed ? el("span", { class: "tag ok", style: "margin-left:6px" }, "deployed") : null,
+          el("span", { class: "mono muted", style: "margin-left:8px" }, m.rate ? `${m.rate.successes}/${m.rate.episodes} passed (${m.rate.pct}%)` : "not run"),
+          m.status && m.status !== "done" ? el("span", { class: "tag warn", style: "margin-left:6px" }, m.status) : null)))
+        : el("span", { class: "muted" }, "none trained on its data")));
+}
+async function loadSkills() {
+  let d; try { d = await api("/api/skills"); } catch (e) { return err(e); }
+  const list = $("#skills-list"), n = d.skills.length, used = d.skills.filter((s) => s.asked.length).length;
+  $("#skills-summary").textContent = n ? `${n} skill${n === 1 ? "" : "s"} · ${used} in use` + (d.evals_without_task ? ` · ${d.evals_without_task} runs with no task recorded (Evals)` : "") : "";
+  list.replaceChildren(...(n ? d.skills.map(skillCard)
+    : [el("div", { class: "placeholder" }, "No skills yet. Record a dataset on VLA Teleop, train a model on it, then tie it to a place with Landmarks → + Task.")]));
+}
+$("#btn-skills-refresh").addEventListener("click", loadSkills);
 
 // ---- models ----
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleString();

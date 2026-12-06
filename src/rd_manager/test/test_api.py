@@ -642,3 +642,17 @@ def test_one_visual_system(client):
     for raw in ("#ffb347", "#9fe3a6", "#ff6b6b", "#c89a2b"):                        # no state colour written out a second time
         assert raw not in style, raw
     assert 'RUNNING: " ok", STOPPED: ""' in script and '(running === runningIsGood ? " ok" : " warn")' not in script
+
+
+def test_skills_view(client):
+    """Skills: one card per thing the robot can be asked to do, between the people who use it and the three views
+    that hold the detail (Datasets, Models, Evals, all still there)."""
+    d = client.get("/api/skills").json()
+    assert "skills" in d and isinstance(d["skills"], list) and "evals_without_task" in d
+    index, script = client.get("/").text, client.get("/app.js").text
+    for view in ("skills", "datasets", "models", "evals"):
+        assert f'data-view="{view}"' in index and f'id="view-{view}"' in index, view
+    assert index.index('data-view="skills"') < index.index('data-view="datasets"')
+    assert '"/api/skills"' in script and 'const VIEWS = ["skills",' in script
+    for said in ("judged by you", "scored by the run", "success with the deployed model", "no landmark task asks for it yet"):
+        assert said in script, said
