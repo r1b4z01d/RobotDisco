@@ -701,6 +701,32 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         """The SpaceMouse teleop and its recorder: device, enabled, recording, frames, dataset, task, the last message."""
         return B.teleop_state() if B else {"running": False, "error": "no ROS"}
 
+    @app.get("/api/deck")
+    def api_deck():
+        """The Stream Deck, for the Backdoor's section: plugged in or not, its switch, which set of keys is up (off |
+        remote | rating | teleop) and what each of the 15 keys shows now, row by row from the top left: {text, bg, fg}.
+        The teleop node draws the keys (rd_vla/deck.py) and works them out with no deck plugged in too."""
+        t = B.teleop_state() if B else {"running": False}
+        return {"running": bool(t.get("running")), "known": "deck_on" in t, "configured": t.get("deck_on") is not None,
+                "connected": bool(t.get("deck")), "on": t.get("deck_on"), "layout": t.get("deck_layout") or "",
+                "keys": t.get("deck_keys") or [], "policy_running": bool(t.get("policy_running"))}
+
+    @app.post("/api/deck")
+    def api_deck_set(body: dict = Body(...)):
+        """{on}: the whole deck on or off. Off, every key is dark and does nothing (HALT too). Kept across restarts."""
+        if not B:
+            raise HTTPException(503, "no ROS")
+        t = B.teleop_state()
+        if not t.get("running"):
+            raise HTTPException(409, "the teleop is not running, and it is what drives the deck (Services tab: rd_vla)")
+        if t.get("deck_on") is None:
+            raise HTTPException(409, "the teleop has to be restarted once before this switch works (Services tab: rd_vla)" if "deck_on" not in t
+                                else "this teleop runs without a Stream Deck")
+        if "on" not in body:
+            raise HTTPException(400, "on: true or false")
+        B.teleop_cmd("deck", {"on": bool(body["on"])})
+        return {"ok": True, "on": bool(body["on"])}
+
     @app.get("/api/teleop/config")
     def api_teleop_config():
         """What v1's robot page asks first: the mode, its API level, where the camera streams are."""

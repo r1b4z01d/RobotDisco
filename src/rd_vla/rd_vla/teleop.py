@@ -52,6 +52,8 @@ from .spacemouse import SpaceMouse
 AXIS_MAP = {"x": ("x", -1), "y": ("y", 1), "z": ("z", -1), "roll": ("yaw", -1), "pitch": ("roll", 1), "yaw": ("pitch", -1)}
 AXES = ("x", "y", "z", "roll", "pitch", "yaw")
 AFTER_SAVE = ("stay_same", "stay_open", "home_same", "home_open")
+RUN_STATUS = "/run_policy/_action/status"      # the policy runner's action: a run under way has the arm
+RUN_LONGEST_S = 1200.0                         # a run is capped at 900 s; a status older than this is a dead runner's
 # The calibration's six steps (v1 teleop/sm_calibrate.py): the gesture the operator wants to mean each motion of the
 # gripper, and the base-frame axis and sign that motion is. The operator stands behind the robot's arm looking the
 # way it reaches: their right is the base frame's -x, away from them is -y, and what they call the gripper's roll
@@ -264,6 +266,17 @@ class Teleop(Node):
         self._ticks: list = []
         self.create_timer(1.0 / float(p("fps")), self.tick, callback_group=self.cb)
         self.create_timer(0.2, self.publish_state, callback_group=self.cb)
+        # A policy run has the arm: the deck refuses the keys that would take it away (deck.py). Heard from the run's
+        # own action, latched, so a restart of this node in the middle of a run knows of it too.
+        self._run_active, self._run_since = False, 0.0
+        try:
+            from action_msgs.msg import GoalStatusArray
+            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+            self.create_subscription(GoalStatusArray, RUN_STATUS, self._on_run_status,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE),
+                                     callback_group=self.cb)
+        except Exception as e:  # noqa: BLE001  no action messages here: nothing is refused
+            self.get_logger().warning(f"policy runs are not watched ({e}): the deck refuses nothing during one")
         self.deck = None
         if bool(p("deck")) and not bool(p("debug_input")):
             from .deck import Deck, Remote
@@ -278,6 +291,23 @@ class Teleop(Node):
     @property
     def saving(self) -> bool:
         return self._unsaved > 0
+
+    def _on_run_status(self, m) -> None:
+        active = any(int(s.status) in (1, 2, 3) for s in m.status_list)      # accepted, executing, cancelling
+        if active and not self._run_active:
+            self._run_since = time.monotonic()
+        self._run_active = active
+
+    @property
+    def policy_running(self) -> bool:
+        """A policy run is under way. A runner that died in the middle of one leaves its last status behind for good,
+        so this says no once nobody publishes it any more, and after the longest a run can last."""
+        if not self._run_active or time.monotonic() - self._run_since > RUN_LONGEST_S:
+            return False
+        try:
+            return self.count_publishers(RUN_STATUS) > 0
+        except Exception:  # noqa: BLE001
+            return False
 
     @property
     def grasp(self) -> float:
@@ -299,14 +329,17 @@ class Teleop(Node):
         from rclpy.parameter import Parameter
         self.set_parameters([Parameter(name, Parameter.Type.STRING, value)])
         if remember:                               # the dataset and the task outlive a restart of this node
-            try:
-                f = self._session_file()
-                d = json.loads(f.read_text()) if f.is_file() else {}
-                d[name] = value
-                f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text(json.dumps(d))
-            except (OSError, ValueError):
-                pass
+            self._remember(name, value)
+
+    def _remember(self, name: str, value) -> None:
+        try:
+            f = self._session_file()
+            d = json.loads(f.read_text()) if f.is_file() else {}
+            d[name] = value
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(d))
+        except (OSError, ValueError):
+            pass
 
     def _calib_file(self) -> Path:
         return config.data_dir() / "outputs" / "sm_calib.json"
@@ -365,6 +398,8 @@ class Teleop(Node):
             return
         if d.get("after_save") in AFTER_SAVE:
             self._set("after_save", d["after_save"], remember=False)
+        if self.deck is not None and d.get("deck_on") is False:      # the Backdoor's switch, as it was left
+            self.deck.set_on(False)
         for name in ("dataset", "task", "operator"):
             if d.get(name) and not str(self.p(name)).strip():
                 self._set(name, str(d[name]), remember=False)
@@ -415,6 +450,14 @@ class Teleop(Node):
                 self.nudge(float(a.get("delta", 0.1)))
             elif name == "freedrive":
                 self.log(self.set_freedrive(not self.freedrive))
+            elif name == "deck":                        # the Backdoor's switch for the whole Stream Deck
+                if self.deck is None:
+                    self.log("Stream Deck: this teleop runs without one (its `deck` parameter is off)")
+                else:
+                    on = bool(a.get("on"))
+                    self.deck.set_on(on)
+                    self._remember("deck_on", on)
+                    self.log("Stream Deck on" if on else "Stream Deck off: its keys are dark and do nothing, HALT included")
             elif name == "recover_hand":
                 threading.Thread(target=self._recover_hand, daemon=True).start()
             elif name == "reconnect":
@@ -790,6 +833,9 @@ class Teleop(Node):
             "grasps": len(self.regrasp_ranges) + 1, "regrasp_open": self._regrasp_open is not None,
             "grasp": round(self.grasp, 3), "dataset": dataset, "task": str(self.p("task")),
             "freedrive": self.freedrive, "deck": bool(self.deck and self.deck.pad is not None),
+            # the Backdoor's Stream Deck section: the switch, which keys are up and what each shows (None / []: no deck here)
+            "deck_on": bool(self.deck.on) if self.deck else None, "deck_layout": self.deck.layout() if self.deck else "",
+            "deck_keys": self.deck.keys() if self.deck else [], "policy_running": self.policy_running,
             "pose": [round(float(v), 4) for v in self.pose] if (self.enabled or self.freedrive) and self.pose else [],
             "tick_hz": round(hz, 1), "last": self.last,
             "backend": "lerobot", "unsaved": self._unsaved, "message": self.message, "calib": self.calib, "after_save": str(self.p("after_save")), "operator": str(self.p("operator"))})))

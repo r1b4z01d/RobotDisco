@@ -18,6 +18,14 @@ what the pages' buttons do. With teleop on:
     row 3  10 ✊ close the hand   11..14  close finger 1..4    (held)
     after a save, for 30 s: row 3 is 1..5 stars for that episode
 
+While a policy run has the arm the keys that would take it away are refused and drawn dim (Bryan, 2026-12-06): TELEOP
+ON, HOME and switching freedrive on. On 2026-12-02 four such presses in the first seconds of a run left the arm in
+freedrive under it. HALT and the off key always work, and so does switching freedrive off.
+
+The Backdoor page's Stream Deck section has a switch for the whole deck and a picture of it. Off, every key is dark
+and does nothing (HALT and the off key too) until it is switched on again; the choice is kept by the node. The picture
+is `Deck.keys()`: what each key shows now, worked out with or without a deck plugged in.
+
 Fingers are numbered as they sit on the hand, thumb first: 1 thumb, 2 index, 3 middle, 4 pinky. The curl channels
 (the dataset's action columns) are in servo order: channel 0 is the index (servos 1-2), 1 the middle finger (3-4),
 2 the pinky (5-6), 3 the thumb (7-8) (checked on the hand, Bryan, 2026-11-20; rd_arm/hand_protocol.py), so the
@@ -41,6 +49,8 @@ RATING_SECONDS = 30.0
 EMOJI_FONT = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
 EMOJI_EXTRA = {"✊", "✋", "👍", "👎", "✅"}
 RED, WHITE, DARK = (225, 45, 45), (240, 240, 240), (25, 25, 25)
+BLACK, DIM = (0, 0, 0), (95, 95, 95)
+KEYS = 15
 
 
 class StreamDeckPad:
@@ -227,6 +237,7 @@ class Deck:
         self._tried = -1e9
         self._want_rating = False
         self._unavailable = False
+        self.on = True                      # the Backdoor's switch: off, the keys are dark and do nothing
         self._polling = threading.Lock()
         if pad is not None:
             self._attach()
@@ -263,6 +274,8 @@ class Deck:
     def _label(self, key: int, text: str, bg=DARK, fg=WHITE) -> None:
         if self._shown.get(key) != (text, bg, fg):
             self._shown[key] = (text, bg, fg)
+            if self.pad is None:                # no deck plugged in: the keys are still worked out, for the page's picture
+                return
             try:
                 self.pad.set_label(key, text, bg=bg, fg=fg)
             except Exception:  # noqa: BLE001  unplugged while drawing
@@ -272,6 +285,31 @@ class Deck:
         if self.pad is not None:
             self.pad.close()
             self.pad = None
+
+    # ---- the Backdoor's section: the switch and the picture
+    def set_on(self, on: bool) -> None:
+        """Off: every key is dark and does nothing (HALT and the off key too), and nothing stays held or armed."""
+        self.on = bool(on)
+        self.held.clear()
+        self._armed, self._verdict = (None, 0.0), (None, 0.0)
+        self._want_rating, self.rating_until = False, 0.0
+        self._was_idle = None
+
+    def layout(self) -> str:
+        """Which set of keys is up: off | remote | rating | teleop."""
+        return "off" if not self.on else "remote" if self.idle() else "rating" if self.rating_until else "teleop"
+
+    def keys(self) -> list:
+        """What each key shows now, row by row from the top left: [{text, bg, fg}] (colours as r, g, b)."""
+        shown = dict(self._shown)
+        return [{"text": t, "bg": list(bg), "fg": list(fg)} for t, bg, fg in (shown.get(k, ("", BLACK, WHITE)) for k in range(KEYS))]
+
+    def _run(self) -> bool:
+        """A policy run has the arm (the node's policy_running)."""
+        return bool(getattr(self.t, "policy_running", False))
+
+    def _refuse(self, what: str) -> None:
+        self.t.log(f"deck: {what} refused: a policy run has the arm (Stop or HALT ends it)")
 
     # ---- the keys
     def enter_rating(self) -> None:
@@ -292,7 +330,10 @@ class Deck:
                 self._verdict = (None, 0.0)
             return
         if key == 0:
-            self.t.command("enable", {"on": True})
+            if self._run():
+                self._refuse("TELEOP ON")
+            else:
+                self.t.command("enable", {"on": True})
         elif key == 1:
             r.muted = not r.muted
             r.send("speaker muted" if r.muted else "speaker on", "/api/volume", {"muted": r.muted})
@@ -323,7 +364,10 @@ class Deck:
 
     def _render_idle(self) -> None:
         r, now = self.remote, self.clock()
-        self._label(0, "TELEOP\nON", bg=(25, 90, 40))
+        if self._run():                              # refused while the run has the arm
+            self._label(0, "POLICY\nRUN", bg=DARK, fg=DIM)
+        else:
+            self._label(0, "TELEOP\nON", bg=(25, 90, 40))
         self._label(1, "🔇" if r.muted else "🔊", bg=(120, 30, 30) if r.muted else DARK)
         vol = "—" if r.volume is None else f"{int(r.volume)}"
         self._label(2, f"VOL −\n{vol}")
@@ -387,10 +431,15 @@ class Deck:
             if t.recording:
                 self.save_flash_until = self.clock() + 1.5
                 t.command("save")
+            elif self._run():
+                self._refuse("HOME")
             else:
                 t.command("home")
         elif key == 2:
-            t.command("discard" if t.recording else "freedrive")
+            if not t.recording and not t.freedrive and self._run():       # off is always allowed
+                self._refuse("FREEDRIVE")
+            else:
+                t.command("discard" if t.recording else "freedrive")
         elif key == 3:
             t.command("reconnect")
         elif key == 4:
@@ -412,14 +461,20 @@ class Deck:
     def _poll(self) -> None:
         if self.pad is None:
             self._open()
-            if self.pad is None:
-                return
+        if self.remote is not None:
+            self.remote.start()                         # also with no deck: the picture on the page shows the same keys
         while True:
             try:
                 key, down = self.events.get_nowait()
             except queue.Empty:
                 break
-            self._press(key, down)
+            if self.on:
+                self._press(key, down)
+        if not self.on:                                 # switched off: dark, and a key held across the switch lets go
+            self.held.clear()
+            for key in range(KEYS):
+                self._label(key, "", bg=BLACK)
+            return
         t = self.t
         close_rate, open_rate = float(t.p("grasp_close_rate")), float(t.p("grasp_open_rate"))
         scale = 0.1 * float(t.p("fps"))                 # the rates are per teleop tick; this runs every 0.1 s
@@ -455,9 +510,10 @@ class Deck:
             self._label(1, "💾", bg=((20, 170, 20) if blink else (0, 55, 0)) if now < self.save_flash_until else DARK)
             self._label(2, "🗑")
         else:
+            run = self._run()                           # HOME and freedrive-on are refused while a policy run has the arm
             self._label(0, "●", fg=RED)
-            self._label(1, "⌂", bg=(150, 112, 22))
-            self._label(2, "🆓", bg=(30, 90, 175) if t.freedrive else (60, 60, 64))
+            self._label(1, "⌂", bg=DARK if run else (150, 112, 22), fg=DIM if run else WHITE)
+            self._label(2, "🆓", bg=(30, 90, 175) if t.freedrive else DARK if run else (60, 60, 64))
         self._label(4, "✖", bg=(90, 20, 20) if (t.enabled or t.freedrive) else DARK, fg=WHITE if (t.enabled or t.freedrive) else RED)
         for i, key in enumerate(RATING_KEYS):
             if self.rating_until:

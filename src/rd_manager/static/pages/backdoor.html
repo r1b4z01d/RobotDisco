@@ -48,6 +48,14 @@
   table.expr button.pic { min-width: 0; padding: 2px; background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; display: block; margin: auto; }
   table.expr button.pic:hover { border-color: #4f8cff; } table.expr button.pic:active { transform: scale(0.94); } table.expr button.pic.primary { border-color: #4f8cff; background: #1c2a44; } table.expr .nm { min-width: 110px; text-align: center; } table.expr button { min-width: 34px; }
   #door-form td { padding: 4px 12px 4px 0; } #door-form input[type=number] { width: 80px; }
+  /* the Stream Deck's picture: its fifteen keys as the deck shows them now. A picture only: the keys are pressed on the deck */
+  .deck { display: grid; grid-template-columns: repeat(5, 86px); gap: 12px; padding: 16px; margin: 10px 0 6px; width: max-content; max-width: 100%; box-sizing: border-box;
+          background: #0a0b0d; border: 1px solid #2a2e36; border-radius: 16px; }
+  .deck .key { width: 86px; height: 86px; border-radius: 11px; border: 1px solid #23262d; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+               text-align: center; white-space: pre-line; text-transform: none; font-weight: 700; font-size: 15px; line-height: 1.15; overflow: hidden; user-select: none; }
+  .deck .key.big { font-size: 36px; } .deck .key.emoji { font-size: 44px; font-weight: 400; font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; }
+  .deck.unplugged { opacity: .62; }
+  @media (max-width: 700px) { .deck { grid-template-columns: repeat(5, 58px); gap: 8px; padding: 10px; } .deck .key { width: 58px; height: 58px; font-size: 11px; } .deck .key.big { font-size: 24px; } .deck .key.emoji { font-size: 30px; } }
 </style>
 <link rel="stylesheet" href="/static/hand.css?v=1"><link rel="stylesheet" href="/static/touch.css?v=1"><script src="/static/halt.js?v=1"></script></head>
 <body><main>
@@ -61,6 +69,7 @@
   <a href="#hand">Hand</a>
   <a href="#home">Home Assistant</a>
   <a href="#odometry">Odometry</a>
+  <a href="#deck">Stream Deck</a>
   <a href="#arm">UR5e</a>
   <a href="#wled">WLED</a>
   <button class="danger own-halt" onclick="post('/api/halt', {})" title="cancels driving, the policy run, a wave and the arm stream (the same HALT as in Evaluation): here whatever section is open">HALT</button>
@@ -173,6 +182,12 @@
     <span id="odo-phase" class="mono muted"></span>
   </div>
   <pre id="odo-lines" class="mono" style="max-height:220px;white-space:pre-wrap"></pre>
+</div>
+<div class="card" id="sec-deck">
+  <div class="row"><b>Stream Deck</b> <span id="deck-state" class="mono muted">…</span>
+    <label class="tog" style="margin-left:auto" title="The whole Stream Deck, for everything that uses it. Off: every key is dark and does nothing, HALT and the teleop keys included, until it is switched on again. Kept across restarts."><input type="checkbox" id="deck-on" onchange="deckSet(this)" disabled><span>Enabled</span></label></div>
+  <div class="deck" id="deck-keys" role="img" aria-label="the Stream Deck's keys as they are now"></div>
+  <div class="row"><span id="deck-note" class="muted"></span></div>
 </div>
 <div class="card" id="sec-home">
   <div class="row"><b>Home Assistant</b> <span id="ha-state" class="mono muted">…</span></div>
@@ -294,7 +309,7 @@ function exprRow(group, r) {
     : group === "panels" ? (r.thumb ? `<img src="/api/panels/expressions/${r.name}.png?scale=2" alt="">` : `<span class="glyph mono">.ılılı.</span>`)
     : `<span class="glyph">${r.glyph || "👋"}</span>`;
   // the description shows on hovering the row; a click on the picture plays it
-  const about = [r.what, r.auto ? "By itself: " + r.auto : "", r.toggle ? "Click the picture: on / off" : group === "tail" ? "Click the picture: the arm moves" : "Click the picture to play it", r.enabled == null ? "" : "Click the name: by itself, on / off (underlined: on)"].filter(Boolean).join(". ");
+  const about = [r.what, r.auto ? "By itself: " + r.auto : "", r.toggle ? "Click the picture: on / off" : group === "tail" ? "Click the picture: the arm moves (it asks first)" : "Click the picture to play it", r.enabled == null ? "" : "Click the name: by itself, on / off (underlined: on)"].filter(Boolean).join(". ");
   // the name is the switch for what it does by itself: click it, and it is underlined while that is on (no box to
   // see: label.tog). The ones that go with music are one choice, so theirs is a radio button underneath
   const nm = r.enabled == null ? r.label : `<label class="tog"><input type="${r.radio ? "radio" : "checkbox"}"${r.radio ? ` name="expr-radio-${r.radio}"` : ""} id="expr-on-${group}-${r.name}"${r.enabled ? " checked" : ""} onchange="exprEnable('${group}', '${r.name}', this)" aria-label="${r.label || r.name}: does it by itself"><span>${r.label}</span></label>`;
@@ -344,6 +359,8 @@ async function exprEnable(group, name, box) {
   if (!d || !d.ok || box.type === "radio") exprLoad();      // a radio button: the other two of its group follow
 }
 async function exprTrigger(group, name, btn) {
+  // a Tail picture moves the arm: asked first, so a stray click does nothing (Bryan, 2026-12-06)
+  if (group === "tail" && !confirm(`Run “${(btn.closest("tr").querySelector(".nm").textContent || name).trim()}”? The arm will move.`)) return;
   const d = await post("/api/expressions/trigger", { group, name });
   if (d && d.on != null) btn.classList.toggle("primary", !!d.on);
   setTimeout(exprLoad, 300);
@@ -490,6 +507,45 @@ function wledSlide(el, key, done) {
 }
 setInterval(wledLoad, 3000);
 
+// ---- Stream Deck: one switch for the whole deck, and a picture of its keys as they are now (/api/deck). The picture is
+// only that: a key is pressed on the deck itself, so that nothing here can switch teleop on or send the robot off.
+const DECK_SETS = { off: "Switched Off", remote: "Robot Remote", rating: "Rating The Last Take", teleop: "Teleop Keys" };
+const deckRgb = (c) => `rgb(${(c || [0, 0, 0]).join(",")})`;
+function deckShow(d) {
+  const st = $("deck-state"), box = $("deck-on"), keys = $("deck-keys");
+  const ready = d.running && d.configured;
+  box.disabled = !ready;
+  if (document.activeElement !== box) box.checked = !!d.on;
+  st.className = "mono " + (ready && d.connected && d.on ? "ok" : ready ? "muted" : "warn");
+  st.textContent = !d.running ? "the teleop is not running, and it is what drives the deck (Services tab: rd_vla)"
+    : !d.known ? "the teleop has to be restarted once before this section works (Services tab: rd_vla)"
+    : !d.configured ? "this teleop runs without a Stream Deck"
+    : [d.connected ? "plugged in" : "not plugged in", DECK_SETS[d.layout] || d.layout, d.policy_running ? "a policy run has the arm" : ""].filter(Boolean).join(" · ");
+  keys.hidden = !ready;
+  keys.classList.toggle("unplugged", ready && !d.connected);
+  const list = d.keys || [];
+  if (keys.children.length !== list.length) keys.replaceChildren(...list.map(() => { const k = document.createElement("div"); k.className = "key"; return k; }));
+  list.forEach((k, i) => {
+    const el = keys.children[i], text = k.text || "";
+    const emoji = /^(\p{Extended_Pictographic}|\uFE0F)+$/u.test(text) && !/^[●⌂⟳✖]+$/.test(text);
+    if (el.textContent !== text) el.textContent = text;
+    el.className = "key" + (emoji ? " emoji" : [...text].length <= 2 && !text.includes("\n") ? " big" : "");
+    el.style.background = deckRgb(k.bg); el.style.color = deckRgb(k.fg);
+  });
+  $("deck-note").textContent = !ready ? "" : (d.connected ? "" : "No deck is plugged in: this is what its keys would show. ")
+    + (d.on ? "A picture of the deck: the keys are pressed on the deck itself." : "Off: every key is dark and does nothing, HALT included.");
+}
+async function deckLoad() {
+  if ($("sec-deck").hidden || document.visibilityState !== "visible") return;        // only while the section is up
+  try { deckShow(await (await fetch("/api/deck")).json()); } catch (e) { $("deck-state").textContent = "the manager is not answering"; $("deck-state").className = "mono warn"; }
+}
+async function deckSet(box) {
+  await post("/api/deck", { on: box.checked });
+  box.blur();
+  setTimeout(deckLoad, 400);
+}
+setInterval(deckLoad, 500);
+
 // The menu: one section at a time. /backdoor/#hand opens the hand; with no name in the address, the one last opened.
 const SECTIONS = [...document.querySelectorAll('#menu a')].map((a) => a.getAttribute('href').slice(1));
 function showSection(name) {
@@ -498,6 +554,7 @@ function showSection(name) {
   for (const a of document.querySelectorAll('#menu a')) a.classList.toggle('on', a.getAttribute('href') === '#' + name);
   try { localStorage.setItem('backdoor.section', name); } catch (e) { /* storage blocked */ }
   if (name === 'wled') wledLoad();
+  if (name === 'deck') deckLoad();
 }
 function sectionWanted() {
   let last = '';

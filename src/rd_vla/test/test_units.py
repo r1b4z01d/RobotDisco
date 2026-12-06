@@ -610,6 +610,90 @@ def test_stream_deck_is_the_robots_remote_while_teleop_is_off():
     assert pad.labels[0] == "TELEOP\nON"
 
 
+def _remote_deck():
+    from rd_vla.deck import Deck, Remote
+    sent = []
+
+    def fetch(path, body=None, timeout=4.0):
+        return {"/api/volume": {"volume": 50, "muted": False}, "/api/voice": {"mic_muted": False}, "/api/music": {"state": "stopped"},
+                "/api/evals/latest": {}, "/api/landmarks": {"map": "home", "landmarks": [{"id": "sofa", "name": "Sofa", "map": "home"}]}}[path]
+    r = Remote("http://x", log=lambda s: None, fetch=fetch)
+    r.start = lambda: None
+    r.send = lambda what, path, body: sent.append((path, body))
+    r.refresh()
+    return Deck, r, sent
+
+
+def test_stream_deck_refuses_the_arm_keys_while_a_policy_run_has_the_arm():
+    """TELEOP ON, HOME and freedrive-on are refused and drawn dim during a run (2026-12-02: four presses in a run's
+    first seconds left the arm in freedrive under it). HALT, the off key and freedrive-off always work."""
+    Deck, r, sent = _remote_deck()
+    now = [100.0]
+    t, pad = _FakeTeleop(), _FakePad()
+    d = Deck(t, pad=pad, clock=lambda: now[0], remote=r)
+
+    def press(key):
+        pad.cb(key, True); pad.cb(key, False); d.poll()
+    t.policy_running = True
+    d.poll()
+    assert pad.labels[0] == "POLICY\nRUN" and pad.labels[4] == "HALT"
+    press(0)
+    assert t.commands == [] and "TELEOP ON refused" in t.logs[-1]
+    press(4)
+    assert sent[-1] == ("/api/halt", {})                 # HALT is never refused
+    t.enabled = True; d.poll()                           # teleop was already on when the run began: its keys
+    press(1); press(2)
+    assert t.commands == [] and "FREEDRIVE refused" in t.logs[-1] and "HOME refused" in t.logs[-2]
+    press(4)
+    assert t.commands == ["quit"]                        # the off key
+    t.commands.clear(); t.freedrive = True
+    press(2)
+    assert t.commands == ["freedrive"]                   # freedrive off is always allowed
+    t.commands.clear(); t.freedrive = False; t.policy_running = False
+    press(1); press(2)
+    assert t.commands == ["home", "freedrive"]           # the run is over: as before
+    t.enabled = False; d.poll()
+    assert pad.labels[0] == "TELEOP\nON"
+    press(0)
+    assert t.commands[-1] == "enable"
+
+
+def test_stream_deck_switched_off_is_dark_and_dead_and_the_page_gets_its_picture():
+    """The Backdoor's switch: off, every key is dark and does nothing, HALT included, and a held finger key lets go.
+    keys() is the page's picture of the deck: the same fifteen labels, also with no deck plugged in."""
+    Deck, r, sent = _remote_deck()
+    now = [100.0]
+    t, pad = _FakeTeleop(), _FakePad()
+    d = Deck(t, pad=pad, clock=lambda: now[0], remote=r)
+    d.poll()
+    keys = d.keys()
+    assert len(keys) == 15 and keys[0]["text"] == "TELEOP\nON" and keys[4] == {"text": "HALT", "bg": [190, 25, 25], "fg": [240, 240, 240]}
+    assert keys[6]["text"] == "Sofa" and d.layout() == "remote"
+    t.enabled = True; d.poll()
+    assert d.layout() == "teleop"
+    pad.cb(11, True); d.poll()
+    assert t.nudges                                       # a finger key is held...
+    d.set_on(False); t.nudges.clear(); d.poll(); d.poll()
+    assert t.nudges == [] and d.layout() == "off"          # ...and lets go with the switch
+    assert all(pad.labels[k] == "" for k in range(15)) and all(k["text"] == "" and k["bg"] == [0, 0, 0] for k in d.keys())
+    t.enabled = False
+    for key in (0, 4, 6, 13):
+        pad.cb(key, True); pad.cb(key, False); d.poll()
+    assert t.commands == [] and sent == []                # nothing: TELEOP ON, HALT, a landmark, the music
+    d.set_on(True); d.poll()
+    assert pad.labels[0] == "TELEOP\nON" and pad.labels[4] == "HALT"
+    pad.cb(4, True); pad.cb(4, False); d.poll()
+    assert sent == [("/api/halt", {})]                    # the presses made while it was off were dropped, not kept
+    # no deck plugged in: nothing to draw on, and the picture is the same
+    t2 = _FakeTeleop()
+    d2 = Deck(t2, clock=lambda: now[0], remote=r)
+    d2._unavailable = True                                # (no device is looked for in the test)
+    d2.poll()
+    assert d2.pad is None and d2.keys()[0]["text"] == "TELEOP\nON" and d2.keys()[4]["text"] == "HALT"
+    t2.enabled = True; d2.poll()
+    assert d2.keys()[0]["text"] == "●" and d2.keys()[10]["text"] == "✊"
+
+
 def test_puck_calibration_picks_the_axis_that_moved():
     from rd_vla.teleop import AXES, CALIBRATION, dominant
     assert sorted(a for a, _, _ in CALIBRATION) == sorted(AXES) and all(w in (1, -1) for _, w, _ in CALIBRATION)

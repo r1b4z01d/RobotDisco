@@ -3,6 +3,7 @@ the Panels tab against a fake WLED (its JSON API and its live pixel WebSocket on
 import asyncio
 import http
 import json
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -115,7 +116,7 @@ def test_odometry_check_without_ros(client):
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 9
+    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 10
     names = re.findall(r'<a href="#[a-z]+">([^<]+)</a>', page)
     assert names == sorted(names, key=str.lower)                               # the menu is in alphabetical order
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
@@ -454,6 +455,33 @@ def test_debug_threads(client):
     assert all({"name", "cpu_s", "stack"} <= set(t) for t in d["threads"]) and any(t["stack"] for t in d["threads"])
     cpu = [t["cpu_s"] for t in d["threads"] if t["cpu_s"] is not None]
     assert cpu == sorted(cpu, reverse=True)
+
+
+def test_stream_deck_section_is_a_switch_and_a_picture(client):
+    """The Backdoor's Stream Deck section (Bryan, 2026-12-06): one switch for the whole deck and a picture of its keys.
+    The picture cannot press a key: a click on it must never switch teleop on or send the robot to a landmark."""
+    page = client.get("/static/pages/backdoor.html").text
+    menu = page.split('<nav id="menu">')[1].split("</nav>")[0]
+    names = re.findall(r'<a href="#\w+">([^<]+)</a>', menu)
+    assert "Stream Deck" in names and names == sorted(names, key=str.lower)                # the menu stays alphabetical
+    sec = page.split('id="sec-deck"')[1].split('<div class="card"')[0]
+    assert 'id="deck-on"' in sec and 'id="deck-keys"' in sec and "onclick" not in sec       # no key of the picture does anything
+    script = page.split("// ---- Stream Deck")[1].split("// The menu")[0]
+    assert '"/api/deck"' in script and "onclick" not in script and "addEventListener" not in script
+    assert [m for m in re.findall(r'post\("([^"]+)"', script)] == ["/api/deck"]              # the one thing it sends: the switch
+    d = client.get("/api/deck").json()
+    assert d == {"running": False, "known": False, "configured": False, "connected": False, "on": None, "layout": "", "keys": [], "policy_running": False}
+    assert client.post("/api/deck", json={"on": False}).status_code == 503                 # no ROS in this test
+
+
+def test_a_tail_gesture_asks_before_the_arm_moves(client):
+    """A click on a Tail picture moved the arm with nothing in between: it asks first (Bryan, 2026-12-06). The face's
+    and the panels' pictures play at once as before, and the gestures the robot makes by itself are not asked about."""
+    page = client.get("/static/pages/backdoor.html").text
+    fn = page.split("async function exprTrigger(")[1].split("\n}")[0]
+    assert fn.index('group === "tail" && !confirm(') < fn.index('post("/api/expressions/trigger"')
+    assert "return;" in fn.split("confirm(")[1].split("\n")[0]
+    assert fn.count("confirm(") == 1
 
 
 def test_recover_hand_is_on_the_hand_page(client):
