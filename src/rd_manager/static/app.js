@@ -1773,19 +1773,21 @@ async function battRefresh() {
   s.className = "mono hdr-batt " + (pct == null ? "muted" : pct <= 10 ? "bad" : pct <= 25 ? "warn" : "muted");
 }
 battRefresh(); setInterval(battRefresh, 5000);
-// ---- GPS (header, every tab): rd_gps -> /gps/state -> /api/gps. The kind of fix, the satellites it uses and how far
-// off the receiver thinks it is. Never the position: the header is in every screenshot.
+// ---- GPS (header): rd_gps -> /gps/state -> /api/gps. The kind of fix, the satellites it uses and how far off the
+// receiver thinks it is. Never the position: the header is in every screenshot. Shown only when the fix is good
+// enough to mean something (outdoors, within GPS_USEFUL_M): indoors "±100 m" told nobody anything, and the health
+// list beside it has the GPS line at all times.
+const GPS_USEFUL_M = 10;
 async function gpsRefresh() {
   if (document.visibilityState !== "visible") return;
   const s = $("#hdr-gps");
   let g; try { g = await api("/api/gps"); } catch (e) { return; }
-  if (!g || g.error) { s.hidden = true; return; }                       // no GPS unit: no chip at all
-  s.hidden = false;
-  if (!g.receiver) { s.textContent = "🛰 no receiver"; s.className = "mono muted hdr-batt"; s.title = "the GPS receiver is not answering (unplugged?)"; return; }
-  const has = g.fix !== "none";
-  s.textContent = ["🛰", g.label, has ? `${g.satellites} sats` : `${g.visible} in view`, has && g.h_err != null ? `±${g.h_err < 1 ? g.h_err.toFixed(2) : g.h_err.toFixed(1)}m` : ""].filter(Boolean).join(" ");
-  s.title = has ? "GPS: the kind of fix, the satellites used and the receiver's own estimate of its horizontal error" : "GPS: no position yet (the antenna needs open sky)";
-  s.className = "mono hdr-batt " + (!has ? "warn" : "muted");
+  const useful = g && !g.error && g.receiver && g.fix !== "none" && g.h_err != null && g.h_err <= GPS_USEFUL_M;
+  s.hidden = !useful;
+  if (!useful) return;
+  s.textContent = ["🛰", g.label, `${g.satellites} sats`, `±${g.h_err < 1 ? g.h_err.toFixed(2) : g.h_err.toFixed(1)}m`].filter(Boolean).join(" ");
+  s.title = "GPS: the kind of fix, the satellites used and the receiver's own estimate of its horizontal error";
+  s.className = "mono hdr-batt muted";
 }
 gpsRefresh(); setInterval(gpsRefresh, 5000);
 

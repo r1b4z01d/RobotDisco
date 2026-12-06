@@ -476,6 +476,17 @@ def test_gps_without_ros(client):
     assert r["receiver"] is False and r["fix"] == "none" and r["error"] == "no ROS" and "lat" not in r
     page = client.get("/").text
     assert 'id="hdr-gps"' in page
+    assert "GPS_USEFUL_M" in client.get("/app.js").text          # the chip: only with a fix good enough to mean something
+
+
+def test_touch_sizes_on_every_page(client):
+    """On a touch screen every button is at least 44 px (rename and del were 20); with a mouse nothing changes. One
+    stylesheet, loaded by the console and by each page it embeds."""
+    css = client.get("/static/touch.css").text
+    assert "@media (pointer: coarse)" in css and "min-height: 44px" in css and ".btn.tiny" in css
+    assert css.count("@media") == 1 and css.index("@media") < css.index("min-height")          # nothing outside the touch rule
+    for path in ("/", "/live/3d", "/live/", "/backdoor/", "/teleop/", "/folks/"):
+        assert "/static/touch.css" in client.get(path).text, path
 
 
 def test_wled_section(client):

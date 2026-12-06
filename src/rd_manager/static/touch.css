@@ -1,0 +1,12 @@
+/* A finger, not a mouse: on a touch screen every button, tab, drop-down and switch is at least 44 px to hit (the
+   console's small "rename" and "del" were 20 px). With a mouse nothing changes: the tables stay dense.
+   Loaded by the console and by every page it embeds. */
+@media (pointer: coarse) {
+  button, .btn, .btn.tiny, .btn.icon, a.btn, select, summary, .nav-btn, .chip, input[type=color] { min-height: 44px; min-width: 44px; }
+  a.btn, .chip { display: inline-flex; align-items: center; justify-content: center; }
+  label:has(> input[type=checkbox]), label:has(> input[type=radio]) { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
+  input[type=checkbox], input[type=radio] { width: 22px; height: 22px; }
+  input[type=range] { min-height: 44px; }
+  input[type=text], input[type=number], input[type=search], input:not([type]) { min-height: 40px; }
+  .btn + .btn, button + button { margin-left: 6px; }          /* neighbours far enough apart not to hit the wrong one */
+}
