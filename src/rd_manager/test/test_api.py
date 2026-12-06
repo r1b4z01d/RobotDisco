@@ -615,7 +615,7 @@ def test_live_operator_view_and_presets(client):
     block = page[page.index("const PRESETS = {"):page.index("function presetMark")]
     named = set(re.findall(r'"([a-z0-9]+)"', block))
     assert named and named <= ids, named - ids                                     # every switch a preset names is on the page
-    assert "cb.click()" in page                                                    # pressed as a finger would: its own handler runs
+    assert "cb.click()" in page and '"map3d.preset"' in page                       # pressed as a finger would; the last one comes back
     status = page[page.index('const dbg = on("#l-debug")'):page.index('const st = $("#status")')]
     assert "not on the map yet" in status and "polyAlert" in status and "navStatus" in status   # what is the matter: always, in plain words
     for number in ("tf ${stats.tfHz", "${stats.fps} fps", "robot (${pose.x"):
@@ -654,7 +654,7 @@ def test_skills_view(client):
         assert f'data-view="{view}"' in index and f'id="view-{view}"' in index, view
     assert index.index('data-view="skills"') < index.index('data-view="datasets"')
     assert '"/api/skills"' in script and 'const VIEWS = ["skills",' in script
-    for said in ("judged by you", "scored by the run", "success with the deployed model", "no landmark task asks for it yet"):
+    for said in ("judged by you", "scored by the run", "success with the deployed model", "no landmark task asks for it yet", "attempts passed, over"):
         assert said in script, said
 
 

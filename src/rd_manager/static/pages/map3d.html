@@ -759,6 +759,7 @@ function presetMark() {                       // the preset whose switches all s
 function preset(name) {
   const p = PRESETS[name];
   for (const [names, want] of [[p.on, true], [p.off, false]]) for (const n of names) { const cb = $("#l-" + n); if (cb.checked !== want) cb.click(); }
+  try { localStorage.setItem("map3d.preset", name); } catch (e) { /* ignore */ }
   presetMark();
 }
 { const d = $("#l-debug");
@@ -836,6 +837,8 @@ function animate() {
   loadRoutes().catch(() => {});
   loop(pollTf, 66); loop(pollClouds, () => 1000 / Math.max(1, parseFloat($("#cloudhz").value) || 1)); loop(pollNav, 500); loop(pollCostmaps, 1000); loop(pollTags, 1000);
   applyVisibility(); animate();
+  // the preset last pressed is put back when the page opens (the switches themselves are not remembered)
+  try { const last = localStorage.getItem("map3d.preset"); if (PRESETS[last]) preset(last); } catch (e) { /* no storage */ }
   // the face and the panels on the robot: remembered per browser, off while the page is not on screen
   for (const [id, key, set] of [["#l-face", "map3d.face", (v) => setFacePanel(v, { url: "/cam/face.mjpg" })], ["#l-panels", "map3d.panels", setLedPanels]]) {
     const cb = $(id);

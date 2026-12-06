@@ -912,7 +912,9 @@ const SKILL_STAGE = { "in use": ["ok", "in use"], trained: ["", "trained, not as
 function skillRateText(r) {
   if (!r) return "not run yet";
   const who = r.judged === r.runs ? "all judged by you" : r.judged ? `${r.judged} judged by you, ${r.self_scored} scored by the run itself` : "scored by the runs themselves, none judged by you";
-  return `${r.successes} of ${r.episodes} ${r.episodes === 1 ? "run" : "runs"} passed · ${who}`;
+  // a run is one attempt, but an eval entered by hand can hold many: then the count is attempts, over so many runs
+  const what = r.episodes === r.runs ? `${r.successes} of ${r.runs} ${r.runs === 1 ? "run" : "runs"} passed` : `${r.successes} of ${r.episodes} attempts passed, over ${r.runs} ${r.runs === 1 ? "run" : "runs"}`;
+  return `${what} · ${who}`;
 }
 function skillOpenEvals(modelName) {
   showView("evals");
@@ -923,7 +925,7 @@ function skillCard(s) {
   const r = s.rate, level = !r ? "off" : r.pct >= 80 ? "ok" : r.pct >= 50 ? "warn" : "bad";
   const [stageCls, stageText] = SKILL_STAGE[s.stage] || ["", s.stage];
   const dep = s.deployed;
-  const marks = el("div", { class: "skill-marks", title: "the last runs, oldest first: filled = passed, hollow = failed; a ring = judged by you" },
+  const marks = el("div", { class: "skill-marks", title: "the last runs, oldest first: filled = passed, hollow = failed, amber = some of its attempts; a ring = judged by you" },
     ...s.history.map((h) => el("span", { class: "mark " + (h.successes >= h.episodes ? "pass" : h.successes ? "part" : "fail") + (h.judged ? " judged" : ""),
       title: `${h.name}\n${fmtDate(h.created)} · ${h.model || "no model recorded"} · ${h.successes}/${h.episodes}` + (h.judged ? " · your verdict" : " · scored by the run") })));
   return el("div", { class: "card skill-card" },
@@ -946,7 +948,7 @@ function skillCard(s) {
       s.models.length ? el("div", { class: "skill-models" }, ...s.models.map((m) => el("div", {},
           el("a", { href: "#evals", title: "this model's runs", onclick: (ev) => { ev.preventDefault(); skillOpenEvals(m.name); } }, m.name),
           m.deployed ? el("span", { class: "tag ok", style: "margin-left:6px" }, "deployed") : null,
-          el("span", { class: "mono muted", style: "margin-left:8px" }, m.rate ? `${m.rate.successes}/${m.rate.episodes} passed (${m.rate.pct}%)` : "not run"),
+          el("span", { class: "mono muted", style: "margin-left:8px", title: m.rate ? `${m.rate.episodes} attempts over ${m.rate.runs} runs` : "" }, m.rate ? `${m.rate.successes}/${m.rate.episodes} passed (${m.rate.pct}%)` : "not run"),
           m.status && m.status !== "done" ? el("span", { class: "tag warn", style: "margin-left:6px" }, m.status) : null)))
         : el("span", { class: "muted" }, "none trained on its data")));
 }

@@ -490,12 +490,12 @@ def test_skills_tie_data_models_runs_and_the_spoken_task():
                                                                     "episodes": 1, "successes": 1 if ok else 0, "judged": judged or None}
     evals = [run(1, "picks_smolvla", True), run(2, "picks_smolvla", False, True), run(3, "picks_smolvla", True, True), run(4, "picks_groot", False),
              run(5, "old_model", True, task="pickup tigger"), {"name": "r6", "created": 200.0, "task": None, "model": "x", "episodes": 1, "successes": 1}]
-    landmarks = [{"id": "left-bookshelf", "name": "Left Bookshelf", "tasks": [{"name": "pickup tigger", "model": "picks_smolvla", "task": "Pickup tigger"}]}, {"id": "door", "name": "Door"}]
+    landmarks = [{"id": "shelf", "name": "Shelf", "tasks": [{"name": "pickup tigger", "model": "picks_smolvla", "task": "Pickup tigger"}]}, {"id": "door", "name": "Door"}]
     out = build(datasets, models, evals, landmarks, served="/mnt/data/outputs/train/picks_smolvla/checkpoints/020000/pretrained_model")
     assert out["evals_without_task"] == 1 and [s["key"] for s in out["skills"]] == ["pickup tigger", "place tigger in the banana bed"]       # in use first
     s = out["skills"][0]
     assert s["name"] == "pickup tigger" and s["stage"] == "in use" and s["episodes"] == 40 and s["runs"] == 5
-    assert s["deployed"] == {"model": "picks_smolvla", "landmark": "Left Bookshelf", "serving_now": True}
+    assert s["deployed"] == {"model": "picks_smolvla", "landmark": "Shelf", "serving_now": True}
     assert s["rate"] == {"successes": 2, "episodes": 3, "pct": 67, "runs": 3, "judged": 2, "self_scored": 1, "of": "deployed"}       # the deployed model's runs only
     assert [h["name"] for h in s["history"]] == ["run1", "run2", "run3"] and s["history"][1]["judged"] is True
     by = {m["name"]: m for m in s["models"]}
