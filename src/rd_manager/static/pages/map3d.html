@@ -40,6 +40,10 @@
   /* floating tool bar inside the 3D viewport (orbit / nav goal / initial pose; cone in the simulator) */
   #toolbar { position: absolute; right: 10px; top: 8px; z-index: 2; display: flex; gap: 6px; padding: 4px; background: rgba(0,0,0,.6); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(4px); }
   #toolbar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #presets { justify-content: flex-start; gap: 6px; margin: 2px 0 8px; }
+  #presets button { padding: 3px 10px; font-size: 12px; }
+  #presets button.on { border-color: var(--ok); color: var(--fg); box-shadow: inset 0 -2px 0 var(--ok); }
+  #status:empty { display: none; }
   #side button.halt { margin-top: auto; width: 100%; padding: 12px; font-size: 16px; font-weight: 700; letter-spacing: .08em; }
   .in-console #t-halt { display: none; }       /* inside the console the header has the one HALT (static/halt.js) */
   #side button.halt.halted { background: var(--ok); border-color: var(--ok); color: #fff; }
@@ -73,6 +77,12 @@
 <div id="app">
   <div id="side">
     <h2>3D</h2>
+    <!-- three sets of the layers below, for three jobs; each presses the switches it names, the rest stay as they are -->
+    <div class="row modes" id="presets" title="show the layers for a job: each switch below can still be set by hand">
+      <button data-preset="driving" title="driving: the map, the local costmap, the lidars, the plan and the goal, the stop and slowdown zones; no point cloud, no numbers">driving</button>
+      <button data-preset="mapping" title="mapping: the map as it grows, the grid, the lidars, the tags; no costmaps, plans or goal">mapping</button>
+      <button data-preset="debug" title="debug: every layer, and the numbers (point counts, TF and frame rates, the robot's pose) on the picture">debug</button>
+    </div>
     <section class="acc open" data-acc="scene">
     <h3 class="acc-head" role="button" tabindex="0" aria-expanded="true">Scene</h3>
     <div class="acc-body">
@@ -146,7 +156,7 @@
       <button id="cam-reset">reset</button><button id="cam-top">top-down</button><button id="cam-robot">look at robot</button>
     </div>
     <div class="row">
-      <label class="cb"><input type="checkbox" id="follow" checked> follow robot</label><span id="drive-panel" style="display:contents"></span>
+      <label class="cb"><input type="checkbox" id="follow" checked> follow robot</label><label class="cb" title="the numbers on the picture: the robot's pose, point counts, the model's links, TF and frame rates. Faults are shown either way"><input type="checkbox" id="l-debug"> debug numbers</label><span id="drive-panel" style="display:contents"></span>
     </div>
     <div id="out" class="mono"></div>
     <button id="t-halt" class="danger halt" title="STOP ALL MOTION: cancel the nav2 goal, zero velocity, stop the route runner and the VLA action / eval">HALT</button>
@@ -731,6 +741,31 @@ $("#routes").onchange = () => loadRoute($("#routes").value);
   d.addEventListener("toggle", () => { try { localStorage.setItem("map3d.velodyneSettings", d.open ? "open" : "closed"); } catch (e) { /* ignore */ } }); }
 for (const id of ["#l-map", "#l-grid", "#l-robot", "#l-frames", "#l-plan", "#l-localplan", "#l-goal", "#l-footprint", "#l-stop", "#l-slowdown", "#l-particles", "#l-apriltags", "#l-route", "#l-velodyne", "#l-s1", "#l-s2e"]) $(id).onchange = applyVisibility;
 $("#l-invert").onchange = setMapTexture;
+// ---- presets: three sets of layers for three jobs. A switch that has to change is pressed as a finger would press
+// it, so its own handler runs and what it remembers is remembered. What a preset does not name stays as it is (the
+// inverted map, the face and the panels on the robot, follow, the cameras).
+const PRESETS = {
+  driving: { on: ["map", "local", "s1", "s2e", "robot", "plan", "localplan", "goal", "footprint", "stop", "slowdown", "route"], off: ["grid", "global", "velodyne", "frames", "particles", "apriltags", "debug"] },
+  mapping: { on: ["map", "grid", "s1", "s2e", "robot", "footprint", "stop", "slowdown", "apriltags"], off: ["global", "local", "velodyne", "frames", "plan", "localplan", "goal", "particles", "route", "debug"] },
+  debug: { on: ["map", "grid", "global", "local", "velodyne", "s1", "s2e", "robot", "frames", "plan", "localplan", "goal", "footprint", "stop", "slowdown", "particles", "apriltags", "route", "debug"], off: [] },
+};
+function presetMark() {                       // the preset whose switches all stand as it sets them
+  for (const b of document.querySelectorAll("#presets button")) {
+    const p = PRESETS[b.dataset.preset];
+    b.classList.toggle("on", p.on.every((n) => $("#l-" + n).checked) && p.off.every((n) => !$("#l-" + n).checked));
+  }
+}
+function preset(name) {
+  const p = PRESETS[name];
+  for (const [names, want] of [[p.on, true], [p.off, false]]) for (const n of names) { const cb = $("#l-" + n); if (cb.checked !== want) cb.click(); }
+  presetMark();
+}
+{ const d = $("#l-debug");
+  try { d.checked = localStorage.getItem("map3d.debug") === "1"; } catch (e) { /* no storage */ }
+  d.addEventListener("change", () => { try { localStorage.setItem("map3d.debug", d.checked ? "1" : "0"); } catch (e) { /* ignore */ } }); }
+document.querySelectorAll("#presets button").forEach((b) => b.addEventListener("click", () => preset(b.dataset.preset)));
+document.querySelector("#side").addEventListener("change", presetMark);
+presetMark();
 $("#ptsize").onchange = () => { for (const p of Object.values(clouds)) p.material.size = parseFloat($("#ptsize").value) || 2; };
 $("#cam-reset").onclick = () => setView(pose ? robotPos.clone() : new THREE.Vector3(MAP ? MAP.origin[0] + MAP.width * MAP.resolution / 2 : 0, MAP ? MAP.origin[1] + MAP.height * MAP.resolution / 2 : 0, 0));
 $("#cam-top").onclick = () => setView(controls.target.clone(), camera.position.distanceTo(controls.target), 0.01, 90);
@@ -781,8 +816,16 @@ function animate() {
   if (robotModel) robotModel.visible = robotTarget.has && on("#l-robot");   // no live TF: no robot drawn (it was drawn where it used to be)
   controls.update(); renderer.render(scene, camera);
   stats.fN++; const now = performance.now(); if (now - stats.fT > 1000) { stats.fps = stats.fN; stats.fN = 0; stats.fT = now; }
-  $("#status").textContent = `${simBadge}${pose ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "no robot pose"} · ` +
-    Object.entries(stats.cloud).filter(([n]) => on(`#l-${n}`)).map(([n, v]) => `${({ s1: "front", s2e: "back" })[n] || n}: ${v}`).join(" · ") + ` · ${urdfState} · tf ${stats.tfHz.toFixed(0)} Hz · ${stats.fps} fps` + (polyAlert ? ` · ⚠ ${polyAlert}` : "") + (navStatus ? ` · ${navStatus}` : "");
+  // On the picture: what is the matter (no pose, a sensor with no data or no TF, a zone alert, what navigation is
+  // doing), always. The numbers (the pose, point counts, the model's links, TF and frame rates) only with "debug
+  // numbers" on: they told the person driving nothing.
+  const dbg = on("#l-debug"), clouds_ = Object.entries(stats.cloud).filter(([n]) => on(`#l-${n}`)).map(([n, v]) => [({ s1: "front", s2e: "back" })[n] || n, String(v)]);
+  // without a pose every sensor also lacks its place on the map: said once, in plain words, and per sensor only in debug
+  const bits = [simBadge.trim(), pose ? (dbg ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "") : (dbg ? "no robot pose" : "The robot is not on the map yet: set its place with Initial Pose"),
+    ...clouds_.filter(([, v]) => dbg || !(/ pts$/.test(v) || (!pose && /^no TF/.test(v)))).map(([n, v]) => `${n}: ${v}`),
+    dbg || !/^URDF: /.test(urdfState) ? urdfState : "", dbg ? `tf ${stats.tfHz.toFixed(0)} Hz` : "", dbg ? `${stats.fps} fps` : "",
+    polyAlert ? `⚠ ${polyAlert}` : "", navStatus || ""].filter(Boolean).join(" · ");
+  const st = $("#status"); if (st.textContent !== bits) st.textContent = bits;
 }
 
 (async () => {

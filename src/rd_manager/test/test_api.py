@@ -601,3 +601,23 @@ def test_destructive_actions_are_quiet(client):
     for f in ("halt.js", "touch.css"):                                          # stamped: an old stop script must not stay in a browser
         assert f"/static/{f}?v=1\"" not in index and f"/static/{f}?v=" in index, f
     assert '<summary title="more: forget this person">⋯</summary>' in folks and "This cannot be undone." in folks and 'b("Forget"' not in folks
+
+
+def test_live_operator_view_and_presets(client):
+    """Live's 3D view: the picture carries what is the matter, and the numbers (pose, point counts, links, TF and
+    frame rates) only with "debug numbers" on. Three presets press the layer switches for driving, mapping and
+    debugging; the switches themselves stay as they are (the underlined labels, Bryan 2026-11)."""
+    page = client.get("/live/3d").text
+    assert 'id="l-debug"' in page and "map3d.debug" in page
+    assert page.count("data-preset=") == 3 and all(f'data-preset="{p}"' in page for p in ("driving", "mapping", "debug"))
+    import re
+    ids = set(re.findall(r'id="l-([a-z0-9]+)"', page))
+    block = page[page.index("const PRESETS = {"):page.index("function presetMark")]
+    named = set(re.findall(r'"([a-z0-9]+)"', block))
+    assert named and named <= ids, named - ids                                     # every switch a preset names is on the page
+    assert "cb.click()" in page                                                    # pressed as a finger would: its own handler runs
+    status = page[page.index('const dbg = on("#l-debug")'):page.index('const st = $("#status")')]
+    assert "not on the map yet" in status and "polyAlert" in status and "navStatus" in status   # what is the matter: always, in plain words
+    for number in ("tf ${stats.tfHz", "${stats.fps} fps", "robot (${pose.x"):
+        assert "dbg ? `" + number in status or "(dbg ? `" + number in status, number          # numbers: only in debug
+    assert "border-bottom-color: var(--ok)" in page                              # the switches: still underlined labels
