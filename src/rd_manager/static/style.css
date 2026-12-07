@@ -58,10 +58,13 @@ nav.views-right { margin-right: 8px; }      /* the arm / data tabs sit right of 
 .nav-area .area-views { display: none; }
 .nav-area.open { border-color: var(--line); background: var(--panel); }
 .nav-area.open .area-views { display: inline-flex; gap: 2px; padding-right: 2px; }
-.nav-area.open .area-btn { color: var(--muted); padding-right: 6px; cursor: default; }
+/* the top row's own entries (Live, Places, Folks, Skills, Services) turn the accent colour when they are the one that
+   is up; white is kept for the view picked inside an area, so the two never read as the same thing (Bryan, 2026-12-06) */
+.nav-area.open .area-btn { color: var(--accent); font-weight: 600; padding-right: 6px; cursor: default; }
 .nav-area .nav-btn[hidden] { display: none; }
 @media (max-width: 1650px) { .area-btn { padding-left: 9px; padding-right: 9px; } }
 .nav-btn.active { color: var(--fg); background: var(--panel-2); border-color: var(--line); }
+.views > .nav-btn.active { color: var(--accent); font-weight: 600; }
 .view { flex: 1; display: flex; min-height: 0; width: 100%; }
 .view[hidden] { display: none; }
 

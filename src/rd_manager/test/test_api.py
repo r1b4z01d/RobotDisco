@@ -457,6 +457,14 @@ def test_debug_threads(client):
     assert cpu == sorted(cpu, reverse=True)
 
 
+def test_the_header_tells_the_area_that_is_up_from_the_view_picked_in_it(client):
+    """Bryan, 2026-12-06: Live, Places, Skills (and Folks, Services) change colour when selected, and not to white,
+    which is the colour of the view picked inside an area."""
+    css = client.get("/style.css").text
+    assert ".nav-area.open .area-btn { color: var(--accent);" in css and ".views > .nav-btn.active { color: var(--accent);" in css
+    assert ".nav-btn.active { color: var(--fg);" in css                                # the view inside an area stays white
+
+
 def test_outside_lays_a_street_map_or_an_aerial_picture_on_the_ground(client):
     """Live's Outside (Bryan, 2026-12-06: "in outside mode the map should load street / satellite view"). The tiles
     come through the console, asked for by offset, so the page still holds no coordinates; the map's credit is on
