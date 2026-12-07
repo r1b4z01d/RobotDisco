@@ -1755,6 +1755,15 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     if B:
         B.gps_map = gps_map
 
+    @app.get("/api/apriltags/picture/{tag_id}.svg")
+    def api_apriltag_picture(tag_id: int):
+        """What the tag with this number looks like (tag36h11), for the Anchors page: rd_manager/tag_art.py."""
+        from . import tag_art
+        try:
+            return Response(content=tag_art.svg(tag_id), media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=604800"})
+        except KeyError:
+            raise HTTPException(404, f"tag36h11 has no tag {tag_id}")
+
     @app.get("/api/gps/map")
     def api_gps_map():
         """The outdoor ground map: whether there is an anchor (the path's start, or a rough fix and how rough), its

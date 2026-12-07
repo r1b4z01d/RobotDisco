@@ -801,9 +801,12 @@ async function tagRefresh() {
   const ids = Object.keys(seen).sort((a, b) => a - b), steady = ids.filter((id) => !weak(id)), now_and_then = ids.filter(weak);
   $("#tag-status").textContent = `${taught.length} taught` + (steady.length ? ` · in view: ${steady.join(", ")}` : " · none in view")
     + (now_and_then.length ? ` · seen only now and then: ${now_and_then.join(", ")}` : "");
-  const card = (id, t) => el("div", { class: "card tag-card" },
-    el("span", { class: "tag-id" + (t && t.seen ? " seen" : "") }, `tag ${id}`),
-    t ? el("span", { class: "mono muted" }, `${t.x.toFixed(2)}, ${t.y.toFixed(2)} · ${t.z.toFixed(2)} m up · on a ${t.on}`) : el("span", { class: "mono muted" }, "not taught"),
+  // a square a tag, with the tag's own picture in it (Bryan, 2026-12-06: "a square instead of a log line. Show an
+  // example of the April tag"): the paper on the wall can be matched to its square by eye
+  const card = (id, t) => el("div", { class: "card tag-card" + (t ? "" : " untaught") },
+    el("img", { class: "tag-pic", src: `/api/apriltags/picture/${encodeURIComponent(id)}.svg`, alt: `AprilTag ${id}`, title: `what tag ${id} looks like (tag36h11)`, loading: "lazy" }),
+    el("span", { class: "tag-id" + (t && t.seen ? " seen" : "") }, `Tag ${id}`),
+    t ? el("span", { class: "mono muted tag-where" }, `${t.x.toFixed(2)}, ${t.y.toFixed(2)} · ${t.z.toFixed(2)} m up`, el("br"), `on a ${t.on}`) : el("span", { class: "mono muted tag-where" }, "not taught"),
     t && t.off_square_deg > 10 ? el("span", { class: "tag warn", title: "its taught face is this far from flat on a wall or ceiling: the reading it was taught from was probably poor. Teach it again from closer or more square on" }, `${t.off_square_deg.toFixed(0)}° off square`) : null,
     seen[id] ? (weak(id)
       ? el("span", { class: "tag warn", title: "the camera finds it in only a few of its frames: Teach will refuse it and it cannot correct the pose. Is it flat on its wall, lit, and whole in the picture? Stand closer or squarer to it" }, `in ${Math.round(seen[id].share * 100)}% of frames · ${seen[id].range_m} m`)

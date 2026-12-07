@@ -457,6 +457,33 @@ def test_debug_threads(client):
     assert cpu == sorted(cpu, reverse=True)
 
 
+def test_anchors_are_squares_with_the_tags_own_picture(client):
+    """Bryan, 2026-12-06: "Anchors should be a square instead of a log line. Show an example of the April tag." Each
+    tag is a square card with the picture of that tag36h11 tag, drawn by the console itself."""
+    css, script = client.get("/style.css").text, client.get("/app.js").text
+    rule = css[css.index(".tag-card {"):].split("}")[0]
+    assert "aspect-ratio: 1" in rule and "flex-direction: column" in rule and "grid-template-columns: repeat(auto-fill, 230px)" in css
+    assert 'class: "tag-pic", src: `/api/apriltags/picture/${encodeURIComponent(id)}.svg`' in script and "`Tag ${id}`" in script
+    r = client.get("/api/apriltags/picture/3.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml") and 'viewBox="0 0 10 10"' in r.text
+    assert client.get("/api/apriltags/picture/587.svg").status_code == 404 and client.get("/api/apriltags/picture/x.svg").status_code == 422
+    from rd_manager import tag_art
+    assert len(tag_art.CODES) == 587 == len(set(tag_art.CODES)) and all(0 <= c < 2 ** 36 for c in tag_art.CODES)
+    for tag in (0, 3, 586):
+        grid = tag_art.cells(tag)
+        assert len(grid) == 8 and all(len(row) == 8 for row in grid)
+        assert not any(grid[0]) and not any(grid[7]) and not any(row[0] or row[7] for row in grid)        # the black border
+        assert client.get(f"/api/apriltags/picture/{tag}.svg").text.count("h1v1h-1z") == sum(1 for row in grid for c in row if not c)
+    try:                                                              # where OpenCV has the family: cell for cell its picture
+        import cv2
+        d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)
+        draw = getattr(cv2.aruco, "generateImageMarker", None) or cv2.aruco.drawMarker
+    except (ImportError, AttributeError):
+        return
+    for tag in (0, 1, 3, 7, 100, 586):
+        assert (draw(d, tag, 8) > 127).astype(int).tolist() == tag_art.cells(tag), tag
+
+
 def test_the_header_tells_the_area_that_is_up_from_the_view_picked_in_it(client):
     """Bryan, 2026-12-06: Live, Places, Skills (and Folks, Services) change colour when selected, and not to white,
     which is the colour of the view picked inside an area."""
