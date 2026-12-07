@@ -98,6 +98,7 @@ class RosBridge:
         # with a receiver behind it was asked for the map).
         self.gps_track = None                          # a GpsTrack: the outdoor path (rd_manager/gps_track.py)
         self.gps_map = None                            # a GeoTiles: the street map / aerial picture under it (rd_manager/geo_tiles.py)
+        self.after_run = None                          # an AfterRun: "how did that go?" after a run or a take (rd_manager/after_run.py)
         self.panel_event = None                        # called with an expression's name (and its arguments): one of its own moments
         self.panel_yield = None                        # called with (who, seconds): somebody else has the panels
         self.panel_wants = None                        # is this expression switched on? (name) -> bool
@@ -327,6 +328,9 @@ class RosBridge:
         n.create_subscription(_Bool, "/voice/muted", lambda m: setattr(self, "mic_muted", bool(m.data)),
                               QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL), callback_group=self.cb)
         self.voice_task_pub = n.create_publisher(String, "/voice/run_task", 10)
+        # "how did that go?": the question goes to the voice node, its answer comes back (rd_manager/after_run.py)
+        self.debrief_pub = n.create_publisher(String, "/voice/debrief", 10)
+        n.create_subscription(String, "/voice/debrief_result", self._on_debrief_result, 10, callback_group=self.cb)
         self.prepare_pub = n.create_publisher(String, "/vla/prepare", 5)
         # a landmark's taught view (rd_nav/taught_view.py): asked of the landmark node, which answers on view_taught
         self.teach_pub = n.create_publisher(String, "/landmarks/teach_view", 5)
@@ -1130,6 +1134,18 @@ class RosBridge:
             return {"success": ok, "message": "" if ok else (r.results[0].reason if r.results else "no answer")}
         finally:
             self.node.destroy_client(client)
+
+    def debrief_send(self, msg: dict) -> None:
+        from std_msgs.msg import String
+        self.debrief_pub.publish(String(data=json.dumps(msg)))
+
+    def _on_debrief_result(self, m) -> None:
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return
+        if self.after_run is not None:
+            self.after_run.result(d, self.teleop_state())
 
     def teleop_note(self, line: str) -> None:
         self._teleop_seq += 1

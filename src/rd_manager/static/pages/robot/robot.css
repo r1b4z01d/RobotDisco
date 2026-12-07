@@ -133,3 +133,5 @@ body.mode-eval .only-teleop { display: none !important; }
   .btn.big { flex: 1 1 45%; }
 }
 .calib-banner { margin: 10px 0 0; padding: 14px 18px; border: 2px solid #f0c66a; border-radius: 8px; background: #2b2410; color: #ffe9a8; font-size: 20px; font-weight: 600; }
+/* Ask How It Went: the chip under the last take's stars and notes, with how the last question ended beside it */
+.ask-row { margin-top: 10px; gap: 10px; align-items: center; flex-wrap: wrap; }

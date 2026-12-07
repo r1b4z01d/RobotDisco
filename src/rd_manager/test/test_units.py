@@ -652,3 +652,108 @@ def test_map_tiles_are_asked_for_by_offset_and_nothing_a_page_gets_says_where(tm
     g.note({"receiver": True, "fix": "gps", "lat": lat, "lon": lon, "h_err": 43.0}, None)
     assert g.rev == 4 and g.meta()["anchor"] == "rough"
 
+
+def test_after_a_run_or_a_take_the_robot_is_asked_to_ask_how_it_went(tmp_path):
+    """Bryan, 2026-12-06: "RD asks by voice how it went: a rating, and any notes." after_run.py decides when and keeps
+    the answer: a run's in its eval record, a take's through the teleop node. Off until its switch is on."""
+    import json
+    from rd_manager.after_run import AfterRun
+    from rd_vla.evals import EvalRegistry
+    evals = EvalRegistry(tmp_path / "evals")
+    clock = [1000.0]
+    sent, to_take, notes = [], [], []
+    a = AfterRun(tmp_path / "ask.json", evals, sent.append, lambda n, args: to_take.append((n, args)), notes.append, now=lambda: clock[0])
+
+    def run(name, steps=40, ended="done", start_only=False):
+        evals.path(name).mkdir(parents=True)                      # the policy runner makes the folder as the run starts
+        if not start_only:
+            evals.create(name, {"task": "pick", "steps": steps, "ended": ended, "episodes": 1, "successes": 1})
+            rec = json.loads((evals.path(name) / "eval.json").read_text()); rec["created"] = clock[0]
+            (evals.path(name) / "eval.json").write_text(json.dumps(rec))
+
+    def tick(seconds=1.0, **teleop):
+        clock[0] += seconds
+        a.tick({"running": True, "takes": 0, **teleop})
+
+    run("old_run")                                                  # there before the console started: never asked about
+    assert a.enabled is False and a.state() == {"enabled": False, "asking": None, "last": None}
+    tick()
+    run("run_while_off"); tick(); tick(takes=1)                     # the switch is off: nothing is asked
+    assert sent == []
+    a.set_enabled(True)
+    assert json.loads((tmp_path / "ask.json").read_text()) == {"enabled": True}
+    assert AfterRun(tmp_path / "ask.json", evals, sent.append, None).enabled is True      # kept across a restart
+    tick(takes=1)
+    assert sent == []                                               # what ended while it was off stays unasked
+
+    # a policy run: asked when its record is written, not while it is under way
+    run("run_a", start_only=True); tick(policy_running=True, takes=1); tick(policy_running=True, takes=1)
+    assert sent == []
+    evals.annotate("run_a", {"successes": 1, "judged": True})       # the deck's pass key during the run is not its ending
+    tick(policy_running=True, takes=1)
+    assert sent == []
+    evals.create("run_a", {"task": "pick", "steps": 40, "ended": "done"})
+    rec = json.loads((evals.path("run_a") / "eval.json").read_text()); rec["created"] = clock[0]
+    (evals.path("run_a") / "eval.json").write_text(json.dumps(rec))
+    tick(takes=1)
+    assert len(sent) == 1 and sent[0]["about"] == "run" and a.state()["asking"] == {"about": "run", "label": "run run_a"}
+    ident = sent[0]["id"]
+    a.result({"id": "somebody-else", "rating": 1})                   # not this question's answer
+    a.result({"id": ident, "rating": 4})
+    assert evals.list()[0]["name"] == "run_a" and evals.list()[0]["rating"] == 4
+    evals.annotate("run_a", {"notes": "typed on the page"})
+    a.result({"id": ident, "notes": "the grip slipped once"})
+    assert evals.list()[0]["notes"] == "typed on the page; the grip slipped once"      # beside it, not over it
+    a.result({"id": ident, "done": True, "ended": "rated", "rating": 4, "notes": "the grip slipped once"})
+    assert a.asking is None and a.state()["last"]["rating"] == 4 and a.state()["last"]["notes"] is True
+    tick(takes=1); tick(takes=1)
+    assert len(sent) == 1                                           # asked once
+
+    # a run that never took a step, and a run renamed on the Evals page, are not asked about
+    run("run_no_step", steps=0, ended="streaming: refused"); tick(takes=1)
+    evals.rename("run_a", "run_a_renamed"); tick(takes=1)           # the run just asked about, under a new name
+    rec = json.loads((evals.path("old_run") / "eval.json").read_text()); rec["created"] = clock[0] - 3600
+    (evals.path("old_run") / "eval.json").write_text(json.dumps(rec))
+    evals.rename("old_run", "old_run_renamed"); tick(takes=1)       # and an old one
+    assert len(sent) == 1
+
+    # a recorded take: asked when SAVE is pressed; the answer goes to the teleop node, which knows the take's episode
+    tick(takes=2)
+    assert len(sent) == 2 and sent[1]["about"] == "episode"
+    a.result({"id": sent[1]["id"], "rating": 5}, {"running": True, "takes": 2})
+    a.result({"id": sent[1]["id"], "notes": "clean"}, {"running": True, "takes": 2})
+    assert to_take == [("rating", {"stars": 5}), ("notes", {"text": "clean"})]
+    a.result({"id": sent[1]["id"], "done": True, "ended": "rated"})
+
+    # the next take starting ends a question still open; so does an answer for a take that is no longer the newest
+    tick(takes=3)
+    assert sent[-1]["about"] == "episode"
+    open_id = sent[-1]["id"]
+    tick(takes=3, recording=True)
+    assert sent[-1] == {"id": open_id, "cancel": True} and a.asking is None
+    a.result({"id": open_id, "rating": 2}, {"running": True, "takes": 3})
+    assert len(to_take) == 2                                        # a late answer to a dropped question is not kept
+    tick(takes=4)
+    late = sent[-1]["id"]
+    a.result({"id": late, "rating": 3}, {"running": True, "takes": 5})
+    assert len(to_take) == 2 and any("another take was saved" in n for n in notes)
+    a.result({"id": late, "done": True, "ended": "rated"})
+
+    # the microphone muted: not asked, and the page's log says why; the teleop node restarting does not look like a SAVE
+    clock[0] += 1; a.tick({"running": True, "takes": 5}, mic_muted=True)
+    n = len(sent)
+    clock[0] += 1; a.tick({"running": True, "takes": 6}, mic_muted=True)
+    assert len(sent) == n and "the microphone is muted" in notes[-1]
+    clock[0] += 1; a.tick({"running": False})
+    tick(takes=0); tick(takes=0)
+    assert len(sent) == n
+    tick(takes=1)
+    assert len(sent) == n + 1
+
+    # no answer ever comes back (the voice node is away): the question is let go; switching off drops an open one
+    clock[0] += 200; a.tick({"running": True, "takes": 1})
+    assert a.asking is None and sent[-1].get("cancel") is True
+    tick(takes=2)
+    assert a.asking is not None
+    a.set_enabled(False)
+    assert a.asking is None and sent[-1].get("cancel") is True and a.enabled is False

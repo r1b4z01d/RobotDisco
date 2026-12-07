@@ -22,6 +22,21 @@ voice and stub nav + policy servers: "robot disco, could you pick up tigger plea
 dining room, runs the tigger checkpoint with its task string. Hardware only: the microphone and Whisper venv,
 Claude / Ollama (keys and the GPU box), music and Home Assistant.
 
+### How did that go?
+
+When a policy run or a recorded take ends, the robot can ask how it went: "How did that run go, one to five?", then
+"Any notes?". The answers are said with no wake phrase. The rating is the 1 to 5 stars the Evals and Datasets pages
+already show; "skip" leaves it unrated; a number it cannot make out is asked for once more. The notes are what is said
+next, as Whisper wrote it ("no" is no notes). An order said WITH the wake phrase ends the question and is carried out.
+Nothing is asked with the microphone muted. What was answered is not written to the log, only the rating and the
+length of the notes.
+
+`debrief.py` holds the words and the parsing; the node speaks and listens for it on `/voice/debrief`
+(`{id, about: run | episode}`, `{id, cancel: true}`) and answers on `/voice/debrief_result` (`{id, rating}`,
+`{id, notes}`, then `{id, done, ended}`). The manager decides when to ask and keeps the answers
+(`rd_manager/after_run.py`): a run's in its `eval.json`, a take's in its dataset's `meta/annotations.json`. It is off
+until the "Ask How It Went" chip on the console's VLA Teleop page is switched on.
+
 ### Home Assistant
 
 The address, a long-lived access token and any spoken names (`reading lamp = light.den_lamp`) are set on the

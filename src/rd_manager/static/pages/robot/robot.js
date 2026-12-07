@@ -10,6 +10,27 @@
   let state = {};
   let lastStateAt = 0;
 
+  // ---- "Ask How It Went": the robot asks by voice after a take or a run (rd_manager/after_run.py) ----
+  let askBusy = false;
+  async function askAfter(on) {
+    askBusy = true;
+    try {
+      const r = await fetch("/api/after_run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on }) });
+      if (!r.ok) { appendLog(`ask how it went: not kept (${r.status})`); $("#ask-after").checked = !on; }
+    } catch (e) {
+      appendLog(`ask how it went: ${e}`); $("#ask-after").checked = !on;
+    }
+    askBusy = false;
+    askPoll();
+  }
+  async function askPoll() {
+    try {
+      const d = await (await fetch("/api/after_run")).json(), el = $("#ask-state"), l = d.last;
+      el.textContent = d.asking ? `asking about ${d.asking.label}…`
+        : l && d.enabled ? `${l.label}: ${l.rating ? "★".repeat(l.rating) + (l.notes ? ", notes" : "") : (l.ended || "no answer")}` : "";
+    } catch (e) { /* the console is away: the state line says so */ }
+  }
+
   // ---- commands -------------------------------------------------------------------------------
   async function cmd(name, args = {}) {
     try {
@@ -206,6 +227,7 @@
     const task = $("#task"); if (document.activeElement !== task && st.task != null && task.value !== st.task) task.value = st.task;
     const oper = $("#operator"); if (document.activeElement !== oper && st.operator != null && oper.value !== st.operator) oper.value = st.operator;
     const after = $("#after-save"); if (document.activeElement !== after && st.after_save && after.value !== st.after_save) after.value = st.after_save;
+    const ask = $("#ask-after"); if (st.ask_after != null && !askBusy && ask.checked !== !!st.ask_after) ask.checked = !!st.ask_after;
     // crop sliders: reflect the live value unless the user is dragging
     const crop = st.crop || {};
     $$("[data-crop]").forEach(inp => {
@@ -278,6 +300,8 @@
   $("#operator").addEventListener("keydown", e => { if (e.key === "Enter") { cmd("operator", { name: e.target.value }); e.target.blur(); } });
   $("#operator").addEventListener("change", e => cmd("operator", { name: e.target.value }));
   $("#after-save").addEventListener("change", e => { cmd("after_save", { mode: e.target.value }); e.target.blur(); });
+  $("#ask-after").addEventListener("change", e => askAfter(e.target.checked));
+  askPoll(); setInterval(askPoll, 2000);
   $("#task").addEventListener("keydown", e => { if (e.key === "Enter") { cmd("task", { text: e.target.value }); e.target.blur(); } });
   $("#dataset-name").addEventListener("keydown", e => { if (e.key === "Enter") { cmd("dataset", { name: e.target.value }); e.target.blur(); } });
   $$("[data-crop]").forEach(inp => {

@@ -252,6 +252,7 @@ class Teleop(Node):
         self._jobs: queue.Queue = queue.Queue()
         self._unsaved = 0                     # takes handed over and not yet on disk
         self._last_job = None                 # the newest saved-or-saving take: what the stars rate
+        self.takes = 0                        # SAVEs since this node started: the manager asks how each went (after_run.py)
         threading.Thread(target=self._save_loop, daemon=True, name="episode-writer").start()
         self.frames = 0
         self.message = ""
@@ -464,6 +465,8 @@ class Teleop(Node):
                 threading.Thread(target=self._reconnect_arm, daemon=True).start()
             elif name == "rating":
                 self.log(self.rate(int(a.get("stars", 0))))
+            elif name == "notes":
+                self.log(self.note_take(str(a.get("text", ""))))
             elif name == "grasp_mark":
                 self.log(self.regrasp_mark())
             elif name == "after_save":
@@ -559,6 +562,23 @@ class Teleop(Node):
         write_annotation(self._root() / job["dataset"], ep, rating=stars)
         self.last["rating"] = stars
         return f"episode {ep + 1}: {'★' * stars}"
+
+    def note_take(self, text: str) -> str:
+        """Notes for the newest take (said to the robot when it asked how the take went): written now when it is on
+        disk, with it when it is still being written. As `rate` does for the stars."""
+        text = " ".join(str(text).split())[:300]
+        if not text:
+            return "no notes given"
+        with self.lock:
+            job = self._last_job
+            if job is None:
+                return "no saved episode to put notes on yet"
+            job["notes"] = text
+            ep = job.get("ep")
+        if ep is None:
+            return "notes taken (written once the episode is saved)"
+        write_annotation(self._root() / job["dataset"], ep, notes=text)
+        return f"episode {ep + 1}: notes saved"
 
     def regrasp_mark(self) -> str:
         """Toggle a re-grasp range: the first press opens it at this frame, the second closes it."""
@@ -665,6 +685,7 @@ class Teleop(Node):
                    "operator": str(self.p("operator")).strip(), "rating": None, "ep": None}
             self.take, self._last_job = [], job
             self._unsaved += 1
+            self.takes += 1
         self._jobs.put(job)
         if self.deck is not None:
             self.deck.enter_rating()          # the stars at once: the verdict is ready now, the videos are not
@@ -703,7 +724,7 @@ class Teleop(Node):
             with self.lock:
                 self._unsaved -= 1
                 job["ep"] = ep                # from here the stars are written straight to it
-                stars = job["rating"]
+                stars, notes = job["rating"], job.get("notes")
                 if ep is not None:
                     self.episodes, self._episodes_of = ep + 1, job["dataset"]
                     self.last = {"ep": ep, "frames": job["frames"], "grasps": len(job["ranges"]) + 1, "dataset": Path(saved["path"]).name}
@@ -711,6 +732,9 @@ class Teleop(Node):
                 write_annotation(saved["path"], ep, rating=stars)
                 self.last["rating"] = stars
                 line += f"; rated {'★' * stars}"
+            if notes and ep is not None:      # said while it was being written
+                write_annotation(saved["path"], ep, notes=notes)
+                line += "; notes saved"
             self.log(line)
 
     def finish_saves(self, timeout: float = 180.0) -> bool:
@@ -838,7 +862,7 @@ class Teleop(Node):
             "deck_keys": self.deck.keys() if self.deck else [], "policy_running": self.policy_running,
             "pose": [round(float(v), 4) for v in self.pose] if (self.enabled or self.freedrive) and self.pose else [],
             "tick_hz": round(hz, 1), "last": self.last,
-            "backend": "lerobot", "unsaved": self._unsaved, "message": self.message, "calib": self.calib, "after_save": str(self.p("after_save")), "operator": str(self.p("operator"))})))
+            "backend": "lerobot", "unsaved": self._unsaved, "takes": self.takes, "message": self.message, "calib": self.calib, "after_save": str(self.p("after_save")), "operator": str(self.p("operator"))})))
 
 
 def main():

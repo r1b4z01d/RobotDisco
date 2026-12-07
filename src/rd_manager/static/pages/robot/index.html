@@ -7,7 +7,7 @@
   <link rel="icon" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/system.css?v=1">
   <link rel="stylesheet" href="/static/style.css">
-  <link rel="stylesheet" href="/static/pages/robot/robot.css?v=4">
+  <link rel="stylesheet" href="/static/pages/robot/robot.css?v=5">
   <link rel="stylesheet" href="/static/touch.css?v=1">
 </head>
 <body class="robot">
@@ -113,6 +113,11 @@
         <div class="stars" id="stars-teleop"></div>
         <input class="text" id="notes" placeholder="notes (Enter to save)">
         <div class="muted small" id="last-upload"></div>
+        <!-- Ask after a run (Bryan, 2026-12-06): the robot asks by voice how each take and each policy run went -->
+        <div class="row ask-row">
+          <label class="cb" title="when a recorded take is saved or a policy run ends, the robot asks out loud how it went: a rating from one to five, then any notes. Answer without the wake word. The take's answer lands here and on the Datasets page; a run's on the Evals page. Off: nothing is asked"><input type="checkbox" id="ask-after"> Ask How It Went</label>
+          <span class="muted small" id="ask-state"></span>
+        </div>
       </section>
 
       <!-- model + server (eval) -->
@@ -147,6 +152,6 @@
   </main>
 
   <script src="/static/halt.js?v=1"></script>
-  <script src="/static/pages/robot/robot.js?v=6"></script>
+  <script src="/static/pages/robot/robot.js?v=7"></script>
 </body>
 </html>

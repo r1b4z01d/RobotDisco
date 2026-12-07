@@ -798,6 +798,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             "crop": {n: v for n, v in rd_config.camera_squares().items() if v is not None},
             "crop_locked": bool(t.get("recording") or t.get("saving") or t.get("episodes", 0) > 0),
             "deck": bool(t.get("deck")), "last": _teleop_last(t), "status": t.get("message", ""), "calib": t.get("calib", ""), "after_save": t.get("after_save", "stay_same"), "operator": t.get("operator", ""),
+            "ask_after": after_run.enabled,
         }
 
     def meter_exposure(cams_cfg: dict, cam: str | None = None) -> dict:
@@ -818,6 +819,43 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             B.want_cam(c)
         time.sleep(0.5)
         return meter.auto_expose(list(devs), frame, meter.v4l2_setter(devs))
+
+    # "How did that go?" after a policy run or a recorded take (after_run.py): the switch is the VLA Teleop page's chip
+    from .after_run import AfterRun
+    after_run = AfterRun(Path(data_dir) / "ask_after_run.json", evals,
+                         send=lambda m: B.debrief_send(m) if B else None,
+                         to_take=lambda name, args: B.teleop_cmd(name, args) if B else None,
+                         note=lambda line: B.teleop_note(time.strftime("%H:%M:%S ") + line) if B else None)
+    if B:
+        B.after_run = after_run
+
+        def after_run_loop():
+            while True:
+                time.sleep(1.0)
+                try:
+                    after_run.tick(B.teleop_state(), bool(getattr(B, "mic_muted", False)))
+                except Exception as e:  # noqa: BLE001  never this thread's last turn
+                    print(f"after_run: {type(e).__name__}: {e}", flush=True)
+        threading.Thread(target=after_run_loop, daemon=True, name="after-run").start()
+
+    @app.get("/api/after_run")
+    def api_after_run():
+        """{enabled, asking: {about, label} while a question is open, last: how the last one ended}."""
+        return after_run.state()
+
+    @app.post("/api/after_run")
+    def api_after_run_set(body: dict = Body(...)):
+        """{enabled}: ask by voice how each policy run and each recorded take went. Kept across restarts."""
+        on = body.get("enabled")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "enabled: true or false")
+        try:
+            after_run.set_enabled(on)
+        except OSError as e:
+            raise HTTPException(500, f"it could not be kept: {e}")
+        if B:
+            B.teleop_note(time.strftime("%H:%M:%S ") + ("after a run or a take the robot asks how it went" if on else "the robot no longer asks how a run or a take went"))
+        return after_run.state()
 
     @app.post("/api/teleop/cmd")
     def api_teleop_cmd(body: dict = Body(...)):

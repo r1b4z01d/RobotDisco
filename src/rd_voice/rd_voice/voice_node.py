@@ -10,6 +10,9 @@ rd_nav's GoToLandmark (the places are the landmarks), landmark tasks are GoToLan
   pub  /voice/music       String   JSON once a second: {source: local | plex, state: playing | paused | stopped, artist, title}
   sub  /voice/music_cmd   String   toggle | play | pause | resume | next | previous | stop: for whatever is playing (the
                                    console's music box and the Stream Deck's keys; nothing is said)
+  sub  /voice/debrief     String   JSON {id, about: run | episode}: ask how it went, a rating of 1 to 5 and any notes
+                                   (debrief.py); {id, cancel: true} ends the question. The manager asks (after_run.py)
+  pub  /voice/debrief_result  String  JSON {id, rating} and {id, notes} as each is answered, then {id, done: true, ended}
 """
 from __future__ import annotations
 from rd_bringup.process import exit_with_parent
@@ -34,7 +37,7 @@ from rd_bringup import config
 from rd_interfaces.action import GoToLandmark, RunPolicy, Say
 from rd_nav.landmarks import LandmarkStore
 
-from . import home_config
+from . import debrief, home_config
 from .brain import Brain
 from .ears_mute import EarsMute
 from .skills import ClockSkill, HomeAssistantSkill, MusicSkill, NewsSkill, VolumeSkill, WeatherSkill, default_player
@@ -124,6 +127,30 @@ class Navigator:
         return f"I'm driving to the {self._last}." if self._call is not None else "I'm not moving."
 
 
+class Asking:
+    """A question of the robot's own that is waiting for its answer: what is heard next goes to it, wake word or not."""
+
+    def __init__(self, ident: str, talk: "debrief.Debrief"):
+        self.id, self.talk = ident, talk
+        self.listening = False
+        self.cancelled = threading.Event()
+        self._said = threading.Event()
+        self._text: Optional[str] = None
+
+    def give(self, text: str) -> None:
+        self._text = text
+        self._said.set()
+
+    def wait(self, seconds: float) -> Optional[str]:
+        """What was said within `seconds`, or None (nothing, or the question was cancelled)."""
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < seconds and not self.cancelled.is_set():
+            if self._said.wait(0.1):
+                self._said.clear()
+                return self._text
+        return None
+
+
 class VoiceNode(Node):
     def __init__(self):
         super().__init__("voice")
@@ -164,6 +191,11 @@ class VoiceNode(Node):
         self.pub_state = self.create_publisher(String, "/voice/state", 10)
         self.create_subscription(String, "/voice/text_in", self.on_text_in, 10, callback_group=self.cb)
         self.create_subscription(String, "/voice/run_task", self.on_run_task, 10, callback_group=self.cb)
+        # "how did that go?" after a run or a take (debrief.py): asked for by the manager, answered to it
+        self._asking: Optional[Asking] = None
+        self._spoke = 0                                         # how many times the Say server has started a sentence
+        self.pub_debrief = self.create_publisher(String, "/voice/debrief_result", 10)
+        self.create_subscription(String, "/voice/debrief", self.on_debrief, 10, callback_group=self.cb)
         # the microphone's mute (the Stream Deck's MIC key, the manager): what the ears hear is dropped while it is on;
         # typed text and tasks started from the pages still go through
         from rclpy.qos import QoSDurabilityPolicy, QoSProfile
@@ -363,9 +395,101 @@ class VoiceNode(Node):
         if d.get("name"):
             self._person, self._person_time = str(d["name"]), time.monotonic()
 
+    # ---- "how did that go?" (debrief.py)
+    def on_debrief(self, m: String):
+        try:
+            req = json.loads(m.data)
+            ident = str(req["id"])
+        except (ValueError, KeyError, TypeError):
+            return
+        cur = self._asking
+        if req.get("cancel"):
+            if cur is not None and cur.id == ident:
+                cur.cancelled.set()
+            return
+        if cur is not None:                                     # a newer question takes the older one's place
+            cur.cancelled.set()
+        ask = Asking(ident, debrief.Debrief(str(req.get("about", "run"))))
+        self._asking = ask
+        threading.Thread(target=self._debrief, args=(ask,), daemon=True, name="debrief").start()
+
+    def _debrief_tell(self, ask: "Asking", **fields) -> None:
+        self.pub_debrief.publish(String(data=json.dumps({"id": ask.id, **fields})))
+
+    def _debrief(self, ask: "Asking") -> None:
+        talk, ended = ask.talk, ""
+        try:
+            if self.mic_muted:
+                ended = "not asked: the microphone is muted"
+                return
+            sentence = talk.open()
+            while sentence and not ask.cancelled.is_set():
+                if not self._speak_and_wait(sentence, ask):
+                    ended = ended or ("cancelled" if ask.cancelled.is_set() else "not asked: the sentence could not be spoken")
+                    return
+                if talk.stage is None:
+                    break
+                ask.listening = True
+                self.set_state("listening")
+                text = ask.wait(talk.wait_s)
+                ask.listening = False
+                self.set_state("idle")
+                if ask.cancelled.is_set():
+                    break
+                had = (talk.rating, talk.notes)
+                sentence = talk.heard(text)
+                if talk.rating is not None and talk.rating != had[0]:
+                    self._debrief_tell(ask, rating=talk.rating)
+                if talk.notes and talk.notes != had[1]:
+                    self._debrief_tell(ask, notes=talk.notes)
+            ended = "cancelled" if ask.cancelled.is_set() else talk.ended
+        except Exception as e:  # noqa: BLE001
+            ended = f"failed: {type(e).__name__}: {e}"
+        finally:
+            ask.listening = False
+            if self._asking is ask:
+                self._asking = None
+            # what was said is not put in the log: the rating, and how long the notes are
+            self.get_logger().info(f"debrief {ask.id}: {ended or 'ended'}; rating {talk.rating}, notes of {len(talk.notes)} characters")
+            self._debrief_tell(ask, done=True, ended=ended, rating=talk.rating, notes=talk.notes)
+
+    def _speak_and_wait(self, sentence: str, ask: "Asking") -> bool:
+        """Say it once nobody else is being answered, and come back when it has been spoken. False: it could not be."""
+        def until(cond, seconds: float) -> bool:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < seconds:
+                if ask.cancelled.is_set():
+                    return False
+                if cond():
+                    return True
+                time.sleep(0.05)
+            return False
+        for _attempt in range(2):
+            until(lambda: not self._speaking, 30.0)             # the end of a task has its own sentence first
+            if ask.cancelled.is_set():
+                return False
+            before = self._spoke
+            self.say(sentence)
+            if until(lambda: self._spoke != before, 4.0):
+                until(lambda: not self._speaking, 30.0)
+                time.sleep(0.3)                                 # the ears open a moment after the last word
+                return not ask.cancelled.is_set()
+            if ask.cancelled.is_set():
+                return False
+            time.sleep(1.5)                                     # the Say server was busy with another sentence: once more
+        return False
+
     def handle_transcript(self, text: str):
         now = time.monotonic()
         res = self.wake.match(text)
+        ask = self._asking
+        if ask is not None and ask.listening:
+            said = res.command if res.woke else text
+            if said.strip() and (not res.woke or ask.talk.is_answer(said)):
+                ask.give(said)
+                return
+            if res.woke and said.strip():                       # an order of its own: the question is dropped for it
+                ask.cancelled.set()
         if res.woke:
             command = res.command
             self.get_logger().info(f"wake ({res.matched!r}, {res.score:.2f}): {command!r}")
@@ -516,6 +640,7 @@ class VoiceNode(Node):
     def on_speaking(self, m: Bool):
         self._speaking = bool(m.data)
         if m.data:
+            self._spoke += 1
             self.shut_ears()
         else:
             self.open_ears()

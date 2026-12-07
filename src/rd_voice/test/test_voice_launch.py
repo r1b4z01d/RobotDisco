@@ -158,6 +158,44 @@ class TestVoice(unittest.TestCase):
         finally:
             house.shutdown()
 
+    def test_5_asks_how_a_run_went_and_takes_the_answer_without_the_wake_phrase(self):
+        """The manager asks on /voice/debrief; the rating and the notes come back on /voice/debrief_result as they are
+        given, said with no wake phrase. An order with the wake phrase ends the question and is carried out."""
+        got = []
+        self.node.create_subscription(String, '/voice/debrief_result', lambda m: got.append(json.loads(m.data)), 10)
+        ask = self.node.create_publisher(String, '/voice/debrief', 10)
+        self.wait_for(lambda: ask.get_subscription_count() > 0, 10, 'the voice node on /voice/debrief')
+        self.wait_for(lambda: self.speaking and not self.speaking[-1], 15, 'the earlier answer to be said')
+
+        def answer(text, what):
+            self.states.clear()
+            self.wait_for(lambda: 'listening' in self.states, 20, what)
+            self.text.publish(String(data=text))
+
+        self.states.clear()
+        ask.publish(String(data=json.dumps({'id': 'run-1', 'about': 'run'})))
+        self.wait_for(lambda: 'listening' in self.states, 20, 'the question to be asked and the answer waited for')
+        self.replies.clear()
+        self.text.publish(String(data='Four.'))
+        self.wait_for(lambda: got, 10, 'the rating')
+        self.assertEqual(got[0], {'id': 'run-1', 'rating': 4})
+        answer('The grip slipped once.', 'the notes to be asked for')
+        self.wait_for(lambda: any(g.get('done') for g in got), 15, 'the end of the exchange')
+        self.assertEqual(got[1], {'id': 'run-1', 'notes': 'The grip slipped once.'})
+        self.assertEqual(got[-1], {'id': 'run-1', 'done': True, 'ended': 'rated', 'rating': 4, 'notes': 'The grip slipped once.'})
+        self.assertEqual(self.replies, [], 'an answer is not a command: the brain is not asked')
+
+        got.clear()
+        self.states.clear()
+        ask.publish(String(data=json.dumps({'id': 'take-2', 'about': 'episode'})))
+        self.wait_for(lambda: 'listening' in self.states, 30, 'the second question')
+        self.text.publish(String(data='robot disco what time is it'))
+        self.wait_for(lambda: any(g.get('done') for g in got), 10, 'the question to end')
+        self.assertEqual(got[-1]['ended'], 'cancelled')
+        self.assertIsNone(got[-1]['rating'])
+        self.wait_for(lambda: self.replies, 15, 'the order to be answered')
+        self.assertRegex(self.replies[-1], r'\d')
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

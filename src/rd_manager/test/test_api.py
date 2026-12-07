@@ -255,6 +255,19 @@ def test_teleop_page_and_its_config(client):
     assert client.get("/api/robot").json()["url"].endswith("/teleop/")
 
 
+def test_the_teleop_page_has_a_chip_for_asking_how_it_went(client, tmp_path):
+    """Bryan, 2026-12-06: "Add a chip in the vla teleop to enable it." Off until switched on; kept in the data folder."""
+    page, script = client.get("/teleop/").text, client.get("/static/pages/robot/robot.js").text
+    assert '<label class="cb"' in page and '<input type="checkbox" id="ask-after"> Ask How It Went</label>' in page
+    assert 'fetch("/api/after_run", { method: "POST"' in script and "st.ask_after" in script
+    assert client.get("/api/after_run").json() == {"enabled": False, "asking": None, "last": None}
+    assert client.post("/api/after_run", json={"enabled": "yes"}).status_code == 400
+    assert client.post("/api/after_run", json={"enabled": True}).json()["enabled"] is True
+    assert json.loads((tmp_path / "ask_after_run.json").read_text()) == {"enabled": True}
+    assert client.get("/api/after_run").json()["enabled"] is True
+    assert client.post("/api/after_run", json={"enabled": False}).json()["enabled"] is False
+
+
 def test_dataset_import_passes_the_pages_fields(client, tmp_path):
     src = tmp_path / "elsewhere" / "ds_a"
     (src / "meta").mkdir(parents=True)

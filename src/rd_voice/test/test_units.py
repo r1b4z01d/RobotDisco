@@ -507,3 +507,45 @@ def test_the_battery_question_is_answered_however_it_is_asked():
                   "what is your name", "battery park weather"):
         assert not _R_BATTERY.match(other), other
 
+
+def test_how_did_that_go_takes_a_rating_and_notes():
+    """Bryan, 2026-12-06: after a run or a take RD asks how it went, a rating and any notes (debrief.py)."""
+    from rd_voice import debrief
+    from rd_voice.debrief import SKIP, Debrief, parse_notes, parse_rating
+    for said, stars in (("four", 4), ("Four.", 4), ("4", 4), ("I'd say a three", 3), ("5 stars", 5), ("four out of five", 4),
+                        ("2/5", 2), ("3.5", 4), ("one", 1), ("For.", 4), ("to", 2), ("that was a five for sure", 5),
+                        ("it went to the left", None), ("ten", None), ("0", None), ("9", None), ("", None), ("pretty good", None),
+                        ("skip", SKIP), ("never mind", SKIP), ("no rating", SKIP)):
+        assert parse_rating(said) == stars, said
+    assert parse_notes("The grip slipped once.") == "The grip slipped once." and len(parse_notes("word " * 200)) == debrief.NOTES_MAX
+    for nothing in ("no", "Nope.", "none", "No notes.", "nothing", "Thank you.", "", "that's all"):
+        assert parse_notes(nothing) == "", nothing
+
+    d = Debrief("run")
+    assert d.open() == "How did that run go, one to five?" and d.stage == "rating"
+    assert d.heard("Four.") == "Any notes?" and d.rating == 4 and d.stage == "notes"
+    assert d.heard("It dropped it on the way up.") == "Noted." and d.notes == "It dropped it on the way up." and d.stage is None and d.ended == "rated"
+    assert d.heard("more") is None
+
+    d = Debrief("episode")                               # a take: its own words, and "no" is no notes
+    assert d.open() == "How was that take, one to five?"
+    assert d.heard("two") == "Any notes?" and d.heard("no") == "Okay, 2." and d.notes == "" and d.ended == "rated"
+
+    d = Debrief()                                        # not understood: asked once more, then left unrated
+    assert d.heard("the dog is barking") == debrief.AGAIN and d.stage == "rating"
+    assert d.heard("what") == "Okay, no rating." and d.rating is None and d.ended == "not understood"
+    d = Debrief()
+    assert d.heard("um") == debrief.AGAIN and d.heard("five") == "Any notes?" and d.rating == 5
+
+    d = Debrief()                                        # nobody answers: nothing more is said
+    assert d.heard(None) is None and d.ended == "no answer" and d.rating is None
+    d = Debrief()
+    assert d.heard("3") and d.heard(None) == "Okay, 3." and d.rating == 3 and d.ended == "rated"      # the rating stands without notes
+    d = Debrief()
+    assert d.heard("skip it") == "Okay." and d.ended == "skipped"
+
+    # said WITH the wake word: an answer to the open question, or an order of its own that ends the question
+    d = Debrief()
+    assert d.is_answer("four") and not d.is_answer("what time is it")
+    d.heard("four")
+    assert d.is_answer("no notes") and not d.is_answer("go to the kitchen")

@@ -21,7 +21,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 from rclpy.action import ActionClient
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float32MultiArray
+from std_msgs.msg import Float32MultiArray, String
 
 from rd_interfaces.action import RunPolicy
 
@@ -122,6 +122,9 @@ class TestVla(unittest.TestCase):
         targets = []
         node.create_subscription(PoseStamped, '/arm/target_pose', targets.append, 10)
         puck = node.create_publisher(Float32MultiArray, '/teleop/debug_input', 10)
+        cmd = node.create_publisher(String, '/teleop/cmd', 20)
+        states = []
+        node.create_subscription(String, '/teleop/state', lambda m: states.append(json.loads(m.data)), 10)
 
         def call(srv_type, name, req):
             cl = node.create_client(srv_type, name)
@@ -158,8 +161,17 @@ class TestVla(unittest.TestCase):
         self.assertTrue(self.hand and max(self.hand[-1].data) > 0.5, 'the held button did not close the hand')
         r = call(Trigger, '/teleop/episode/save', Trigger.Request())
         self.assertTrue(r.success, r.message)
+        # how the take went, said to the robot when it asks (rd_manager/after_run.py): the stars and the notes are for
+        # this take, and reach its annotation whether it is on disk yet or still being written
+        cmd.publish(String(data=json.dumps({'name': 'rating', 'args': {'stars': 4}})))
+        cmd.publish(String(data=json.dumps({'name': 'notes', 'args': {'text': 'the grip  slipped once'}})))
         ep = TMP / 'datasets' / 'teleop_test' / 'episodes' / 'episode_000000.npz'
         self.wait_for(ep.exists, 30, 'the saved episode')
+        notes = TMP / 'datasets' / 'teleop_test' / 'meta' / 'annotations.json'
+        self.wait_for(lambda: notes.exists() and 'notes' in json.loads(notes.read_text()).get('0', {}), 15, "the take's notes in its annotation")
+        a = json.loads(notes.read_text())['0']
+        self.assertEqual((a['rating'], a['notes']), (4, 'the grip slipped once'))
+        self.wait_for(lambda: states and states[-1].get('takes') == 1, 5, 'the count of saved takes in the teleop state')
         time.sleep(0.5)
         d = np.load(ep)
         n = d['action'].shape[0]
