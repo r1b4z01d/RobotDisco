@@ -60,6 +60,7 @@ def test_arrows_run_each_panels_own_way():
     off = np.flatnonzero(right[16].max(axis=1) > 100)
     assert mid.size and off.size and mid[0] != off[0]
     assert not np.array_equal(right, centre_of_brightness(1.0, 0.2)), "they move"
+    assert all(right[row].max() > 100 for row in range(H)), "the chevrons fill the panel from its top row to its bottom row"
     assert lit(panel_art.frame("arrows", W, H, BOXES, 0.0, ways=[0.0, 0.0])) == 0
     # how far they have run is the caller's to say: the same shift is the same picture whatever the time
     a, b = panel_art.frame("arrows", W, H, BOXES, 0.0, ways=[1.0, -1.0], shift=7.0), panel_art.frame("arrows", W, H, BOXES, 3.3, ways=[1.0, -1.0], shift=7.0)

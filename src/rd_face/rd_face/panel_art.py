@@ -148,7 +148,8 @@ ARROW_SPEED = 14.0           # LEDs a second: about one a frame, so the chevrons
 
 
 def _arrows(X, Y, t, way: float = 1.0, shift: Optional[float] = None, **_):
-    """Chevrons running to the picture's right (way > 0) or left (< 0), as bright as |way| (0 = a dark panel). They
+    """Chevrons from the panel's top edge to its bottom, running to the picture's right (way > 0) or left (< 0), as
+    bright as |way| (0 = a dark panel). They
     have moved `shift` LEDs along; left out, that is ARROW_SPEED times t. The speed is always the same: the player
     counts `shift` up itself, so a change of `way` never makes them jump."""
     img = np.zeros(X.shape + (3,), np.float32)
@@ -158,7 +159,7 @@ def _arrows(X, Y, t, way: float = 1.0, shift: Optional[float] = None, **_):
     period = 11.0
     phase = np.mod(X * s + np.abs(Y) * 0.75 - (t * ARROW_SPEED if shift is None else shift), period)
     band = np.clip(1.5 - np.abs(phase - period / 2.0) + 0.5, 0.0, 1.0)
-    _paint(img, band * (np.abs(Y) <= 13.0), AMBER, min(1.0, abs(way)))
+    _paint(img, band, AMBER, min(1.0, abs(way)))                    # the panel's full height (Bryan, 2026-12-06; they were the middle 26 rows)
     return img
 
 
