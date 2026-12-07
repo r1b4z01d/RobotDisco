@@ -1,4 +1,4 @@
-// HALT, in one place for the whole console: the button at the top left of the header, on every view, and Escape
+// HALT, in one place for the whole console: the button in the top right corner of the header, on every view, and Escape
 // pressed twice from anywhere, a view's own page included. Loaded by the console and by every page it embeds.
 //
 // - Inside the console a page hands both to the console (class "in-console" on its <html> hides its own HALT button:

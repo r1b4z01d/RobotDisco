@@ -12,9 +12,6 @@
 <body>
   <header>
     <nav class="views" id="view-nav">
-      <!-- the one stop of the console: here on every view, above anything that opens over the page (static/halt.js).
-           Top left is its place (Bryan, 2026-12-06): the far right is the mute button's -->
-      <button id="hdr-halt" class="halt-btn" type="button" title="STOP ALL MOTION: cancel driving, the route, the policy run, a gesture and the arm stream, and send zero velocity. Also: Escape twice, from anywhere in the console.">HALT</button>
       <!-- the views, by what a person is doing: driving the robot, teaching it places, the people it knows, its skills,
            the system. An area (Places, Skills) shows its views while one of them is up; a click on a closed area opens
            the view last used there. Every view keeps its button, its data-view and its #hash. Backdoor has no tab: the
@@ -58,7 +55,7 @@
       <!-- the battery: a picture and the percentage; volts, amps and temperature while the pointer is on it (Bryan, 2026-12-06) -->
       <span id="hdr-batt" class="batt" tabindex="0" hidden></span>
       <span id="music-box" class="music-box" title="the music the robot is playing (Plexamp)">
-        <span id="music-now" class="mono muted">no music</span>
+        <span id="music-now" class="mono muted" hidden></span>
         <button id="music-prev" class="btn tiny" type="button" title="previous song">⏮</button>
         <button id="music-toggle" class="btn tiny" type="button" title="pause / play">⏯</button>
         <button id="music-next" class="btn tiny" type="button" title="next song">⏭</button>
@@ -69,13 +66,16 @@
           <span id="vol-pct" class="mono muted" tabindex="0">—</span>
           <span class="vol-pop"><input id="vol-range" type="range" min="0" max="100" step="1" value="0" disabled aria-label="robot speaker volume"></span>
         </span>
-        <!-- the mute button is the last thing in the header, at the far right (Bryan, 2026-12-04) -->
+        <!-- the mute button is the last of the header's own controls (Bryan, 2026-12-04); HALT comes after it, in the corner -->
         <button id="vol-mute" class="btn icon" title="mute / unmute the robot speaker">🔊</button>
       </span>
       <span id="hdr-robot" class="hdr-robot" hidden><!-- stays hidden: the teleop page shows its own state, and this line pushed the menu about -->
         <span id="robot-status" class="mono muted">—</span>
         <input id="robot-url" class="robot-url mono" placeholder="http://192.168.11.80:8090/" title="robot page URL (Enter to apply)">
       </span>
+      <!-- the one stop of the console: here on every view, above anything that opens over the page (static/halt.js).
+           The top right corner is its place (Bryan, 2026-12-06, "move halt to the right corner"; it was top left) -->
+      <button id="hdr-halt" class="halt-btn" type="button" title="STOP ALL MOTION: cancel driving, the route, the policy run, a gesture and the arm stream, and send zero velocity. Also: Escape twice, from anywhere in the console.">HALT</button>
     </div>
   </header>
   <!-- the arm guard overridden (rd_base/arm_guard.py): the one state loud enough for a bar on every view. A locked base

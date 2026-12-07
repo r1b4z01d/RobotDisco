@@ -577,13 +577,17 @@ def test_hidden_views_close_their_streams(client):
 
 
 def test_one_halt_in_the_header(client):
-    """HALT has one home: the top left of the console's header, on every view, with Escape twice as its key. The
+    """HALT has one home: the top right corner of the console's header (Bryan, 2026-12-06: "move halt to the right
+    corner"; it was top left), on every view, with Escape twice as its key. The
     pages the console embeds load the same script, which hides their own HALT inside the console (opened in their
     own tab they keep it) and hands Escape to the console. The stop takes no body, so the second send to the
     manager's other port (a bare beacon) is a stop too."""
     index = client.get("/").text
-    nav = index[index.index('<nav class="views"'):index.index("</nav>")]
-    assert 'id="hdr-halt"' in nav and nav.index('id="hdr-halt"') < nav.index('class="nav-btn')       # first in the header
+    header = index[index.index("<header"):index.index("</header>")]
+    assert header.count('id="hdr-halt"') == 1 and 'id="hdr-halt"' not in index[index.index('<nav class="views"'):index.index("</nav>")]
+    right = header[header.index('class="hdr-right"'):]
+    assert right.rindex("<button") == right.index('<button id="hdr-halt"')           # the last control in the header: the corner
+    assert right.index('id="vol-mute"') < right.index('id="hdr-halt"') and ".halt-btn { position: relative; z-index: 90; flex: none; margin-left: 4px;" in client.get("/style.css").text
     assert "/static/halt.js" in index and index.index("/static/halt.js") < index.index("/app.js")
     script = client.get("/static/halt.js").text
     assert "sendBeacon" in script and '"/api/halt"' in script and "Escape" in script and "in-console" in script
@@ -760,6 +764,10 @@ def test_header_volume_sits_beside_the_music_buttons(client):
     # squeezed, the music box gives up the song's name and never its buttons (they used to slide over the volume)
     assert "grid-template-columns: minmax(0, auto) repeat(3, auto)" in css[css.index(".music-box {"):].split("}")[0]
     assert "batt-more" not in css
+    # nothing playing: no "no music" in the header, only the buttons, closed up (Bryan, 2026-12-06)
+    index, script = client.get("/").text, client.get("/app.js").text
+    assert "no music" not in index and '"no music"' not in script and '<span id="music-now" class="mono muted" hidden></span>' in index
+    assert "box.hidden = !text;" in script and ".music-box:has(#music-now[hidden]) { grid-template-columns: repeat(3, auto); }" in css
 
 
 def test_switches_are_chips_from_one_rule(client):

@@ -389,6 +389,10 @@ html body .actlog-ctl label.cb { padding: 0 8px; font-size: 11px; text-transform
 .music-box { display: grid; grid-template-columns: minmax(0, auto) repeat(3, auto); align-items: center; gap: 6px; }
 .music-box #music-now { grid-column: 1; } .music-box #music-prev { grid-column: 2; } .music-box #music-toggle { grid-column: 3; } .music-box #music-next { grid-column: 4; }
 .music-box #music-now { max-width: 420px; overflow: hidden; white-space: nowrap; }
+/* nothing playing: the words are gone and the three buttons close up, with no empty column and its gap left behind */
+.music-box #music-now[hidden] { display: none; }
+.music-box:has(#music-now[hidden]) { grid-template-columns: repeat(3, auto); }
+.music-box:has(#music-now[hidden]) #music-prev { grid-column: 1; } .music-box:has(#music-now[hidden]) #music-toggle { grid-column: 2; } .music-box:has(#music-now[hidden]) #music-next { grid-column: 3; }
 .music-run { display: inline-block; }
 .music-run.scroll { animation: music-slide 10s ease-in-out infinite alternate; }
 @keyframes music-slide { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--over, 0)); } }
@@ -422,8 +426,8 @@ nav.views .nav-btn { white-space: nowrap; }
 .card-top .badge-status + .badge-status { margin-left: 6px; }
 .brand { user-select: none; -webkit-user-select: none; cursor: pointer; }
 /* the arm guard's bar: amber while the base is locked, red while the lock is overridden */
-/* HALT: the console's one stop, top left on every view. Above the map editor and the dialogs (z-index 60-70), which cover the header */
-.halt-btn { position: relative; z-index: 90; flex: none; margin-right: 10px; padding: 6px 16px; font-size: 13px; font-weight: 700; letter-spacing: .08em;
+/* HALT: the console's one stop, in the top right corner on every view. Above the map editor and the dialogs (z-index 60-70), which cover the header */
+.halt-btn { position: relative; z-index: 90; flex: none; margin-left: 4px; padding: 6px 16px; font-size: 13px; font-weight: 700; letter-spacing: .08em;
   color: #fff; background: #c0392b; border: 1px solid #e2675a; border-radius: 6px; cursor: pointer; }
 .halt-btn:hover { background: #d64533; }
 .halt-btn:active, .halt-btn.busy { transform: scale(.96); }

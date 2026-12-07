@@ -841,7 +841,7 @@ async function lmAdd() {
   lmRefresh();
 }
 async function lmGoto(lm) {
-  if (!confirm(`Send the robot to “${lm.name}” (${lmPoseText(lm)})? It drives by itself — be ready to HALT (top left, or Esc twice).`)) return;
+  if (!confirm(`Send the robot to “${lm.name}” (${lmPoseText(lm)})? It drives by itself — be ready to HALT (top right, or Esc twice).`)) return;
   showView("map");        // to the live map as soon as the Go is accepted: the drive is the thing to watch (HALT is in the header on every view)
   try { await post(`/api/landmarks/${encodeURIComponent(lm.id)}/goto`, {}); ok(`goal sent: ${lm.name}`); } catch (e) { err(e); }
 }
@@ -1486,8 +1486,9 @@ document.querySelector(".brand").addEventListener("click", () => showView("backd
 // ---- music: what is playing and pause / next / previous, beside the say box
 function showMusic(m) {
   const on = !!(m && m.available && m.state !== "stopped");
-  const text = on ? [m.artist, m.title].filter(Boolean).join(" — ") + (m.state === "paused" ? "  (paused)" : "") : (m && m.state === "starting" ? "starting the music…" : "no music");
+  const text = on ? [m.artist, m.title].filter(Boolean).join(" — ") + (m.state === "paused" ? "  (paused)" : "") : (m && m.state === "starting" ? "starting the music…" : "");
   const box = $("#music-now");
+  box.hidden = !text;                       // nothing playing: no words at all, only the buttons (Bryan, 2026-12-06)
   if (box.dataset.text !== text) {          // only when the song changes: rewriting it every poll would restart the scroll
     box.dataset.text = text; box.title = text;
     const run = el("span", { class: "music-run" }, text);
