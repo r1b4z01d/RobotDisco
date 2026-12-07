@@ -1135,6 +1135,80 @@ class RosBridge:
         finally:
             self.node.destroy_client(client)
 
+    # ---- every node's parameters, for the Backdoor's Settings section (rd_manager/param_settings.py)
+    def _ask(self, srv_type, name: str, request, timeout: float = 4.0):
+        """One service call that cannot hang this thread: LookupError when nobody serves it or no answer comes."""
+        client = self.node.create_client(srv_type, name, callback_group=self.cb)
+        try:
+            if not client.wait_for_service(timeout_sec=1.0):
+                raise LookupError(f"{name} is not served")
+            fut = client.call_async(request)
+            end = time.monotonic() + timeout
+            while not fut.done():
+                if time.monotonic() > end:
+                    fut.cancel()
+                    raise LookupError(f"{name} did not answer in {timeout:.0f} s")
+                time.sleep(0.01)
+            return fut.result()
+        finally:
+            self.node.destroy_client(client)
+
+    def param_node_names(self) -> list:
+        """The full names of the nodes on the graph, as the parameter services are addressed."""
+        if self.node is None:
+            return []
+        return sorted({(ns.rstrip("/") + "/" + name) for name, ns in self.node.get_node_names_and_namespaces()})
+
+    @staticmethod
+    def _param_value(v):
+        kind = int(v.type)
+        return (kind, {1: lambda: bool(v.bool_value), 2: lambda: int(v.integer_value), 3: lambda: float(v.double_value),
+                       4: lambda: str(v.string_value), 5: lambda: [int(b[0]) if isinstance(b, bytes) else int(b) for b in v.byte_array_value],
+                       6: lambda: [bool(x) for x in v.bool_array_value], 7: lambda: [int(x) for x in v.integer_array_value],
+                       8: lambda: [float(x) for x in v.double_array_value], 9: lambda: [str(x) for x in v.string_array_value]}.get(kind, lambda: None)())
+
+    def param_read(self, node: str) -> list:
+        """[{name, kind, value, description, read_only, range?}] of a node, asked of the node itself. LookupError when
+        it does not answer (not running, or started without parameter services)."""
+        from rcl_interfaces.srv import DescribeParameters, GetParameters, ListParameters
+        if self.node is None:
+            raise LookupError("no ROS")
+        names = list(self._ask(ListParameters, f"{node}/list_parameters", ListParameters.Request(depth=0)).result.names)
+        out = []
+        for i in range(0, len(names), 80):
+            part = names[i:i + 80]
+            values = self._ask(GetParameters, f"{node}/get_parameters", GetParameters.Request(names=part)).values
+            try:
+                described = self._ask(DescribeParameters, f"{node}/describe_parameters", DescribeParameters.Request(names=part)).descriptors
+            except LookupError:
+                described = []
+            for j, name in enumerate(part):
+                kind, value = self._param_value(values[j]) if j < len(values) else (0, None)
+                d = described[j] if j < len(described) else None
+                row = {"name": name, "kind": kind, "value": value, "description": (d.description if d else "") or "", "read_only": bool(d and d.read_only)}
+                if d and d.floating_point_range:
+                    row["range"] = {"from": d.floating_point_range[0].from_value, "to": d.floating_point_range[0].to_value}
+                elif d and d.integer_range:
+                    row["range"] = {"from": d.integer_range[0].from_value, "to": d.integer_range[0].to_value}
+                out.append(row)
+        return out
+
+    def param_write(self, node: str, name: str, kind: int, value) -> tuple:
+        """Set one parameter on a running node: (taken, the node's reason when it was not)."""
+        from rcl_interfaces.msg import Parameter, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        field = {1: "bool_value", 2: "integer_value", 3: "double_value", 4: "string_value", 6: "bool_array_value",
+                 7: "integer_array_value", 8: "double_array_value", 9: "string_array_value"}.get(int(kind))
+        if field is None:
+            return False, "that kind of value cannot be set"
+        try:
+            r = self._ask(SetParameters, f"{node}/set_parameters",
+                          SetParameters.Request(parameters=[Parameter(name=name, value=ParameterValue(type=int(kind), **{field: value}))]))
+        except LookupError as e:
+            return False, str(e)
+        res = r.results[0] if r.results else None
+        return (bool(res and res.successful), "" if res and res.successful else (res.reason if res else "no answer"))
+
     def debrief_send(self, msg: dict) -> None:
         from std_msgs.msg import String
         self.debrief_pub.publish(String(data=json.dumps(msg)))

@@ -89,3 +89,32 @@ def test_no_ip_typed_anywhere_else():
             if ip.search(line) and "test_config.py" not in f and not line.lstrip().startswith("#"):
                 offenders.append(f"{f}:{n}: {line.strip()[:80]}")
     assert not offenders, "\n".join(offenders)
+
+
+def test_values_kept_from_the_console_are_laid_over_the_file(tmp_path, monkeypatch):
+    """The Backdoor's Settings section keeps changed robot.yaml values beside the data (rd_bringup.config.overlay): a
+    key the file has, with a value of the same kind, and nothing else. A bad kept file changes nothing."""
+    f = tmp_path / "settings" / "robot.yaml"
+    monkeypatch.delenv(config.ENV_OVERLAY, raising=False)
+    assert config.overlay_path() is None and config.overlay() == {}              # under pytest: off unless a file is named
+    monkeypatch.setenv(config.ENV_OVERLAY, str(f))
+    own = config.base()
+    low, gain = own["battery"]["low_v"], own["arm"]["servoj"]["gain"]
+    assert config.load() == own and config.overlay() == {}
+    config.save_overlay({"battery.low_v": low + 1, "arm.servoj.gain": gain + 50, "arm.drive_guard.enabled": not own["arm"]["drive_guard"]["enabled"],
+                         "audio.tts_voice": "another", "arm.workspace.no_go_xy": [0.1, 0.2, 0.3, 0.4]})
+    got = config.load()
+    assert got["battery"]["low_v"] == low + 1 and got["arm"]["servoj"]["gain"] == gain + 50 and got["audio"]["tts_voice"] == "another"
+    assert got["arm"]["workspace"]["no_go_xy"] == [0.1, 0.2, 0.3, 0.4] and config.get("battery.low_v") == low + 1
+    assert config.base()["battery"]["low_v"] == low and got["battery"]["full_v"] == own["battery"]["full_v"]      # the file itself is untouched
+    # what is passed over: a key the file does not have, another kind of value, a section, where the kept values live
+    f.write_text("battery.low_v: low\nno.such.key: 1\narm.servoj.gain: 310.5\nbattery: 3\nrobot.data: /tmp/x\narm.servoj.lookahead_time: 1\nbase.footprint: [1.0]\n")
+    assert config.overlay() == {"arm.servoj.lookahead_time": 1.0}
+    assert config.load()["battery"]["low_v"] == low and config.load()["robot"]["data"] == own["robot"]["data"]
+    for junk in ("- a\n", ": : :", "just text", ""):
+        f.write_text(junk)
+        assert config.overlay() == {} and config.load() == own, junk
+    config.save_overlay({"battery.low_v": low + 2})
+    assert config.load()["battery"]["low_v"] == low + 2
+    config.save_overlay({})
+    assert not f.exists() and config.load() == own

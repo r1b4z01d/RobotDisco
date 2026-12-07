@@ -13,6 +13,13 @@ variable spelled RD__<path with __ for dots>, e.g. RD__arm__ip=127.0.0.1 — tha
 packages at mocks without editing the file.
 
 `rd_config arm.ip` prints a value from the shell (launch files and supervisor units use it).
+
+Values changed on the console's Backdoor page (Settings, "Robot File") are kept beside the data, not in the
+repository: <data>/settings/robot.yaml, a flat list of `dotted.key: value`. `load()` lays them over the file, so
+every program that reads robot.yaml has them at its next start. Only a key the file already has, with a value of the
+same kind, is taken; anything else in that file is passed over, and a file that cannot be read changes nothing.
+`base()` is the file as it is in the workspace. $RD_ROBOT_OVERLAY names another file, "" switches it off, and under
+pytest it is off unless that variable is set.
 """
 from __future__ import annotations
 
@@ -26,6 +33,9 @@ import yaml
 
 ENV_PATH = "RD_ROBOT_CONFIG"
 ENV_PREFIX = "RD__"
+ENV_OVERLAY = "RD_ROBOT_OVERLAY"
+# never laid over: where the kept values themselves are found
+FIXED = ("robot.data",)
 FALLBACK = Path("/home/rd/RobotDisco/config/robot.yaml")
 
 _MISSING = object()
@@ -52,13 +62,107 @@ def _load(p: str, mtime: float) -> dict:
         return yaml.safe_load(f) or {}
 
 
-def load(reload: bool = False) -> dict:
+def base(reload: bool = False) -> dict:
+    """The file itself, with nothing kept from the console laid over it."""
     p = path()
     mtime = p.stat().st_mtime if not reload else -1.0
     if reload:
         _load.cache_clear()
+        _laid_over.cache_clear()
         mtime = p.stat().st_mtime
     return _load(str(p), mtime)
+
+
+def overlay_path(of: dict | None = None) -> Path | None:
+    """Where the console keeps changed robot.yaml values, or None when switched off."""
+    env = os.environ.get(ENV_OVERLAY)
+    if env is not None:
+        return Path(env) if env.strip() else None
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return None
+    of = of if of is not None else base()
+    return Path(os.environ.get("RD_DATA_DIR") or (of.get("robot") or {}).get("data") or "/mnt/data") / "settings" / "robot.yaml"
+
+
+def same_kind(own: Any, new: Any) -> bool:
+    """May `new` stand in for the file's `own` value? A switch for a switch, a number for a number (a whole one only
+    for a whole one), text for text, a list for a list of the same kind and length-free; never for a section."""
+    if isinstance(own, bool) or isinstance(new, bool):
+        return isinstance(own, bool) and isinstance(new, bool)
+    if isinstance(own, int):
+        return isinstance(new, int)
+    if isinstance(own, float):
+        return isinstance(new, (int, float))
+    if isinstance(own, str):
+        return isinstance(new, str)
+    if isinstance(own, list):
+        return isinstance(new, list) and bool(own) and bool(new) and all(not isinstance(o, (dict, list)) for o in own) \
+            and all(same_kind(own[0], n) for n in new)
+    return False
+
+
+def overlay(of: dict | None = None) -> dict:
+    """{dotted.key: value} kept from the console: only keys the file has, with values of the same kind."""
+    of = of if of is not None else base()
+    try:
+        op = overlay_path(of)
+        raw = yaml.safe_load(op.read_text()) if op is not None and op.is_file() else None
+    except (OSError, yaml.YAMLError):
+        return {}
+    out = {}
+    for key, value in (raw.items() if isinstance(raw, dict) else ()):
+        own: Any = of
+        for part in str(key).split("."):
+            own = own.get(part, _MISSING) if isinstance(own, dict) else _MISSING
+        if own is not _MISSING and str(key) not in FIXED and same_kind(own, value):
+            out[str(key)] = float(value) if isinstance(own, float) else value
+    return out
+
+
+def save_overlay(values: dict) -> None:
+    """Write {dotted.key: value}; with nothing left the file is removed. OSError when switched off."""
+    op = overlay_path()
+    if op is None:
+        raise OSError("kept robot.yaml values are switched off here")
+    if not values:
+        op.unlink(missing_ok=True)
+    else:
+        op.parent.mkdir(parents=True, exist_ok=True)
+        tmp = op.with_name(op.name + ".tmp")
+        tmp.write_text("# Kept from the console's Backdoor page (Settings, Robot File): laid over config/robot.yaml.\n"
+                       + yaml.safe_dump(dict(sorted(values.items())), default_flow_style=None, sort_keys=False, allow_unicode=True))
+        os.replace(tmp, op)
+    _laid_over.cache_clear()
+
+
+@functools.lru_cache(maxsize=4)
+def _laid_over(p: str, mtime: float, op: str, omtime: float) -> dict:
+    import copy
+    of = _load(p, mtime)
+    kept = overlay(of)
+    if not kept:
+        return of
+    out = copy.deepcopy(of)
+    for key, value in kept.items():
+        *parents, leaf = key.split(".")
+        at = out
+        for part in parents:
+            at = at[part]
+        at[leaf] = value
+    return out
+
+
+def load(reload: bool = False) -> dict:
+    """robot.yaml with the values kept from the console laid over it."""
+    of = base(reload)
+    try:
+        op = overlay_path(of)
+        if op is not None and op.is_file():
+            p = path()
+            return _laid_over(str(p), p.stat().st_mtime, str(op), op.stat().st_mtime)
+    except Exception:  # noqa: BLE001  a kept file must never be why a program cannot read its configuration
+        pass
+    return of
 
 
 def data_dir() -> Path:

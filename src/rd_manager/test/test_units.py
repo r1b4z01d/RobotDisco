@@ -757,3 +757,130 @@ def test_after_a_run_or_a_take_the_robot_is_asked_to_ask_how_it_went(tmp_path):
     assert a.asking is not None
     a.set_enabled(False)
     assert a.asking is None and sent[-1].get("cancel") is True and a.enabled is False
+
+
+def test_every_nodes_settings_are_listed_set_and_kept(tmp_path):
+    """Bryan, 2026-12-06: "Include all configurable stuff. nav2 collision etc". param_settings.py asks the nodes for
+    their own parameters, sets a change on the running node and keeps it in the file every node is handed at its start."""
+    import pytest
+    from rd_bringup import kept_params
+    from rd_manager import param_settings as ps
+    from rd_manager.param_settings import BOOL, DOUBLE, DOUBLE_ARRAY, INTEGER, STRING, STRING_ARRAY, Settings
+    f = tmp_path / "settings" / "params.yaml"
+    nodes = {
+        "/controller_server": [{"name": "FollowPath.max_vel_x", "kind": DOUBLE, "value": 0.26, "description": "top speed", "range": {"from": 0.0, "to": 1.0}},
+                               {"name": "controller_frequency", "kind": DOUBLE, "value": 20.0, "read_only": True},
+                               {"name": "use_sim_time", "kind": BOOL, "value": False}, {"name": "qos_overrides./tf.publisher.depth", "kind": INTEGER, "value": 100}],
+        "/collision_monitor": [{"name": "polygons", "kind": STRING_ARRAY, "value": ["PolygonStop", "PolygonSlow"]},
+                               {"name": "PolygonStop.points", "kind": STRING, "value": "[[0.5, 0.3], [0.5, -0.3]]"}],
+        "/voice": [{"name": "follow_up_seconds", "kind": DOUBLE, "value": 6.0}, {"name": "asr_threads", "kind": INTEGER, "value": 4},
+                   {"name": "llm_enabled", "kind": BOOL, "value": True}, {"name": "hass_token", "kind": STRING, "value": "s3cret"},
+                   {"name": "wake_phrases", "kind": STRING_ARRAY, "value": ["robot disco"]}, {"name": "persona", "kind": STRING, "value": "Robot Disco"}],
+        "/gps/gps_driver": [{"name": "rtk_settings.ntrip_1.username", "kind": STRING, "value": "who"}, {"name": "frame_id", "kind": STRING, "value": "gps"}],
+        "/arm_guard": [{"name": "footprint", "kind": DOUBLE_ARRAY, "value": [0.3, 0.3]}],
+        "/transform_listener_impl_aaaab4734f60": [], "/launch_ros_4976": [], "/bt_navigator_navigate_to_pose_rclcpp_node": [], "/somebodys_new_node": [],
+    }
+    written = []
+
+    def read(node):
+        if node not in nodes:
+            raise LookupError(node)
+        return [dict(p) for p in nodes[node]]
+
+    def write(node, name, kind, value):
+        written.append((node, name, kind, value))
+        if name == "asr_threads" and value > 8:
+            return False, "the node said no"
+        next(p for p in nodes[node] if p["name"] == name)["value"] = value
+        return True, ""
+    s = Settings(lambda: list(nodes), read, write, file=lambda: f)
+
+    # where each node is shown, and which service starts it; a library's helpers are not shown; a new node is not lost
+    assert ps.place("/controller_server") == ("Driving: Navigation", "rd_nav") and ps.place("/collision_monitor") == ("Driving: Base & Collision", "rd_base")
+    assert ps.place("/local_costmap/local_costmap")[1] == "rd_nav" and ps.place("/ur5e/controller_manager") == ("Arm & Hand", "rd_arm")
+    assert ps.place("/controller_manager")[1] == "rd_base" and ps.place("/cameras/scene/scene_rotate")[0] == "Sensors" and ps.place("/x") == ("Other", "")
+    o = s.overview()
+    assert [g["name"] for g in o["groups"]] == ["Voice & Sound", "Driving: Base & Collision", "Driving: Navigation", "Outside", "Other"] and o["kept"] == 0
+    assert ps.place("/slam_toolbox") == ("Driving: Navigation", "rd_slam") and o["file_ok"] is True
+    shown = [n["node"] for g in o["groups"] for n in g["nodes"]]
+    assert "/somebodys_new_node" in shown and not any("transform_listener" in n or "launch_ros" in n or "rclcpp_node" in n for n in shown)
+
+    # a node's settings as the node gives them: every node's plumbing left out, a secret named but never shown
+    v = s.node("/voice")
+    rows = {p["name"]: p for p in v["params"]}
+    assert v["unit"] == "rd_voice" and rows["follow_up_seconds"]["value"] == 6.0 and rows["follow_up_seconds"]["type"] == "number"
+    assert rows["hass_token"] == {**rows["hass_token"], "secret": True, "value": None} and "s3cret" not in str(v)
+    assert "who" not in str(s.node("/gps/gps_driver")) and [p["name"] for p in s.node("/controller_server")["params"]] == ["FollowPath.max_vel_x", "controller_frequency"]
+    with pytest.raises(LookupError):
+        s.node("/not_running")
+    with pytest.raises(LookupError):
+        s.node("/launch_ros_4976")
+
+    # a change: set on the running node, and kept with its type
+    r = s.set("/controller_server", "FollowPath.max_vel_x", "0.3")
+    assert r["live"] and r["value"] == 0.3 and r["unit"] == "rd_nav" and "after rd_nav restarts" in r["message"]
+    assert written[-1] == ("/controller_server", "FollowPath.max_vel_x", DOUBLE, 0.3)
+    assert s.set("/voice", "follow_up_seconds", 8)["value"] == 8.0 and isinstance(kept_params.load(f)["/voice"]["follow_up_seconds"], float)
+    assert s.set("/voice", "llm_enabled", "false")["value"] is False and s.set("/voice", "wake_phrases", '["robot disco", "hey disco"]')["live"]
+    assert s.set("/arm_guard", "footprint", [1, 2])["value"] == [1.0, 2.0]
+    assert s.set("/voice", "asr_threads", 6.0)["value"] == 6 and kept_params.load(f)["/voice"]["asr_threads"] == 6
+    with pytest.raises(ValueError, match="the node said no"):       # the running node refuses a value: it is not kept either
+        s.set("/voice", "asr_threads", 64)
+    assert kept_params.load(f)["/voice"]["asr_threads"] == 6
+    # the console itself is not started by a launch file: set live, said so, and not kept
+    nodes["/rd_manager"] = [{"name": "rate", "kind": DOUBLE, "value": 1.0}, {"name": "fixed", "kind": DOUBLE, "value": 1.0, "read_only": True}]
+    r = s.set("/rd_manager", "rate", 2)
+    assert r["live"] and r["kept"] is False and "lasts until it restarts" in r["message"] and "/rd_manager" not in kept_params.load(f)
+    with pytest.raises(ValueError, match="not handed kept values"):
+        s.set("/rd_manager", "fixed", 2)
+    assert s.node("/rd_manager")["kept_at_start"] is False and s.node("/voice")["kept_at_start"] is True
+    del nodes["/rd_manager"]
+    n = len(written)
+    r = s.set("/controller_server", "controller_frequency", 30)       # read only while it runs: not sent, kept for the next start
+    assert not r["live"] and r["kept"] and len(written) == n and "read only" in r["message"] and kept_params.load(f)["/controller_server"]["controller_frequency"] == 30.0
+    text = f.read_text()
+    assert "/controller_server:" in text and "ros__parameters:" in text and "FollowPath.max_vel_x: 0.3" in text and "follow_up_seconds: 8.0" in text
+
+    # what is refused, and nothing of it is kept
+    before = kept_params.load(f)
+    for node, name, value, err in (("/voice", "follow_up_seconds", "soon", ValueError), ("/voice", "asr_threads", 2.5, ValueError),
+                                   ("/voice", "llm_enabled", "maybe", ValueError), ("/voice", "wake_phrases", "robot disco", ValueError),
+                                   ("/voice", "wake_phrases", [], ValueError), ("/voice", "persona", 7, ValueError),
+                                   ("/controller_server", "FollowPath.max_vel_x", 3.0, ValueError),           # outside the node's own limits
+                                   ("/voice", "hass_token", "x", PermissionError), ("/gps/gps_driver", "rtk_settings.ntrip_1.username", "x", PermissionError),
+                                   ("/voice", "no_such", 1, LookupError), ("/not_running", "a", 1, LookupError)):
+        with pytest.raises(err):
+            s.set(node, name, value)
+    assert kept_params.load(f) == before
+
+    # what was changed, the kept marks on the node's rows, and Reset
+    assert {(c["node"], c["name"]) for c in s.changed()} >= {("/controller_server", "FollowPath.max_vel_x"), ("/voice", "asr_threads")}
+    rows = {p["name"]: p for p in s.node("/voice")["params"]}
+    assert rows["asr_threads"]["kept"] == 6 and rows["asr_threads"]["value"] == 6 and "kept" not in rows["persona"]
+    assert s.overview()["kept"] == 7 and next(n for g in s.overview()["groups"] for n in g["nodes"] if n["node"] == "/voice")["kept"] == 4
+    r = s.reset("/voice", "asr_threads")
+    assert r["was_kept"] and "after rd_voice restarts" in r["message"] and "asr_threads" not in kept_params.load(f)["/voice"]
+    assert s.reset("/voice", "asr_threads")["was_kept"] is False
+
+    # a node with kept values that is not running is still listed, with what waits for it
+    del nodes["/arm_guard"]
+    waiting = next(n for g in s.overview()["groups"] for n in g["nodes"] if n["node"] == "/arm_guard")
+    assert waiting == {"node": "/arm_guard", "unit": "rd_base", "running": False, "kept": 1}
+    a = s.node("/arm_guard")
+    assert a["running"] is False and a["params"][0]["kept"] == [1.0, 2.0] and a["params"][0]["absent"]
+    for node, params in list(kept_params.load(f).items()):
+        for name in list(params):
+            s.reset(node, name)
+    assert not f.exists() and s.overview()["kept"] == 0              # nothing kept: no file for the nodes to be handed
+
+    # a hand edit that left something the nodes cannot be handed: said so, and what is good in it is still listed
+    f.write_text("/voice:\n  ros__parameters:\n    asr_threads: 6\n    nested: {a: 1}\n")
+    o = s.overview()
+    assert o["file_ok"] is False and o["kept"] == 1 and kept_params.usable(f) is None
+
+    # what hides a value: logins and keys, where the house is, the GPS's corrections, the household's other services
+    for name in ("hass_token", "login.password", "login.user", "ntrip_settings.caster", "rtk_settings.ip_server_1.port", "weather_latitude", "weather_longitude",
+                 "weather_place", "location_name", "hass_url", "plex_server", "plexamp_url", "site.weather.place", "gps.rtk.mountpoint", "api_key"):
+        assert ps.UNSEEN.search(name), name
+    for name in ("volume_max", "FollowPath.max_vel_x", "plan_tries", "latency_compensation", "PolygonStop.points", "wake_phrases", "long_press_s", "arm.ip"):
+        assert not ps.UNSEEN.search(name), name

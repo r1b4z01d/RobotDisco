@@ -25,6 +25,8 @@ def _app(tmp_path, monkeypatch, supervisor_url, **kw):
     monkeypatch.delenv("RD_EVALS_DIR", raising=False)
     monkeypatch.setenv("RD_DOOR_CONFIG", str(tmp_path / "door_pass.yaml"))       # the door pass's settings file, not the robot's
     monkeypatch.setenv("RD_FACE_SETTINGS", str(tmp_path / "face_settings.yaml"))  # the face's switches, likewise
+    monkeypatch.setenv("RD_KEPT_PARAMS", str(tmp_path / "settings" / "params.yaml"))   # the Settings section's kept values, likewise
+    monkeypatch.setenv("RD_ROBOT_OVERLAY", str(tmp_path / "settings" / "robot.yaml"))
     return build_app(ros=False, sim=False, data_dir=str(tmp_path), robot_url="http://robot:8092", supervisor_url=supervisor_url,
                      maps_dir=tmp_path / "maps", landmarks_dir=tmp_path / "landmarks", routes_dir=tmp_path / "routes", **kw)
 
@@ -116,7 +118,7 @@ def test_odometry_check_without_ros(client):
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 10
+    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 11
     names = re.findall(r'<a href="#[a-z]+">([^<]+)</a>', page)
     assert names == sorted(names, key=str.lower)                               # the menu is in alphabetical order
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
@@ -253,6 +255,40 @@ def test_teleop_page_and_its_config(client):
     assert client.get("/api/teleop").json()["running"] is False                   # no ROS in this test
     assert client.post("/api/teleop/cmd", json={"name": "rec"}).status_code == 503
     assert client.get("/api/robot").json()["url"].endswith("/teleop/")
+
+
+def test_the_backdoor_has_a_settings_section_for_every_nodes_parameters(client):
+    """Bryan, 2026-12-06: "Include all configurable stuff. nav2 collision etc". With no ROS in this test there are no
+    nodes to list; the launch test sets a Nav2 value through the same routes."""
+    page = client.get("/backdoor/").text
+    for mark in ('<a href="#settings">Settings</a>', '<div class="card" id="sec-settings">', 'id="set-find"', 'id="set-changed"',
+                 "fetch('/api/settings')", "'/api/settings/node?node='", "fetch('/api/settings/set'", "fetch('/api/settings/reset'",
+                 "if (name === 'settings') setLoad();"):
+        assert mark in page, mark
+    o = client.get("/api/settings").json()
+    assert o["groups"] == [{"name": "Robot File", "nodes": [{"node": "robot.yaml", "unit": "", "running": True, "kept": 0}]}]
+    assert o["kept"] == 0 and o["file"].endswith("settings/params.yaml") and o["file_ok"] is True
+    assert client.get("/api/settings/changed").json() == {"changed": []}
+    # robot.yaml is one more entry: its values kept beside the data and laid over the file, never written into the repository
+    from rd_bringup import config
+    rows = {p["name"]: p for p in client.get("/api/settings/node", params={"node": "robot.yaml"}).json()["params"]}
+    assert rows["battery.low_v"]["value"] == config.base()["battery"]["low_v"] and rows["battery.low_v"]["type"] == "number"
+    assert rows["site.weather.latitude"] == {**rows["site.weather.latitude"], "secret": True, "value": None}       # where the house is: not shown
+    assert rows["gps.rtk.mountpoint"]["value"] is None and rows["base.footprint"]["read_only"] and rows["arm.tool_voltage"]["read_only"]
+    r = client.post("/api/settings/set", json={"node": "robot.yaml", "name": "battery.low_v", "value": "35.5"}).json()
+    assert r["kept"] and r["live"] is False and config.load()["battery"]["low_v"] == 35.5 and config.base()["battery"]["low_v"] != 35.5
+    assert client.get("/api/settings").json()["kept"] == 1
+    assert client.get("/api/settings/changed").json()["changed"] == [{"node": "robot.yaml", "group": "Robot File", "unit": "", "name": "battery.low_v", "value": 35.5}]
+    for name, value, code in (("battery.low_v", "low", 400), ("arm.tool_voltage", 24, 400), ("robot.data", "/tmp", 400), ("base.footprint", "[]", 400),
+                              ("site.weather.latitude", 1.0, 403), ("gps.rtk.caster", "x", 403), ("no.such", 1, 404)):
+        assert client.post("/api/settings/set", json={"node": "robot.yaml", "name": name, "value": value}).status_code == code, name
+    assert client.post("/api/settings/reset", json={"node": "robot.yaml", "name": "battery.low_v"}).json()["was_kept"] is True
+    assert config.load()["battery"]["low_v"] == config.base()["battery"]["low_v"] and client.get("/api/settings").json()["kept"] == 0
+    assert client.get("/api/settings/node", params={"node": "/controller_server"}).status_code == 404
+    assert client.post("/api/settings/set", json={"node": "/controller_server", "name": "a"}).status_code == 400
+    assert client.post("/api/settings/set", json={"node": "/controller_server", "name": "a", "value": 1}).status_code == 404
+    assert client.post("/api/settings/set", json={"node": "/voice", "name": "hass_token", "value": "x"}).status_code == 403
+    assert client.post("/api/settings/reset", json={"node": "/voice", "name": "a"}).json()["was_kept"] is False
 
 
 def test_the_teleop_page_has_a_chip_for_asking_how_it_went(client, tmp_path):

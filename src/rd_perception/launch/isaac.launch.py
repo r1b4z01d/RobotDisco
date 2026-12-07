@@ -22,6 +22,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import ComposableNodeContainer, Node
+from rd_bringup.kept_params import overlay as kept     # a component is not handed the kept settings file: its entry here is
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -45,7 +46,7 @@ def generate_launch_description():
         composable_node_descriptions=[
             # GPU image pipeline for the tag detector: rectify the D435 colour image once
             ComposableNode(package='isaac_ros_image_proc', plugin='nvidia::isaac_ros::image_proc::RectifyNode',
-                           name='rectify_color', parameters=[{'output_width': 1280, 'output_height': 720}],
+                           name='rectify_color', parameters=[{'output_width': 1280, 'output_height': 720}, *kept('/rectify_color')],
                            remappings=[('image_raw', '/camera/camera/color/image_raw'),
                                        ('camera_info', '/camera/camera/color/camera_info'),
                                        ('image_rect', '/camera/color/image_rect'),
@@ -53,20 +54,22 @@ def generate_launch_description():
                            condition=IfCondition(apriltag)),
             ComposableNode(package='isaac_ros_apriltag', plugin='nvidia::isaac_ros::apriltag::AprilTagNode',
                            name='apriltag', parameters=[{'size': 0.15, 'max_tags': 16, 'tile_size': 4,
-                                                         'backends': 'CUDA', 'tag_family': 'tag36h11'}],
+                                                         'backends': 'CUDA', 'tag_family': 'tag36h11'}, *kept('/apriltag')],
                            remappings=[('image', '/camera/color/image_rect'), ('camera_info', '/camera/color/camera_info_rect'),
                                        ('tag_detections', '/tag_detections')],
                            condition=IfCondition(apriltag)),
             # the localizer takes isaac_ros_pointcloud_interfaces/FlatScan, not LaserScan: convert the lidar scan first
             ComposableNode(package='isaac_ros_pointcloud_utils',
                            plugin='nvidia::isaac_ros::pointcloud_utils::LaserScantoFlatScanNode', name='laserscan_to_flatscan',
+                           parameters=kept('/laserscan_to_flatscan') or None,
                            remappings=[('scan', '/rp_s2e_lidar/scan_filtered')],
                            condition=IfCondition(grid)),
             ComposableNode(package='isaac_ros_occupancy_grid_localizer',
                            plugin='nvidia::isaac_ros::occupancy_grid_localizer::OccupancyGridLocalizerNode',
                            name='occupancy_grid_localizer',
                            parameters=[{**map_params, 'loc_result_frame': 'map', 'map_yaml_path': map_yaml,
-                                        'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}],
+                                        'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)},
+                                       *kept('/occupancy_grid_localizer')],
                            remappings=[('localization_result', '/initialpose')],   # NOT flatscan_localization: every message on that topic triggers a localization
                            condition=IfCondition(grid)),
             ComposableNode(package='isaac_ros_visual_slam', plugin='nvidia::isaac_ros::visual_slam::VisualSlamNode',
@@ -75,7 +78,8 @@ def generate_launch_description():
                                         'num_cameras': 2, 'base_frame': 'base_link', 'enable_localization_n_mapping': False,
                                         'publish_map_to_odom_tf': False, 'publish_odom_to_base_tf': False,
                                         'image_jitter_threshold_ms': 75.0,   # the IR pair runs at 15 fps (66.7 ms); the default 34 ms expects 30 fps
-                                        'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}],
+                                        'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)},
+                                       *kept('/visual_slam')],
                            remappings=[('visual_slam/image_0', '/camera/camera/infra1/image_rect_raw'),
                                        ('visual_slam/camera_info_0', '/camera/camera/infra1/camera_info'),
                                        ('visual_slam/image_1', '/camera/camera/infra2/image_rect_raw'),

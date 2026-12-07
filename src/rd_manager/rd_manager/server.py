@@ -820,6 +820,55 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         time.sleep(0.5)
         return meter.auto_expose(list(devs), frame, meter.v4l2_setter(devs))
 
+    # Every node's own settings, for the Backdoor's Settings section (param_settings.py): asked of the nodes, set on
+    # them, and kept in <data>/settings/params.yaml, which every node is handed at its start (rd_bringup/kept_params.py)
+    from .param_settings import RobotFile, Settings
+    settings = Settings(node_names=lambda: B.param_node_names() if B else [],
+                        read=lambda node: B.param_read(node) if B else (_ for _ in ()).throw(LookupError("no ROS")),
+                        write=lambda node, name, kind, value: B.param_write(node, name, kind, value) if B else (False, "no ROS"),
+                        robot=RobotFile())          # the kept files are where rd_bringup says: the one place the nodes look too
+
+    def _settings(fn, *a):
+        try:
+            return fn(*a)
+        except LookupError as e:
+            raise HTTPException(404, str(e) or "not found")
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(500, f"it could not be kept: {e}")
+
+    @app.get("/api/settings")
+    def api_settings():
+        """The nodes with settings, under their headings, and how many values are kept: param_settings.Settings.overview."""
+        return settings.overview()
+
+    @app.get("/api/settings/node")
+    def api_settings_node(node: str):
+        """One node's settings as the node itself gives them (?node=/controller_server)."""
+        return _settings(settings.node, node)
+
+    @app.get("/api/settings/changed")
+    def api_settings_changed():
+        """Every kept value: what differs from the repository's own."""
+        return {"changed": settings.changed()}
+
+    @app.post("/api/settings/set")
+    def api_settings_set(body: dict = Body(...)):
+        """{node, name, value}: set it on the running node and keep it for every start after."""
+        if not isinstance(body.get("node"), str) or not isinstance(body.get("name"), str) or "value" not in body:
+            raise HTTPException(400, "node, name, value")
+        return _settings(settings.set, body["node"], body["name"], body["value"])
+
+    @app.post("/api/settings/reset")
+    def api_settings_reset(body: dict = Body(...)):
+        """{node, name}: no longer kept; the repository's own value is back at the service's next start."""
+        if not isinstance(body.get("node"), str) or not isinstance(body.get("name"), str):
+            raise HTTPException(400, "node, name")
+        return _settings(settings.reset, body["node"], body["name"])
+
     # "How did that go?" after a policy run or a recorded take (after_run.py): the switch is the VLA Teleop page's chip
     from .after_run import AfterRun
     after_run = AfterRun(Path(data_dir) / "ask_after_run.json", evals,

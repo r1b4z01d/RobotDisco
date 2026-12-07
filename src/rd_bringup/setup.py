@@ -21,5 +21,9 @@ setup(
     maintainer_email='bryanribas@gmail.com',
     description='Robot Disco top-level launch files, the robot.yaml config loader, supervisor units',
     license='CC-BY-NC-SA-4.0',
-    entry_points={'console_scripts': ['rd_config = rd_bringup.config:main']},
+    entry_points={
+        'console_scripts': ['rd_config = rd_bringup.config:main'],
+        # every node a launch starts is handed the settings kept on the Backdoor page (rd_bringup/kept_params.py)
+        'launch_ros.node_action': ['rd_kept_params = rd_bringup.kept_params:KeptParams'],
+    },
 )

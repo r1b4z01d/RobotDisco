@@ -25,6 +25,7 @@ from launch_ros.actions import Node
 PORT = 18092
 TMP = Path(tempfile.mkdtemp())
 os.environ["RD_LANDMARKS_DIR"] = str(TMP / "landmarks")
+os.environ["RD_KEPT_PARAMS"] = str(TMP / "settings" / "params.yaml")      # the Settings section keeps its values here, not on a real data disk
 
 
 @pytest.mark.launch_test
@@ -204,6 +205,38 @@ class TestManager(unittest.TestCase):
         status, r = post('/api/voice/text', {'text': 'robot disco stop the music'})
         self.assertEqual(status, 200, r)
         self.wait_for(lambda: get('/api/music')['state'] == 'stopped', 15, 'the music to stop')
+
+    def test_9_settings_of_every_node_nav2_included(self):
+        """The Backdoor's Settings section against real nodes: Nav2's controller and the voice node are listed under
+        their headings, give their own parameters, take a change live, and the change is kept in the file every node
+        is handed at its start."""
+        import yaml
+        o = get('/api/settings')
+        by = {n['node']: (g['name'], n) for g in o['groups'] for n in g['nodes']}
+        self.assertEqual(by['/controller_server'][0], 'Driving: Navigation')
+        self.assertEqual(by['/voice'][0], 'Voice & Sound')
+        self.assertEqual(by['/voice'][1]['unit'], 'rd_voice')
+        self.assertFalse([n for n in by if 'transform_listener' in n or n.startswith('/launch_ros')])
+        nav = get('/api/settings/node?node=/controller_server')
+        self.assertGreater(len(nav['params']), 20, "Nav2's controller did not give its parameters")
+        rows = {p['name']: p for p in nav['params']}
+        self.assertIn('controller_frequency', rows)
+        self.assertNotIn('use_sim_time', rows)
+        name = next(n for n, p in sorted(rows.items()) if p['kind'] == 3 and not p['read_only'] and 'tolerance' in n)
+        want = round(float(rows[name]['value']) + 0.01, 4)
+        code, r = post('/api/settings/set', {'node': '/controller_server', 'name': name, 'value': want})
+        self.assertTrue(code == 200 and r['ok'] and r['live'], r)
+        self.assertEqual({p['name']: p for p in get('/api/settings/node?node=/controller_server')['params']}[name]['value'], want)
+        voice = {p['name']: p for p in get('/api/settings/node?node=/voice')['params']}
+        self.assertTrue(voice['hass_token'].get('secret') and voice['hass_token']['value'] is None)
+        self.assertTrue(post('/api/settings/set', {'node': '/voice', 'name': 'follow_up_seconds', 'value': '7.5'})[1]['live'])
+        self.assertEqual(post('/api/settings/set', {'node': '/voice', 'name': 'follow_up_seconds', 'value': 'soon'})[0], 400)
+        kept = yaml.safe_load((TMP / 'settings' / 'params.yaml').read_text())
+        self.assertEqual(kept, {'/controller_server': {'ros__parameters': {name: want}}, '/voice': {'ros__parameters': {'follow_up_seconds': 7.5}}})
+        self.assertEqual({(c['node'], c['name']) for c in get('/api/settings/changed')['changed']}, {('/controller_server', name), ('/voice', 'follow_up_seconds')})
+        for node, n in (('/controller_server', name), ('/voice', 'follow_up_seconds')):
+            self.assertTrue(post('/api/settings/reset', {'node': node, 'name': n})[1]['was_kept'])
+        self.assertFalse((TMP / 'settings' / 'params.yaml').exists())
 
     def test_5_say_and_ws(self):
         status, r = post('/api/say', {'text': 'hello from the manager', 'wait': True})

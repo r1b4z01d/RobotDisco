@@ -56,6 +56,25 @@
   .deck .key.big { font-size: 36px; } .deck .key.emoji { font-size: 44px; font-weight: 400; font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; }
   .deck.unplugged { opacity: .62; }
   @media (max-width: 700px) { .deck { grid-template-columns: repeat(5, 58px); gap: 8px; padding: 10px; } .deck .key { width: 58px; height: 58px; font-size: 11px; } .deck .key.big { font-size: 24px; } .deck .key.emoji { font-size: 30px; } }
+  /* Settings: every node's own parameters, under headings. Names and values come from ROS: shown as they are */
+  #set-groups .tog { margin: 0; } #set-find { width: 220px; }
+  #set-nodes details { border: 1px solid #2a2e36; border-radius: 8px; margin: 8px 0; background: #191c21; }
+  #set-nodes summary { cursor: pointer; padding: 8px 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; list-style: none; }
+  #set-nodes summary::-webkit-details-marker { display: none; }
+  #set-nodes summary::before { content: "▸"; color: #8a94a6; } #set-nodes details[open] > summary::before { content: "▾"; }
+  #set-nodes summary .nm { font-family: var(--mono); font-size: 13px; text-transform: none; color: #fff; }
+  #set-nodes .body { padding: 2px 12px 10px; overflow-x: auto; }
+  table.set { width: auto; max-width: 100%; } table.set td { padding: 3px 10px 3px 0; vertical-align: middle; }
+  table.set .pn { font-family: var(--mono); font-size: 12px; text-transform: none; white-space: nowrap; }
+  table.set .pv { width: 260px; } table.set .pv input, table.set .pv select { width: 260px; box-sizing: border-box; font-family: var(--mono); font-size: 12px; }
+  table.set .pv span { display: inline-block; max-width: 420px; overflow-wrap: anywhere; font-size: 12px; }
+  table.set .pt { color: #8a94a6; font-size: 12px; white-space: nowrap; }
+  table.set tr.kept .pn { color: #7fd4ff; } table.set tr.kept .pv input, table.set tr.kept .pv select { border-color: #2f6fed; }
+  table.set .ps { font-size: 12px; max-width: 380px; text-transform: none; }
+  table.set button { padding: 2px 8px; font-size: 12px; }
+  .set-note { font-size: 12px; color: #8a94a6; margin: 4px 0 8px; text-transform: none; }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid #3a4454; color: #8a94a6; white-space: nowrap; }
+  .pill.kept { border-color: #2f6fed; color: #7fd4ff; } .pill.off { border-color: #6b4a1e; color: #e0a550; }
 </style>
 <link rel="stylesheet" href="/static/hand.css?v=1"><link rel="stylesheet" href="/static/touch.css?v=1"><script src="/static/halt.js?v=1"></script></head>
 <body><main>
@@ -69,6 +88,7 @@
   <a href="#hand">Hand</a>
   <a href="#home">Home Assistant</a>
   <a href="#odometry">Odometry</a>
+  <a href="#settings">Settings</a>
   <a href="#deck">Stream Deck</a>
   <a href="#arm">UR5e</a>
   <a href="#wled">WLED</a>
@@ -183,6 +203,19 @@
   </div>
   <pre id="odo-lines" class="mono" style="max-height:220px;white-space:pre-wrap"></pre>
 </div>
+<!-- Settings: every parameter of every running node, asked of the nodes themselves (Bryan, 2026-12-06: "Include all
+     configurable stuff. nav2 collision etc"). rd_manager/param_settings.py; kept values: rd_bringup/kept_params.py -->
+<div class="card" id="sec-settings">
+  <div class="row"><b>Settings</b> <span id="set-state" class="mono muted asis">…</span>
+    <input id="set-find" placeholder="find a setting" title="looks through the names and descriptions of every setting under the heading that is open">
+    <label class="tog" title="only what has been changed here and kept, under every heading"><input type="checkbox" id="set-changed" onchange="setRender()"> Changed Only</label>
+    <button onclick="setLoad(true)" title="ask the robot again which nodes are running">↻</button>
+  </div>
+  <div class="row" id="set-groups"></div>
+  <div class="set-note">Every running node's own settings, asked of the node, and robot.yaml. Press Enter in a box to change one: it is set on the running node at once and kept for every start after. A node that reads a setting only when it starts uses the new value after its service restarts (Services tab); nothing can tell from outside which kind a setting is. A value the node refuses is not kept. Reset gives the setting back its own value at the service's next start. Logins, tokens and where the house is are not shown.</div>
+  <div id="set-nodes"></div>
+</div>
+
 <div class="card" id="sec-deck">
   <div class="row"><b>Stream Deck</b> <span id="deck-state" class="mono muted">…</span>
     <label class="tog" style="margin-left:auto" title="The whole Stream Deck, for everything that uses it. Off: every key is dark and does nothing, HALT and the teleop keys included, until it is switched on again. Kept across restarts."><input type="checkbox" id="deck-on" onchange="deckSet(this)" disabled><span>Enabled</span></label></div>
@@ -507,6 +540,112 @@ function wledSlide(el, key, done) {
 }
 setInterval(wledLoad, 3000);
 
+// ---- Settings: every node's parameters (GET /api/settings, /api/settings/node; POST /api/settings/set, /reset)
+const SET = { groups: [], group: '', nodes: {}, open: new Set(), loaded: false };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function setLoad(again) {
+  let d;
+  try { d = await (await fetch('/api/settings')).json(); } catch (e) { $('set-state').textContent = 'the console does not answer'; return; }
+  SET.groups = d.groups || []; SET.loaded = true;
+  if (again) SET.nodes = {};
+  const nodes = SET.groups.reduce((n, g) => n + g.nodes.length, 0);
+  $('set-state').textContent = `${nodes} entries · ${d.kept} kept` + (d.file_ok === false ? ' · THE KEPT FILE WAS EDITED BY HAND INTO SOMETHING THE NODES CANNOT BE HANDED: NONE OF IT IS IN FORCE' : '');
+  $('set-state').className = 'mono asis ' + (d.file_ok === false ? 'bad' : 'muted');
+  try { SET.group = SET.group || localStorage.getItem('backdoor.settings.group') || ''; } catch (e) { /* storage blocked */ }
+  if (!SET.groups.some((g) => g.name === SET.group)) SET.group = SET.groups.length ? SET.groups[0].name : '';
+  setRender();
+}
+function setGroup(name) {
+  SET.group = name;
+  try { localStorage.setItem('backdoor.settings.group', name); } catch (e) { /* storage blocked */ }
+  setRender();
+}
+async function setNode(node, again) {
+  if (SET.nodes[node] && !again) return SET.nodes[node];
+  try {
+    const r = await fetch('/api/settings/node?node=' + encodeURIComponent(node));
+    SET.nodes[node] = r.ok ? await r.json() : { node, error: (await r.json().catch(() => ({}))).detail || ('no answer (' + r.status + ')'), params: [] };
+  } catch (e) { SET.nodes[node] = { node, error: 'the console does not answer', params: [] }; }
+  return SET.nodes[node];
+}
+function setShown(value) { return value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value); }
+function setRow(node, p, find, liveOnly) {
+  if (find && !(p.name.toLowerCase().includes(find) || (p.description || '').toLowerCase().includes(find))) return '';
+  const kept = 'kept' in p, id = encodeURIComponent(node) + '|' + encodeURIComponent(p.name);
+  let box;
+  const fixed = p.fixed || (p.read_only && liveOnly);       // nothing this page can do with it
+  if (p.secret) box = '<span class="muted">hidden</span>';
+  else if (fixed) box = `<span class="mono asis" title="${esc(p.description || 'not changed from this page')}">${esc(setShown(p.value))}</span>`;
+  else if (p.absent) box = `<span class="mono asis">${esc(setShown(p.kept))}</span>`;
+  else if (p.kind === 1) box = `<select data-set="${id}" onchange="setSend(this)"><option${p.value ? ' selected' : ''}>true</option><option${p.value ? '' : ' selected'}>false</option></select>`;
+  else box = `<input data-set="${id}" value="${esc(setShown(p.value))}" onkeydown="if (event.key === 'Enter') setSend(this)" spellcheck="false">`;
+  const range = p.range ? ` · ${p.range.from} to ${p.range.to}` : '';
+  const note = p.absent ? 'kept for a setting the node does not have now'
+    : kept && setShown(p.kept) !== setShown(p.value) ? `kept: ${esc(setShown(p.kept))} (in force after a restart)` : kept ? 'kept' : '';
+  return `<tr class="${kept ? 'kept' : ''}" title="${esc(p.description || '')}"><td class="pn">${esc(p.name)}</td><td class="pv">${box}</td>`
+    + `<td class="pt">${esc(p.type)}${range}${fixed ? ' · not changed here' : p.read_only && !p.absent ? ' · at start only' : ''}</td>`
+    + `<td class="ps asis" data-note="${id}">${note}</td><td>${kept ? `<button data-reset="${id}" onclick="setReset(this)" title="no longer kept: its own value is back at the service's next start">Reset</button>` : ''}</td></tr>`;
+}
+function setNodeBody(info, find) {
+  if (info.error) return `<div class="set-note warn">${esc(info.error)}</div>`;
+  const rows = info.params.map((p) => setRow(info.node, p, find, info.kept_at_start === false)).join('');
+  const head = (info.running ? '' : '<div class="set-note warn">Not running now: only what is kept for it is shown.</div>')
+    + (info.kept_at_start === false ? '<div class="set-note warn">A change here is set on the running node only: this one is not handed kept values at its start, so it lasts until it restarts.</div>' : '')
+    + (info.node === 'robot.yaml' ? '<div class="set-note">config/robot.yaml: the programs read it when they start, so a change is kept beside the data (never written into the repository) and used after the services restart. Where the house is and the GPS corrections are not shown.</div>' : '');
+  return head + (rows ? `<table class="set">${rows}</table>` : `<div class="set-note">${find ? 'Nothing here by that name.' : 'This node has no settings of its own.'}</div>`);
+}
+async function setRender() {
+  if (!SET.loaded) return;
+  const changedOnly = $('set-changed').checked, find = $('set-find').value.trim().toLowerCase();
+  $('set-groups').innerHTML = changedOnly ? '' : SET.groups.map((g) => {
+    const kept = g.nodes.reduce((n, x) => n + x.kept, 0);
+    return `<label class="tog"><input type="radio" name="set-group" ${g.name === SET.group ? 'checked' : ''} onchange="setGroup('${esc(g.name)}')"> ${esc(g.name)}${kept ? ' · ' + kept : ''}</label>`;
+  }).join('');
+  const list = changedOnly ? SET.groups.flatMap((g) => g.nodes.filter((n) => n.kept)) : ((SET.groups.find((g) => g.name === SET.group) || {}).nodes || []);
+  const wanted = (n) => changedOnly || find || SET.open.has(n.node);          // a search opens every node under the heading
+  const html = [];
+  for (const n of list) {
+    const info = wanted(n) ? await setNode(n.node) : SET.nodes[n.node];
+    let body = info ? setNodeBody(changedOnly ? { ...info, params: info.params.filter((p) => 'kept' in p) } : info, find) : '';
+    if (find && info && !info.error && !info.params.some((p) => p.name.toLowerCase().includes(find) || (p.description || '').toLowerCase().includes(find))) continue;
+    html.push(`<details data-node="${esc(n.node)}" ${wanted(n) ? 'open' : ''} ontoggle="setToggle(this)"><summary><span class="nm">${esc(n.node)}</span>`
+      + (n.unit ? `<span class="pill asis" title="the service that starts this node: restart it on the Services tab">${esc(n.unit)}</span>` : '')
+      + (n.kept ? `<span class="pill kept">${n.kept} kept</span>` : '') + (n.running ? '' : '<span class="pill off">not running</span>')
+      + `</summary><div class="body">${body}</div></details>`);
+  }
+  $('set-nodes').innerHTML = html.join('') || `<div class="set-note">${changedOnly ? 'Nothing has been changed here: every setting has its own value.' : find ? 'Nothing under this heading by that name.' : 'No nodes under this heading.'}</div>`;
+}
+async function setToggle(el) {
+  const node = el.dataset.node;
+  if ($('set-changed').checked || $('set-find').value.trim()) return;       // opened by the search, not by a click: not remembered
+  if (el.open && !SET.open.has(node)) { SET.open.add(node); el.querySelector('.body').innerHTML = '<div class="set-note">asking the node…</div>'; el.querySelector('.body').innerHTML = setNodeBody(await setNode(node), $('set-find').value.trim().toLowerCase()); }
+  else if (!el.open) SET.open.delete(node);
+}
+function setKey(el, attr) { const [node, name] = el.getAttribute(attr).split('|').map(decodeURIComponent); return { node, name }; }
+function setNote(id, text, cls) { const n = document.querySelector(`[data-note="${CSS.escape(id)}"]`); if (n) { n.textContent = text; n.className = 'ps asis ' + (cls || ''); } }
+async function setSend(el) {
+  const id = el.getAttribute('data-set'), { node, name } = setKey(el, 'data-set');
+  const p = (SET.nodes[node] || { params: [] }).params.find((x) => x.name === name) || {};
+  let value = el.value;
+  if (p.kind === 1) value = el.value === 'true';
+  else if (p.kind === 2 || p.kind === 3) value = el.value.trim() === '' || Number.isNaN(Number(el.value)) ? el.value : Number(el.value);
+  setNote(id, 'setting…');
+  const r = await fetch('/api/settings/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ node, name, value }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { setNote(id, d.detail || 'refused (' + r.status + ')', 'bad'); return; }
+  await setNode(node, true); await setLoad();
+  setNote(id, d.message, d.live ? 'ok' : 'warn');
+}
+async function setReset(el) {
+  const id = el.getAttribute('data-reset'), { node, name } = setKey(el, 'data-reset');
+  const r = await fetch('/api/settings/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ node, name }) });
+  const d = await r.json().catch(() => ({}));
+  await setNode(node, true); await setLoad();
+  setNote(id, r.ok ? d.message : (d.detail || 'refused'), r.ok ? 'warn' : 'bad');
+}
+let setFindTimer = null;
+$('set-find').addEventListener('input', () => { clearTimeout(setFindTimer); setFindTimer = setTimeout(setRender, 350); });
+
 // ---- Stream Deck: one switch for the whole deck, and a picture of its keys as they are now (/api/deck). The picture is
 // only that: a key is pressed on the deck itself, so that nothing here can switch teleop on or send the robot off.
 const DECK_SETS = { off: "Switched Off", remote: "Robot Remote", rating: "Rating The Last Take", teleop: "Teleop Keys" };
@@ -555,6 +694,7 @@ function showSection(name) {
   try { localStorage.setItem('backdoor.section', name); } catch (e) { /* storage blocked */ }
   if (name === 'wled') wledLoad();
   if (name === 'deck') deckLoad();
+  if (name === 'settings') setLoad();
 }
 function sectionWanted() {
   let last = '';

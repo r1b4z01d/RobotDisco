@@ -11,6 +11,7 @@ server puts in the planning scene). No ESDF: nvblox is not wired in yet (read_es
 import os
 
 from rd_bringup import config
+from rd_bringup.kept_params import overlay as kept     # a component is not handed the kept settings file: its entry here is
 import tempfile
 
 import yaml
@@ -68,14 +69,16 @@ def _setup(context):
             output='screen', arguments=['--ros-args', '--log-level', 'WARN'],
             composable_node_descriptions=[
                 ComposableNode(package='isaac_ros_cumotion', plugin='nvidia::isaac_ros::cumotion::StaticPlanningSceneServer',
-                               name='static_planning_scene_server', parameters=[{'moveit_collision_objects_scene_file': ''}]),
+                               name='static_planning_scene_server',
+                               parameters=[{'moveit_collision_objects_scene_file': ''}, *kept('/static_planning_scene_server')]),
                 ComposableNode(package='isaac_ros_cumotion', plugin='nvidia::isaac_ros::cumotion::CumotionPlanner', name='cumotion_planner',
                                parameters=[{'urdf_file_path': urdf_path, 'xrdf_file_path': os.path.join(cfg, 'ur5e_hand.xrdf'),
                                             'read_esdf_world': False, 'update_esdf_on_request': False,
                                             'joint_states_topic': '/joint_states', 'time_dilation_factor': 0.5, 'interpolation_dt': 0.05,
                                             'publish_world_collision_spheres': True, 'publish_self_collision_spheres': False,
                                             'add_ground_plane': False, 'override_moveit_scaling_factors': False,
-                                            'use_sim_time': ParameterValue(use_sim_time, value_type=bool)}]),
+                                            'use_sim_time': ParameterValue(use_sim_time, value_type=bool)},
+                                           *kept('/cumotion_planner')]),
             ]))
     nodes.append(Node(package='moveit_ros_move_group', executable='move_group', output='screen', parameters=[params],
                       arguments=['--ros-args', '--log-level', 'WARN']))
