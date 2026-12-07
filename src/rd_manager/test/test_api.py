@@ -457,6 +457,17 @@ def test_debug_threads(client):
     assert cpu == sorted(cpu, reverse=True)
 
 
+def test_inside_the_background_is_the_colour_of_the_maps_edge(client):
+    """Bryan, 2026-12-06: "the background of the indoor map should match the same color as the map. white, or black
+    when inverted." The colour is read off the map picture's own edge as drawn; Outside keeps the dark grey."""
+    page = client.get("/live/3d").text
+    for mark in ("function applyBackground() { scene.background = !outside && mapEdge ? mapEdge : DARK; }", "mapEdge = edgeColour(g, c.width, c.height)",
+                 'placeChanged = () => { setTool("orbit"); applyBackground();'):
+        assert mark in page, mark
+    draw = page[page.index("function setMapTexture()"):page.index("const costmaps = {}")]
+    assert draw.index('g.filter = "invert(1)"') < draw.index("g.drawImage(im, 0, 0)") < draw.index("mapEdge = edgeColour")     # read after the inverting
+
+
 def test_anchors_are_squares_with_the_tags_own_picture(client):
     """Bryan, 2026-12-06: "Anchors should be a square instead of a log line. Show an example of the April tag." Each
     tag is a square card with the picture of that tag36h11 tag, drawn by the console itself."""

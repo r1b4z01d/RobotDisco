@@ -219,7 +219,19 @@ const canvas = $("#c");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x15171c);
+const DARK = new THREE.Color(0x15171c);
+scene.background = DARK;
+// Inside, the scene's background is the colour of the map's own edge as it is drawn: white, or black with the map
+// inverted (Bryan, 2026-12-06), so the map has no frame round it and the house stands on one even ground. Outside, and
+// before any map has come, it is the page's dark grey.
+let mapEdge = null;
+function applyBackground() { scene.background = !outside && mapEdge ? mapEdge : DARK; }
+function edgeColour(g, w, h) {              // the most common colour along the picture's four sides
+    const seen = new Map(); let best = null, most = 0;
+    const count = (d) => { for (let i = 0; i < d.length; i += 4) { const k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2], n = (seen.get(k) || 0) + 1; seen.set(k, n); if (n > most) { most = n; best = k; } } };
+    for (const [x, y, sw, sh] of [[0, 0, w, 1], [0, h - 1, w, 1], [0, 0, 1, h], [w - 1, 0, 1, h]]) count(g.getImageData(x, y, sw, sh).data);
+    return best == null ? null : new THREE.Color().setRGB(((best >> 16) & 255) / 255, ((best >> 8) & 255) / 255, (best & 255) / 255, THREE.SRGBColorSpace);
+}
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 600);
 camera.up.set(0, 0, 1);                                   // ROS: z up
 const controls = new OrbitControls(camera, canvas);
@@ -282,6 +294,8 @@ function setMapTexture() {
     const g = c.getContext("2d");
     if ($("#l-invert").checked) g.filter = "invert(1)";
     g.drawImage(im, 0, 0);
+    try { mapEdge = edgeColour(g, c.width, c.height); } catch (e) { mapEdge = null; }
+    applyBackground();
     const t = new THREE.CanvasTexture(c);
     t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearFilter; t.colorSpace = THREE.SRGBColorSpace;
     if (mapMesh.material.map) mapMesh.material.map.dispose();
@@ -1062,7 +1076,7 @@ function animate() {
   };
   $("#gps-reset").onclick = async () => { try { await fetch("/api/gps/track/reset", { method: "POST" }); } catch (e) { /* the next poll shows it */ } gpsPoll(); };
   setInterval(gpsPoll, 1000);
-  placeChanged = () => { setTool("orbit"); applyVisibility(); pollCostmaps().catch(() => {}); gpsPoll(); geoPoll(); };
+  placeChanged = () => { setTool("orbit"); applyBackground(); applyVisibility(); pollCostmaps().catch(() => {}); gpsPoll(); geoPoll(); };
   placeChanged();
   if (window.initCams) initCams({ view: $("#view"), panel: $("#cam-panel"), top: 44, skip: ["face"] });   // below the tool buttons
   if (window.initDrivePad) initDrivePad({ view: $("#view"), panel: $("#drive-panel") });
