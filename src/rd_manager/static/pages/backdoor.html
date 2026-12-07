@@ -545,12 +545,17 @@ const SET = { groups: [], group: '', nodes: {}, open: new Set(), loaded: false }
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 async function setLoad(again) {
   let d;
-  try { d = await (await fetch('/api/settings')).json(); } catch (e) { $('set-state').textContent = 'the console does not answer'; return; }
+  try {
+    const r = await fetch('/api/settings');
+    if (!r.ok) { $('set-state').textContent = r.status === 404 ? 'this console was started before Settings was added: restart rd_manager (Services)' : 'the console does not answer (' + r.status + ')'; $('set-state').className = 'mono asis warn'; return; }
+    d = await r.json();
+  } catch (e) { $('set-state').textContent = 'the console does not answer'; return; }
   SET.groups = d.groups || []; SET.loaded = true;
   if (again) SET.nodes = {};
   const nodes = SET.groups.reduce((n, g) => n + g.nodes.length, 0);
   $('set-state').textContent = `${nodes} entries · ${d.kept} kept` + (d.file_ok === false ? ' · THE KEPT FILE WAS EDITED BY HAND INTO SOMETHING THE NODES CANNOT BE HANDED: NONE OF IT IS IN FORCE' : '');
   $('set-state').className = 'mono asis ' + (d.file_ok === false ? 'bad' : 'muted');
+  if (d.ros === false) $('set-state').textContent += ' · this console has no ROS: only this machine\'s robot.yaml is here; the nodes\' settings are on the robot\'s console';
   try { SET.group = SET.group || localStorage.getItem('backdoor.settings.group') || ''; } catch (e) { /* storage blocked */ }
   if (!SET.groups.some((g) => g.name === SET.group)) SET.group = SET.groups.length ? SET.groups[0].name : '';
   setRender();

@@ -47,7 +47,8 @@ GROUPS = [
     ("Voice & Sound", "rd_audio", ["/say_server", "/tempo"]),
     ("Face & People", "rd_face", ["/face"]),
     ("Arm & Hand", "rd_arm", ["/arm_power", "/arm_stream", "/freedrive", "/hand", "/hand_mirror", "/wave_server", "/ur5e/*",
-                              "/move_group", "/move_group/*", "/moveit_simple_controller_manager"]),
+                              "/move_group", "/move_group/*", "/moveit_simple_controller_manager",
+                              "/static_planning_scene_server", "/cumotion_planner", "/cumotion_container"]),
     ("Driving: Base & Collision", "rd_base", ["/collision_monitor", "/lifecycle_manager_collision_monitor", "/diff_cont", "/controller_manager",
                                               "/joint_broad", "/twist_mux", "/joy_node", "/joy_guard", "/teleop_node", "/arm_guard",
                                               "/hardware_watchdog", "/odom_check", "/battery_monitor", "/robot_state_publisher", "/realrobot"]),
@@ -57,6 +58,7 @@ GROUPS = [
                                        "/amcl", "/map_server", "/filter_mask_server", "/costmap_filter_info_server", "/lifecycle_manager_*",
                                        "/go_to_landmark", "/tag_corrector", "/scan_to_cloud"]),
     ("Sensors", "rd_perception", ["/camera/*", "/cameras/*", "/apriltag", "/isaac_container", "/rectify_color", "/tag_adapter",
+                                  "/laserscan_to_flatscan", "/occupancy_grid_localizer", "/visual_slam",
                                   "/hokuyo_front_node", "/front_lidar_*", "/rplidar_*", "/rp_*_filter", "/scan_merger", "/velodyne_*"]),
     ("Skills", "rd_vla", ["/policy_runner", "/vla_teleop"]),
     ("Outside", "rd_gps", ["/gps/gps_driver", "/gps_status"]),
@@ -80,6 +82,9 @@ SECRET = UNSEEN
 # robot.yaml keys the page shows but does not change, with why
 ROBOT_FIXED = {"robot.data": "the kept values themselves are found through it",
                "arm.tool_voltage": "the hand takes 12 V, never 24: change it in the file, on purpose"}
+# node parameters the page shows but does not change, whatever the node: the same voltage as a node has it (/arm_power)
+FIXED = re.compile(r"(^|[._])tool_voltage$")
+FIXED_WHY = "the hand takes 12 V, never 24: not changed from this page"
 # every node has these; they are not the robot's settings
 PLUMBING = re.compile(r"^/?(use_sim_time$|start_type_description_service$|qos_overrides\.|bond_|diagnostic_updater\.)")
 
@@ -302,6 +307,8 @@ class Settings:
                 row["value"] = p.get("value")
                 if name in kept:
                     row["kept"] = kept[name]
+            if FIXED.search(name):
+                row.update(fixed=True, description=FIXED_WHY)
             out.append(row)
         for name, value in sorted(kept.items()):        # kept for a parameter the node does not have (now)
             if name not in seen and not SECRET.search(name):
@@ -315,6 +322,8 @@ class Settings:
             return self.robot.set(name, value)
         if SECRET.search(name) or not shown(node):
             raise PermissionError("that one is not changed from this page")
+        if FIXED.search(name):
+            raise ValueError(f"{name} is not changed here: {FIXED_WHY}")
         cur = next((p for p in self.read(node) if p["name"] == name), None)
         if cur is None:
             raise LookupError(f"{node} has no parameter {name}")

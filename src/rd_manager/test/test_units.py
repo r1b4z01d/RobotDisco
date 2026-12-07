@@ -827,6 +827,13 @@ def test_every_nodes_settings_are_listed_set_and_kept(tmp_path):
     with pytest.raises(ValueError, match="the node said no"):       # the running node refuses a value: it is not kept either
         s.set("/voice", "asr_threads", 64)
     assert kept_params.load(f)["/voice"]["asr_threads"] == 6
+    # the hand's tool voltage as a node has it: shown, never changed from the page (12 V, never 24)
+    nodes["/arm_power"] = [{"name": "tool_voltage", "kind": INTEGER, "value": 12}]
+    with pytest.raises(ValueError, match="never 24"):
+        s.set("/arm_power", "tool_voltage", 24)
+    assert s.node("/arm_power")["params"][0]["fixed"] is True and "/arm_power" not in kept_params.load(f) and not [w for w in written if w[1] == "tool_voltage"]
+    del nodes["/arm_power"]
+    assert ps.place("/visual_slam") == ("Sensors", "rd_perception") and ps.place("/cumotion_planner") == ("Arm & Hand", "rd_arm")
     # the console itself is not started by a launch file: set live, said so, and not kept
     nodes["/rd_manager"] = [{"name": "rate", "kind": DOUBLE, "value": 1.0}, {"name": "fixed", "kind": DOUBLE, "value": 1.0, "read_only": True}]
     r = s.set("/rd_manager", "rate", 2)

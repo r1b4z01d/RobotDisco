@@ -843,7 +843,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     @app.get("/api/settings")
     def api_settings():
         """The nodes with settings, under their headings, and how many values are kept: param_settings.Settings.overview."""
-        return settings.overview()
+        return {**settings.overview(), "ros": bool(B)}       # no ROS (the GPU box): only this machine's robot.yaml is there
 
     @app.get("/api/settings/node")
     def api_settings_node(node: str):

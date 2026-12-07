@@ -267,7 +267,8 @@ def test_the_backdoor_has_a_settings_section_for_every_nodes_parameters(client):
         assert mark in page, mark
     o = client.get("/api/settings").json()
     assert o["groups"] == [{"name": "Robot File", "nodes": [{"node": "robot.yaml", "unit": "", "running": True, "kept": 0}]}]
-    assert o["kept"] == 0 and o["file"].endswith("settings/params.yaml") and o["file_ok"] is True
+    assert o["kept"] == 0 and o["file"].endswith("settings/params.yaml") and o["file_ok"] is True and o["ros"] is False
+    assert "restart rd_manager" in page                    # a console started before the section was added says so, not nonsense
     assert client.get("/api/settings/changed").json() == {"changed": []}
     # robot.yaml is one more entry: its values kept beside the data and laid over the file, never written into the repository
     from rd_bringup import config
