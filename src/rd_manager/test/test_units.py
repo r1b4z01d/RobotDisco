@@ -833,6 +833,7 @@ def test_every_nodes_settings_are_listed_set_and_kept(tmp_path):
         s.set("/arm_power", "tool_voltage", 24)
     assert s.node("/arm_power")["params"][0]["fixed"] is True and "/arm_power" not in kept_params.load(f) and not [w for w in written if w[1] == "tool_voltage"]
     del nodes["/arm_power"]
+    assert not ps.shown("/isaac_container") and ps.shown("/apriltag")
     assert ps.place("/visual_slam") == ("Sensors", "rd_perception") and ps.place("/cumotion_planner") == ("Arm & Hand", "rd_arm")
     # the console itself is not started by a launch file: set live, said so, and not kept
     nodes["/rd_manager"] = [{"name": "rate", "kind": DOUBLE, "value": 1.0}, {"name": "fixed", "kind": DOUBLE, "value": 1.0, "read_only": True}]
@@ -885,9 +886,49 @@ def test_every_nodes_settings_are_listed_set_and_kept(tmp_path):
     o = s.overview()
     assert o["file_ok"] is False and o["kept"] == 1 and kept_params.usable(f) is None
 
+    # a value JSON has no number for (ros2_control's NaN for "no limit") goes to the page as a word, not as an error
+    import json
+    nodes["/diff_cont"] = [{"name": "linear.x.max_velocity", "kind": DOUBLE, "value": float("nan")}, {"name": "limits", "kind": DOUBLE_ARRAY, "value": [float("inf"), 1.0]},
+                           {"name": "ranged", "kind": DOUBLE, "value": 1.0, "range": {"from": float("-inf"), "to": float("inf")}}]
+    rows = {p["name"]: p for p in s.node("/diff_cont")["params"]}
+    assert rows["linear.x.max_velocity"]["value"] == "nan" and rows["limits"]["value"] == ["inf", 1.0] and rows["ranged"]["range"] == {"from": "-inf", "to": "inf"}
+    json.dumps(s.node("/diff_cont"), allow_nan=False)
+    assert s.set("/diff_cont", "ranged", 2.0)["live"] and s.set("/diff_cont", "linear.x.max_velocity", 0.3)["value"] == 0.3
+    with pytest.raises(ValueError):
+        s.set("/diff_cont", "linear.x.max_velocity", "nan")          # and is not a value that can be kept
+    f.unlink()
+    del nodes["/diff_cont"]
+
     # what hides a value: logins and keys, where the house is, the GPS's corrections, the household's other services
     for name in ("hass_token", "login.password", "login.user", "ntrip_settings.caster", "rtk_settings.ip_server_1.port", "weather_latitude", "weather_longitude",
-                 "weather_place", "location_name", "hass_url", "plex_server", "plexamp_url", "site.weather.place", "gps.rtk.mountpoint", "api_key"):
+                 "weather_place", "location_name", "hass_url", "plex_server", "plexamp_url", "site.weather.place", "gps.rtk.mountpoint", "api_key", "hass_aliases", "serial_no", "ant_serial_nr", "gps.rtk.caster"):
         assert ps.UNSEEN.search(name), name
-    for name in ("volume_max", "FollowPath.max_vel_x", "plan_tries", "latency_compensation", "PolygonStop.points", "wake_phrases", "long_press_s", "arm.ip"):
+    for name in ("volume_max", "FollowPath.max_vel_x", "plan_tries", "latency_compensation", "PolygonStop.points", "wake_phrases", "long_press_s", "arm.ip",
+                 "force_torque_sensor_broadcaster.type", "joint_state_broadcaster.fallback_controllers", "serial_port", "sensors.rplidar_s1.serial_port"):
         assert not ps.UNSEEN.search(name), name
+
+
+def test_the_console_restarts_itself_and_comes_back():
+    """Restart of rd_manager from its own Services tab (the robot, 2026-12-07): the stop ended the console before it
+    could ask for the start, and it stayed down. Its own unit is restarted by a helper that outlives the stop; any
+    other unit as before."""
+    import os
+    import time
+    from rd_manager.supervisor import FakeSupervisor, Supervisor
+    fake = FakeSupervisor(["rd_manager", "rd_nav"]).start()
+    try:
+        sv = Supervisor(fake.url)
+        fake.units["rd_manager"].update(statename="RUNNING", pid=os.getpid())
+        fake.units["rd_nav"].update(statename="RUNNING", pid=4242)
+        assert sv.is_me(sv.proxy(), "rd_manager") and not sv.is_me(sv.proxy(), "rd_nav") and not sv.is_me(sv.proxy(), "no_such")
+        r = sv.action("rd_nav", "restart")
+        assert "message" not in r and fake.calls == [("stop", "rd_nav"), ("start", "rd_nav")]
+        fake.calls.clear()
+        r = sv.action("rd_manager", "restart")
+        assert r["ok"] and "restarts itself" in r["message"] and fake.calls == []          # nothing asked from this process
+        end = time.time() + 15
+        while time.time() < end and fake.calls != [("stop", "rd_manager"), ("start", "rd_manager")]:
+            time.sleep(0.1)
+        assert fake.calls == [("stop", "rd_manager"), ("start", "rd_manager")] and fake.units["rd_manager"]["statename"] == "RUNNING"
+    finally:
+        fake.stop()

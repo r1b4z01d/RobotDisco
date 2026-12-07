@@ -178,11 +178,45 @@ class Supervisor:
         elif action == "stop":
             self.stop_wait(sv, name)
         elif action == "restart":
+            if self.is_me(sv, name):
+                self.restart_myself(name)
+                return {"ok": True, "name": name, "action": action, "message": "the console restarts itself: back in a few seconds"}
             self.stop_wait(sv, name)
             self.start_wait(sv, name)
         else:
             raise ValueError("action must be start|stop|restart")
         return {"ok": True, "name": name, "action": action}
+
+    @staticmethod
+    def is_me(sv, name: str) -> bool:
+        """Is this unit the very program that is asking? (Its pid, as supervisor has it, is ours or our parent's.)"""
+        import os
+        try:
+            pid = int(sv.getProcessInfo(name).get("pid") or 0)
+        except Exception:  # noqa: BLE001
+            return False
+        return pid > 1 and pid in (os.getpid(), os.getppid())
+
+    def restart_myself(self, name: str) -> None:
+        """Restart the unit this program runs as. Stop and then start cannot be asked from here: the stop ends this
+        program before it can ask for the start, and the console stays down (the robot, 2026-12-07, after a restart of
+        rd_manager from its own Services tab). A helper in a session of its own does both, and outlives the stop."""
+        import subprocess
+        import sys
+        helper = (
+            "import sys, time, xmlrpc.client\n"
+            "url, name = sys.argv[1], sys.argv[2]\n"
+            "sv = xmlrpc.client.ServerProxy(url, allow_none=True).supervisor\n"
+            "time.sleep(0.5)\n"
+            "try:\n    sv.stopProcess(name, True)\nexcept Exception:\n    pass\n"
+            "for _ in range(40):\n"
+            "    try:\n        sv.startProcess(name, False)\n        break\n"
+            "    except xmlrpc.client.Fault as e:\n"
+            "        if 'ALREADY_STARTED' in str(e.faultString):\n            break\n"
+            "    except Exception:\n        pass\n"
+            "    time.sleep(1.0)\n")
+        subprocess.Popen([sys.executable, "-c", helper, self.url, name], start_new_session=True, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def log(self, name: str, stream: str = "stdout", lines: int = 80) -> dict:
         sv = self.proxy()

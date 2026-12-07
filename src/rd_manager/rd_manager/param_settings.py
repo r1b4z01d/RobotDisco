@@ -72,12 +72,13 @@ ORDER = list(dict.fromkeys(g for g, _u, _p in GROUPS)) + ["Other", ROBOT_GROUP]
 NOT_KEPT = re.compile(r"^/(rd_manager|rd_manager_tf|isaac_container|cumotion_container)$")
 
 # helpers a library starts beside the real node: nothing of the robot's to set in them
-HIDDEN = re.compile(r"(^|/)(transform_listener_impl_|launch_ros_|_ros2cli|moveit_\d+$)|_private_\d+$|_rclcpp_node$|/moveit$")
+HIDDEN = re.compile(r"(^|/)(transform_listener_impl_|launch_ros_|_ros2cli|moveit_\d+$)|_private_\d+$|_rclcpp_node$|/moveit$"
+                    r"|^/(isaac|cumotion)_container$")       # a container has no settings of its own and serves none
 # never shown, never changed here: logins, tokens and keys (the GPS's corrections login and caster among them), where
 # the house is (the weather's place), and the addresses of the household's other services
 UNSEEN = re.compile(r"(passw|token|secret|credential|api_?key|ntrip|login|(^|[._])(user|username|key)$"
-                    r"|latitude|longitude|(^|[._])(lat|lon|lng|zip)($|[._])|weather_place|location_name|rtk_settings|caster|mountpoint"
-                    r"|hass_url|plex_server|plexamp_url|^site\.|^gps\.rtk\.)", re.I)
+                    r"|latitude|longitude|(^|[._])(lat|lon|lng|zip)($|[._])|weather_place|location_name|rtk_settings|(^|[._])caster($|[._])|mountpoint"
+                    r"|hass_|plex_server|plexamp_url|serial_n[or]|^site\.|^gps\.rtk\.)", re.I)
 SECRET = UNSEEN
 # robot.yaml keys the page shows but does not change, with why
 ROBOT_FIXED = {"robot.data": "the kept values themselves are found through it",
@@ -87,6 +88,17 @@ FIXED = re.compile(r"(^|[._])tool_voltage$")
 FIXED_WHY = "the hand takes 12 V, never 24: not changed from this page"
 # every node has these; they are not the robot's settings
 PLUMBING = re.compile(r"^/?(use_sim_time$|start_type_description_service$|qos_overrides\.|bond_|diagnostic_updater\.)")
+
+
+def sendable(value):
+    """A value as the page can be sent it: a number that is not one (ros2_control's NaN for "no limit", an infinity)
+    goes as the word, which JSON has no number for. Sent as it was, the console answered with an error for the whole
+    node (the robot's diff_cont and the arm's trajectory controllers, 2026-12-07)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return "nan" if value != value else ("inf" if value > 0 else "-inf")
+    if isinstance(value, list):
+        return [sendable(v) for v in value]
+    return value
 
 
 def place(node: str) -> tuple:
@@ -300,11 +312,12 @@ class Settings:
             if PLUMBING.search(name):
                 continue
             row = {"name": name, "kind": p["kind"], "type": TYPE_NAMES.get(p["kind"], "?"), "description": p.get("description", ""),
-                   "read_only": bool(p.get("read_only")), **({"range": p["range"]} if p.get("range") else {})}
+                   "read_only": bool(p.get("read_only")),
+                   **({"range": {k: sendable(v) for k, v in p["range"].items()}} if p.get("range") else {})}
             if SECRET.search(name):
                 row.update(secret=True, value=None)
             else:
-                row["value"] = p.get("value")
+                row["value"] = sendable(p.get("value"))
                 if name in kept:
                     row["kept"] = kept[name]
             if FIXED.search(name):
@@ -334,7 +347,8 @@ class Settings:
         if isinstance(value, list) and not value:
             raise ValueError("an empty list cannot be kept (ROS cannot tell what it is a list of)")
         r = cur.get("range")
-        if r and isinstance(value, (int, float)) and not isinstance(value, bool) and not (r["from"] <= value <= r["to"]):
+        if r and isinstance(value, (int, float)) and not isinstance(value, bool) and r["from"] == r["from"] and r["to"] == r["to"] \
+                and not (r["from"] <= value <= r["to"]):
             raise ValueError(f"{name} goes from {r['from']} to {r['to']}")
         keeps = not NOT_KEPT.search(node)
         _group, unit = place(node)
