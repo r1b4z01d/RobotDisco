@@ -256,6 +256,10 @@ class HandNode(Node):
                 return res
             self.wiggle_t0 = time.monotonic()
             res.message = "wiggling"
+        elif self.wiggle_t0 is None:
+            # not wiggling: the fingers stay as they are. Every gesture ends by asking for "off", and this used to
+            # open three fingers each time, so Receive let go of what it had closed on (Bryan, 2026-12-07)
+            res.message = "wiggle off (it was not on)"
         else:
             self.wiggle_t0 = None
             self.curls = [0.0, 0.0, 0.0, self.curls[3]]

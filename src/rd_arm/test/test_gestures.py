@@ -21,7 +21,7 @@ def test_every_gesture_stays_over_the_robot():
     (pointing apart) all of it inside the footprint."""
     for name in G.names():
         c = G.compile(name)
-        assert c["start"] == c["segments"][0]["q"][0] and c["pre_hand"] is not None, name
+        assert c["start"] == c["segments"][0]["q"][0] and (c["pre_hand"] is not None) != c["hold_hand"], name
         for q in _all(c)[::3]:
             r = G.check(q)
             assert r["in_keepout"] == 0 and r["near_body"] == 0, (name, r)
@@ -145,6 +145,15 @@ def test_waiting_for_a_touch():
     first, after = G.compile("receive")["segments"]
     assert first["touch"] == 10.0 and first["touch_force"] == G.RECEIVE_FORCE < 4.0 and after["needs_touch"] and after["hand"] == [(0.0, G.GRIP)]
     assert G.compile("receive")["keep_hand"] and not G.compile("fist_bump")["keep_hand"] and G.compile("fist_bump")["segments"][0]["touch_force"] is None
+    # deliver (Bryan, 2026-12-07): palm down, the fingers left as they are on the way out; a tap opens the hand, and
+    # without one nothing is asked of the fingers at all
+    d = G.compile("deliver")
+    first, after = d["segments"]
+    assert d["pre_hand"] is None and d["hold_hand"] and not d["keep_hand"] and not G.compile("receive")["hold_hand"]
+    assert first["hand"] == [] and first["touch"] == 10.0 and first["touch_force"] == G.DELIVER_FORCE < 4.0
+    assert after["needs_touch"] and after["hand"] == [(0.0, G.OPEN)]
+    r = G.tool_pose(d["start"])[1]
+    assert r[2, 0] < -0.99 and abs(r[2, 2]) < 0.02                      # the palm's normal straight down, the hand level
     assert all(not s["touch"] and not s["needs_touch"] for n in ("groove", "count") for s in G.compile(n)["segments"])
 
 
@@ -159,7 +168,7 @@ def test_mirror_only_holds_the_hand_up():
 
 def test_the_page_gets_every_gesture():
     d = G.describe()
-    assert [g["name"] for g in d] == G.names() == ["receive", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
+    assert [g["name"] for g in d] == G.names() == ["receive", "deliver", "raise_roof", "thumbs_up", "point", "fist_bump", "high_five", "groove", "count", "mirror"]
     assert all(g["label"] and g["glyph"] and g["what"] for g in d)
     assert G.known("point:30") and G.known("count") and not G.known("wave") and G.split("point:-45") == ("point", "-45")
 
@@ -197,7 +206,7 @@ def test_the_thumb_is_swung_out_for_thumbs_up_and_high_five():
     assert G.compile("high_five")["pre_hand"] == G.OPEN + (0.0, 0.0, 0.0, G.THUMB_SIDE)
     for name in G.names():
         c = G.compile(name)
-        shapes = [c["pre_hand"]] + [h for seg in c["segments"] for _, h in seg["hand"]]
+        shapes = [h for h in [c["pre_hand"]] if h is not None] + [h for seg in c["segments"] for _, h in seg["hand"]]      # deliver sets none on its way out
         assert all(len(h) in (4, 8, 12) for h in shapes), name
         assert all(len(h) == 4 for h in shapes) or name in ("thumbs_up", "high_five", "raise_roof"), name
     # raise the roof: the thumb all the way out, flat with the hand, as far as the firmware's own spread takes it

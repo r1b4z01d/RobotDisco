@@ -1,6 +1,7 @@
 """The tail's gestures: what the arm and hand do to say something. ROS-free; the wave server plays them.
 
     receive       the hand held out flat, palm up; it closes on what is put in it
+    deliver       what the hand holds, held out palm down; tap the hand and it opens
     raise_roof    palm up, pushed up and down
     thumbs_up     a fist with the thumb up
     point         the index finger out, pointing a bearing ("point:-45" = 45 degrees to its right; forward without)
@@ -78,7 +79,8 @@ POSES = {
     "five_low":     [4.343, -1.630, 0.822, -0.763, 1.571, 1.154],
     # the fist with its palm down (Bryan, 2026-12-05; it was turned 45 degrees off palm up before). Palm down the hand
     # hangs 1 cm lower, so it is 6 cm further back than it was, clear of the lidar
-    "fist_out":     [2.143, -1.551, -0.480, -1.110, 0.999, -2.357],        # hand level over the middle of the body, fingers (knuckles) to the front, the palm up and to the left
+    # Deliver holds the hand out here too: what it lets go of falls from 19 cm over the robot's top, behind the lidar
+    "fist_out":     [2.143, -1.551, -0.480, -1.110, 0.999, -2.357],        # hand level over the middle of the body, fingers (knuckles) to the front, palm down
     "point_out":    [1.232, -1.362, -0.241, -1.538, 1.910, 0.0],        # the same over the rear deck: what turns round the column to point
 }
 POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the level hand straight ahead: the hand turns with it
@@ -107,6 +109,7 @@ MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (t
 FIVE_UP = (0.0, 0.211, -0.493, 0.282, 0.0, 0.0)      # from five_low 6 cm straight up, the hand as it was (the elbow ends 0.33 off straight)
 GRIP = (0.85, 0.85, 0.85, 0.7)           # closed on something put in the hand: not a full fist, which strains at what is in the way
 RECEIVE_FORCE = 1.5                      # N: about 150 g laid in the hand, or a lighter thing pressed into it (at rest the sensor wanders 0.4)
+DELIVER_FORCE = 2.5                      # N: a tap on the hand that holds something (a bump on the fist was felt at 4.7 to 6 N on the arm)
 SWAY_ACCEL, SWAY_LEAST = 10.0, 0.5       # rad/s2, and the least share of a sway's size
 # Raise the roof is a push up on every beat: at two beats to a push it "looks like 1/2 the speed" (Bryan, on the
 # arm at 125 BPM). A push a beat is a small one (4 cm of its 10 at 125 BPM, 6 at 100), so it may be harder and
@@ -119,6 +122,11 @@ GESTURES = {
     "receive": dict(label="Receive", glyph="\U0001FAF4", what="holds the hand out flat over the robot, palm up, for ten seconds; put something in it and it closes on it",
                     keep_hand=True,
                     steps=[("hand", OPEN), ("go", "palm_up", MOVE), ("touch", 10.0, RECEIVE_FORCE), ("hand", GRIP), ("hold", 1.5)]),
+    # Bryan, 2026-12-07: "There should be a deliver, palm down. open hand when tapped". The fingers are left as they
+    # are on the way out (it holds what Receive or a pick closed them on); not tapped, it goes back still holding it
+    "deliver": dict(label="Deliver", glyph="\U0001FAF3", what="holds what is in the hand out over the robot, palm down, for ten seconds; tap the hand and it opens",
+                    hold_hand=True,
+                    steps=[("go", "fist_out", MOVE), ("touch", 10.0, DELIVER_FORCE), ("hand", OPEN), ("hold", 1.5)]),
     "raise_roof": dict(label="Raise the roof", glyph="\U0001F64C", what="palm up over the robot, pushed up and down, in time with the music when it has a steady beat",
                        steps=[("hand", OPEN_THUMB_FLAT), ("go", "roof_low", MOVE), ("go", "roof_mid", MOVE), ("sway", "roof", 1.3, 4, ROOF_ACCEL, ROOF_LEAST), ("hold", 0.3)]),      # 10 cm up and down
     # no lift in it: up there the arm is nearly straight, and 3 cm of height is half a radian of elbow
@@ -304,7 +312,8 @@ def _nudge(q0, offset, seconds: float) -> list:
 def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says what it does
     """A gesture ready to run: {name, label, pre_hand, start, segments: [{q: [[6]..] at RATE, hand: [(t, curls)],
     touch: seconds or 0, needs_touch: bool, on_beat: seconds from its start to the moment that should fall on a
-    beat (only in a sway timed to the music)}], keep_hand: touched, the fingers stay as the gesture left them, mirror: the fingers are the camera's while it plays, beat: the
+    beat (only in a sway timed to the music)}], keep_hand: touched, the fingers stay as the gesture left them, hold_hand: NOT
+    touched, the fingers stay as they were (pre_hand is then None: the gesture does not set them on its way out), mirror: the fingers are the camera's while it plays, beat: the
     seconds one sway takes when it was timed to the music (`bpm`, see beat_sway), else None}. ValueError for an
     unknown gesture or a bad argument."""
     name, arg = split(motion)
@@ -394,7 +403,7 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
         segments.append(seg)
     g = GESTURES[name]
     return {"name": name, "label": g["label"], "pre_hand": pre_hand, "start": start, "segments": segments, "mirror": name == "mirror", "beat": beat,
-            "keep_hand": bool(g.get("keep_hand"))}
+            "keep_hand": bool(g.get("keep_hand")), "hold_hand": bool(g.get("hold_hand"))}
 
 
 def seconds(compiled: dict) -> float:

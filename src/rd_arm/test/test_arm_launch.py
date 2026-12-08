@@ -367,6 +367,30 @@ class TestArm(unittest.TestCase):
         self.assertEqual(curls[0], (0.0, 0.0, 0.0, 0.0))
         self.assertEqual(curls[-1], tuple(round(v, 2) for v in gestures.GRIP), 'the hand did not stay closed on it')
         self.assertEqual(bad, 0)
+        # ... and the hand itself is still closed a second after the arm is back: every gesture ends by switching the
+        # fingers' wiggle off, and the hand node's "off" used to open three fingers (Bryan, 2026-12-07)
+        t1 = time.monotonic()
+        self.wait_for(lambda: time.monotonic() - t1 > 1.5, 5, 'a moment after the gesture')
+        self.assertEqual([round(float(v), 2) for v in self.hand_state[-1].data[:4]], [round(v, 2) for v in gestures.GRIP],
+                         'the hand opened after Receive came back')
+        # 3b'. deliver (Bryan, 2026-12-07): palm down with what it holds. Nobody taps: the fingers are asked nothing
+        # and it comes back still holding. Tapped: the hand opens.
+        grip = [round(v, 2) for v in gestures.GRIP]
+        del pushed[:]
+        msg, phases, curls, low, bad = self._gesture('deliver')
+        self.assertIn('still holds what it has', msg)
+        self.assertEqual((curls, bad), ([], 0))
+        t1 = time.monotonic()
+        self.wait_for(lambda: time.monotonic() - t1 > 1.5, 5, 'a moment after the gesture')
+        self.assertEqual([round(float(v), 2) for v in self.hand_state[-1].data[:4]], grip, 'the hand let go with nobody tapping it')
+        timer = self.node.create_timer(0.02, burst)
+        t0 = time.monotonic()
+        msg, phases, curls, low, bad = self._gesture('deliver', on_waiting=push)
+        self.node.destroy_timer(timer)
+        self.assertIn('tapped, and the hand opened', msg)
+        self.assertLess(time.monotonic() - t0, 12.0, 'it waited the whole ten seconds: the tap was not felt')
+        self.assertEqual((curls[0], curls[-1], bad), ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), 0))
+        self.wait_for(lambda: max(self.hand_state[-1].data[:4]) < 0.01, 5, 'the hand open after the tap')
         # 3c. MoveIt finds nothing in the way of any gesture, as the wave server asks it before the arm leaves (the
         # high five's first lower pose passed this file's point model and was refused on the robot: the forearm)
         from moveit_msgs.msg import RobotState

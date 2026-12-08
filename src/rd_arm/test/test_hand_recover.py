@@ -124,6 +124,17 @@ def test_a_hand_that_answers_is_left_alone(ros, monkeypatch):
         assert node.link is not None
         spin(ex, 4.0)
         assert calls == [] and node.supply_sub is None and node.supply == (None, 0.0) and not node.recovery.armed
+
+        # "wiggle off" with no wiggle on leaves the fingers as they are (a gesture's end must not open a closed hand);
+        # after a wiggle it opens them as before
+        from std_msgs.msg import Float32MultiArray
+        from std_srvs.srv import SetBool
+        node.on_curls(Float32MultiArray(data=[0.85, 0.85, 0.85, 0.7]))
+        res = node.on_wiggle(SetBool.Request(data=False), SetBool.Response())
+        assert res.success and "not on" in res.message and node.curls == pytest.approx([0.85, 0.85, 0.85, 0.7])
+        assert node.on_wiggle(SetBool.Request(data=True), SetBool.Response()).success
+        node.on_wiggle(SetBool.Request(data=False), SetBool.Response())
+        assert node.curls[:3] == [0.0, 0.0, 0.0]
     finally:
         node.destroy_node()
         helper.destroy_node()

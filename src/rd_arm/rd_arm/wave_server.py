@@ -100,6 +100,7 @@ class WaveServer(Node):
         self._lags = [float(self.get_parameter("beat_start_lag").value), float(self.get_parameter("beat_arm_lag").value)]
         self._hand_keep = False                              # ... unless it closed on something it was given (receive)
         self._hand_set = False                               # a gesture has set the fingers: opened again when it ends
+        self._wiggling = False                               # this server switched the fingers' wiggle on
         # While the arm is streamed to (teleop, a policy run) the trajectory controller is out and the fingers are the
         # stream's: no gesture, and above all no finger command into somebody's grasp. Only gestures and waves ask this
         # (_run): the planned moves home and to the travel pose are asked for straight after a stream ends, when this
@@ -351,8 +352,13 @@ class WaveServer(Node):
         return result
 
     def _set_wiggle(self, on: bool):
+        """The fingers' wiggle on or off. Off is asked only of a wiggle this server switched on: the hand node's "off"
+        opens the fingers, and a gesture that ends with the hand closed on something (receive) must keep it so."""
+        if not on and not self._wiggling:
+            return
         if self.wiggle.wait_for_service(timeout_sec=0.5):
             self.wiggle.call_async(SetBool.Request(data=on))
+            self._wiggling = bool(on)
 
     def _feedback(self, handle, phase, progress):
         fb = Wave.Feedback(phase=phase, progress=float(progress))
@@ -611,9 +617,12 @@ class WaveServer(Node):
                 return False, "cancelled" if cancelled() else msg
             if g["keep_hand"] and touch == "touched":
                 self._hand_keep, touch = True, "something was put in the hand, which stays closed on it"
+            elif g["hold_hand"] and touch != "touched":      # deliver, not tapped: it goes back still holding what it has
+                self._hand_keep, touch = True, "nobody tapped the hand, which still holds what it has"
             else:
                 self._curls(gestures.OPEN)
                 touch = "nothing was put in the hand" if g["keep_hand"] and touch == "nobody touched it" else touch
+                touch = "tapped, and the hand opened" if g["hold_hand"] else touch
             q, capped, said = [], 0, g["name"] + (f", {touch}" if touch else "") + (f", a sway every {g['beat']:.2f} s to the music's {bpm:.0f} BPM" if g["beat"] else "")
         else:
             q, capped = motions.cap_steps(m["q"], float(self.get_parameter("max_dq").value))
