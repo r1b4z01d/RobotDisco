@@ -204,3 +204,49 @@ def test_robot_urdf_sets_the_servo_parameters():
     assert n == 2 and '<param name="servoj_gain">300</param>' in out and '<param name="servoj_lookahead_time">0.1</param>' in out
     assert with_servoj("<robot/>", 300, 0.1) == ("<robot/>", 0)
     assert main(["--servoj-gain", "5000", "x.xacro"]) == 2 and main(["--servoj-lookahead", "0.5", "x.xacro"]) == 2     # outside the UR's limits
+
+
+def test_the_hand_node_cycles_the_supply_only_after_a_start_and_only_a_few_times():
+    """hand_recovery.py's rules, on a clock of its own (Bryan, 2026-12-07: the hand node recovers the hand by itself)."""
+    from rd_arm.hand_recovery import CYCLE, GAVE_UP, Recovery
+    t = [0.0]
+    r = Recovery(wait_s=60, tries=3, between_s=45, now=lambda: t[0])
+
+    def run(seconds, answering=False, supply=True, enabled=True):
+        out = []
+        for _ in range(int(seconds)):
+            t[0] += 1.0
+            a = r.step(answering, supply, enabled)
+            if a:
+                out.append((a, t[0]))
+        return out
+
+    # the supply not known, or off: nothing, however long, and no try used up
+    assert run(600, supply=None) == [] and run(600, supply=False) == [] and r.done == 0
+    # seen on: the first cycle a minute later, then one every 45 s, three in all, then it gives up once and stays quiet
+    t0 = t[0]
+    got = run(400)
+    assert [a for a, _ in got] == [CYCLE, CYCLE, CYCLE, GAVE_UP]
+    assert [round(at - t0) for _, at in got] == [61, 106, 151, 196]
+    assert run(3600) == [] and not r.watching
+    # the arm comes up again: a start of its own, with its own tries
+    r.start()
+    assert r.watching and [a for a, _ in run(70)] == [CYCLE]
+    # the hand answers: nothing more, and going quiet later is never a reason (it may be holding something)
+    assert run(5, answering=True) == [] and not r.armed
+    assert run(3600) == [] and r.done == 0
+    # a start, a reading lost for a moment: the wait begins again when the supply is seen on
+    r.start()
+    assert run(50) == [] and run(1, supply=None) == [] and run(59) == [] and [a for a, _ in run(3)] == [CYCLE]
+    # switched off between tries: the count starts again when it is back
+    assert r.done == 1 and run(5, supply=False) == [] and r.done == 0
+    # switched off in Settings: nothing, and the wait starts when it is switched on
+    r.start()
+    assert run(300, enabled=False) == [] and run(59) == [] and [a for a, _ in run(3)] == [CYCLE]
+    # a cycle that did not happen (the service away, the arm's refusal) is not a try, and is not asked again at once
+    r.start()
+    assert [a for a, _ in run(62)] == [CYCLE] and r.done == 1
+    r.cycled(False)
+    assert r.done == 0 and run(55) == [] and [a for a, _ in run(10)] == [CYCLE] and r.done == 1
+    r.cycled(True)
+    assert r.done == 1 and run(35) == [] and [a for a, _ in run(10)] == [CYCLE] and r.done == 2     # 45 s after the one before
