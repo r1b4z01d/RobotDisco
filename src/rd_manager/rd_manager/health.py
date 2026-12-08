@@ -1,6 +1,6 @@
 """The console's health summary: one level for the header's indicator and a checklist behind it, in plain words.
 
-Pure: `summarize` takes what the manager already knows (the arm's status, the arm guard, the hand, the battery, the
+Pure: `summarize` takes what the manager already knows (the arm's status, the arm guard, the lidars, the hand, the battery, the
 cameras, the pose, the supervisor's units, the GPS) and returns `{level, headline, items}`. Each item is
 `{key, name, level, text, detail, actions}`:
 
@@ -19,6 +19,8 @@ RANK = {"off": 0, "ok": 1, "warn": 2, "bad": 3}
 ON_DEMAND = {"rd_slam", "plexamp", "vla_infer_server"}       # units that are started when wanted: stopped is not a fault
 STALE_ARM_S = 30.0            # the arm's status is asked for every few seconds: older than this, nothing is answering
 STALE_BATTERY_S = 10.0        # the monitor reports about once a second (the header's chip uses the same limit)
+STALE_LIDAR_S = 3.0           # the lidars scan ten times a second; the collision monitor stops the base without them
+LIDAR_GRACE_S = 10.0          # after the console's start: a lidar not heard yet is not called silent before this
 
 
 def _item(key: str, name: str, level: str, text: str, detail: str = "", actions: Optional[list] = None) -> dict:
@@ -63,7 +65,25 @@ def arm_item(status: Optional[dict], joints: bool) -> Optional[dict]:
     return _item("arm", "Arm", "warn", f"State not clear ({mode.replace('_', ' ').lower() or 'no mode reported'}).", raw, ur)
 
 
-def drive_item(guard: Optional[dict]) -> Optional[dict]:
+def silent_lidars(lidars: Optional[list]) -> list:
+    """The lidars of ros_bridge.lidar_state() that are not sending."""
+    out = []
+    for li in lidars or []:
+        age = li.get("age")
+        if (age is None and float(li.get("listening_s") or 0.0) > LIDAR_GRACE_S) or (isinstance(age, (int, float)) and age > STALE_LIDAR_S):
+            out.append(li)
+    return out
+
+
+def drive_item(guard: Optional[dict], lidars: Optional[list] = None) -> Optional[dict]:
+    quiet = silent_lidars(lidars)
+    if quiet:                            # before the arm guard: with a lidar quiet the base does not move at all
+        names = " and the ".join(str(li.get("name") or li.get("key")) for li in quiet)
+        detail = "; ".join(f"no scan on {li.get('topic')} " + (f"for {_ago(li['age'])}" if li.get("age") is not None else "since the console started")
+                           for li in quiet)
+        return _item("drive", "Driving", "bad", f"Held still: no scans from the {names}. The base will not move without "
+                     f"{'it' if len(quiet) == 1 else 'them'}. Check {'its' if len(quiet) == 1 else 'their'} power and cable, then restart rd_perception.",
+                     detail, [{"label": "Services", "do": "open:services"}])
     if not guard or not guard.get("running"):
         return None
     note = str(guard.get("note") or "")
@@ -171,9 +191,9 @@ def gps_item(gps: Optional[dict]) -> Optional[dict]:
 
 def summarize(arm_status: Optional[dict] = None, joints: bool = False, guard: Optional[dict] = None, hand: Optional[dict] = None,
               battery: Optional[dict] = None, cameras: Optional[list] = None, has_pose: Optional[bool] = None, mapping: bool = False,
-              services: Optional[dict] = None, gps: Optional[dict] = None) -> dict:
+              services: Optional[dict] = None, gps: Optional[dict] = None, lidars: Optional[list] = None) -> dict:
     nav_unit = next((u["state"] for u in (services or {}).get("services") or [] if u["name"] == "rd_nav"), "")
-    items = [i for i in (drive_item(guard), arm_item(arm_status, joints), hand_item(hand), battery_item(battery), cameras_item(cameras),
+    items = [i for i in (drive_item(guard, lidars), arm_item(arm_status, joints), hand_item(hand), battery_item(battery), cameras_item(cameras),
                          map_item(has_pose, mapping, nav_unit), services_item(services), gps_item(gps)) if i]
     level = max((i["level"] for i in items), key=lambda lv: RANK[lv], default="off")
     if level == "off":
@@ -190,6 +210,8 @@ def summarize(arm_status: Optional[dict] = None, joints: bool = False, guard: Op
                  "services": {"bad": "Service failed", "warn": "Service stopped"}}
         if any(i["key"] == "drive" and "overridden" in i["text"] for i in problems):
             short["drive"]["bad"] = "Arm guard overridden"
+        if any(i["key"] == "drive" and "no scans" in i["text"] for i in problems):
+            short["drive"]["bad"] = "Lidar silent"
         if any(i["key"] == "battery" and "No reading" in i["text"] for i in problems):
             short["battery"]["warn"] = "No battery reading"
         if any(i["key"] == "map" and "Mapping" in i["text"] for i in problems):

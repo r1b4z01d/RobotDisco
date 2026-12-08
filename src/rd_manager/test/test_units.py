@@ -402,6 +402,23 @@ def test_health_summary_in_plain_words():
     by = {i["key"]: i for i in h["items"]}
     assert list(by) == ["drive", "arm", "hand", "battery", "cameras", "map", "services", "gps"]
     assert by["gps"]["level"] == "off" and "normal indoors" in by["gps"]["text"]           # no fix indoors is not a problem
+    # a lidar the collision monitor waits for has gone quiet: the Driving row says the base is held and by which one
+    # (2026-12-07: the back lidar dropped off the network and the list still said "Free to drive")
+    both = [{"key": "s2e", "name": "back lidar", "topic": "/rp_s2e_lidar/scan_filtered", "age": 0.1, "listening_s": 500.0},
+            {"key": "s1", "name": "front lidar", "topic": "/rp_s1_lidar/scan_filtered", "age": 0.2, "listening_s": 500.0}]
+    assert {i["key"]: i for i in summarize(**good, lidars=both)["items"]}["drive"]["text"].startswith("Free to drive")
+    h = summarize(**good, lidars=[{**both[0], "age": 42.0}, both[1]])
+    d = {i["key"]: i for i in h["items"]}["drive"]
+    assert h["level"] == "bad" and h["headline"] == "Lidar silent" and d["level"] == "bad"
+    assert "no scans from the back lidar" in d["text"] and "front" not in d["text"] and "rd_perception" in d["text"]
+    assert "/rp_s2e_lidar/scan_filtered for 42 s" in d["detail"] and d["actions"] == [{"label": "Services", "do": "open:services"}]
+    d = {i["key"]: i for i in summarize(**good, lidars=[{**both[0], "age": None}, {**both[1], "age": 9.0}])["items"]}["drive"]
+    assert "the back lidar and the front lidar" in d["text"] and "since the console started" in d["detail"]
+    # not heard yet just after the console's start is not silence; and it comes before what the arm guard says
+    assert {i["key"]: i for i in summarize(**good, lidars=[{**both[0], "age": None, "listening_s": 4.0}, both[1]])["items"]}["drive"]["level"] == "ok"
+    locked = {**good, "guard": {"running": True, "known": True, "locked": True, "part": "hand", "by_m": 0.1}}
+    assert "no scans" in {i["key"]: i for i in summarize(**locked, lidars=[{**both[0], "age": 30.0}])["items"]}["drive"]["text"]
+    assert "no scans" in summarize(guard=None, lidars=[{**both[0], "age": 30.0}])["items"][0]["text"]       # no arm guard: still said
     assert by["services"]["level"] == "ok" and "plexamp, rd_slam" in by["services"]["text"]    # stopped until wanted: not a fault
     assert by["battery"]["text"] == "62%."
     # the arm's control box off (2026-12-05): the raw exception is the detail, the text is plain, the way out is beside it

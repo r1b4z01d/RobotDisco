@@ -38,6 +38,9 @@ FRAME_FRESH_S, FRAME_HOLD_S = 2.0, 6.0
 CAM_LINGER_S = 10.0          # a camera stays subscribed this long after the last page asked for it
 DEMAND_LINGER_S = 10.0       # the same for scans, clouds, costmaps, particles and joint states
 SCAN_MAX_POINTS, CLOUD_MAX_POINTS, CLOUD_BIN_MAX = 720, 4000, 60000
+# The two lidars the collision monitor will not let the base move without (rd_base/config/collision_monitor.yaml):
+# (the key in SCAN_TOPICS, what a person calls it, its entry in robot.yaml: `enabled: false` there takes it out)
+LIDARS = (("s2e", "back lidar", "sensors.rplidar_s2e"), ("s1", "front lidar", "sensors.rplidar_s1"))
 CLOUD_Z = (0.05, 2.0)
 DRIVE_HZ, DRIVE_STALE_S, DRIVE_MAX_VX, DRIVE_MAX_WZ, DRIVE_TURBO = 10.0, 0.4, 0.25, 0.5, 4.0   # scales + LB turbo of rd_base joystick.yaml (1.0 m/s, 2.0 rad/s)
 
@@ -106,6 +109,8 @@ class RosBridge:
         self.pose = None
         self.pose_t = 0.0
         self.scans: dict = {}
+        self.lidar_seen: dict = {}                     # the collision monitor's lidars: when each last sent a scan
+        self.lidar_since = None                        # since when they are listened to
         self.latest: dict = {}
         self.costmaps: dict = {}
         self.live_map: dict = {}
@@ -216,6 +221,12 @@ class RosBridge:
         # manager held most of a core with nobody looking (2026-11-10).
         for name, topic in SCAN_TOPICS.items():
             self._on_demand(name, LaserScan, topic, qos_profile_sensor_data, keep(name), forget=lambda nm=name: self.latest.pop(nm, None))
+        # Is each of the collision monitor's lidars still sending? Listened to all the time, but unread (raw): the
+        # health list says why the base will not move when one goes quiet (the back lidar, 2026-12-07).
+        for key, _label, _cfg in LIDARS:
+            n.create_subscription(LaserScan, SCAN_TOPICS[key], lambda _m, k=key: self.lidar_seen.__setitem__(k, time.time()),
+                                  qos_profile_sensor_data, callback_group=self.cb, raw=True)
+        self.lidar_since = time.time()
         for name, topic in CLOUD_TOPICS.items():
             self._on_demand(name, PointCloud2, topic, qos_profile_sensor_data, keep(name), forget=lambda nm=name: self.latest.pop(nm, None))
         for name, topic in COSTMAP_TOPICS.items():
@@ -433,6 +444,23 @@ class RosBridge:
 
     def _on_demand(self, key: str, msg_type, topic: str, qos, callback, forget=None) -> None:
         self._demand[key] = {"type": msg_type, "topic": topic, "qos": qos, "cb": callback, "forget": forget, "sub": None, "t": 0.0}
+
+    def lidar_state(self) -> list:
+        """[{key, name, topic, age, listening_s}] for the lidars the base waits for: `age` is how long ago the last scan
+        came (None: none yet), `listening_s` how long this console has been listening."""
+        from rd_bringup import config
+        now = time.time()
+        out = []
+        for key, label, cfg in LIDARS:
+            try:
+                if not (config.get(cfg) or {}).get("enabled", True):
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            seen = self.lidar_seen.get(key)
+            out.append({"key": key, "name": label, "topic": SCAN_TOPICS[key], "age": None if seen is None else now - seen,
+                        "listening_s": 0.0 if self.lidar_since is None else now - self.lidar_since})
+        return out
 
     def touch(self, *keys: str) -> None:
         """A page wants what these topics feed: subscribe now where it is not, and keep it for DEMAND_LINGER_S."""

@@ -584,7 +584,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
             cameras=_health_part(lambda: api_cameras()["cameras"]) if B else None,
             has_pose=(pose() is not None) if B else None, mapping=bool(state["mapping"]),
             services=_health_cached("sv", sv.services, 5.0) if sv else None,
-            gps=_health_part(api_gps) if B else None)
+            gps=_health_part(api_gps) if B else None,
+            lidars=_health_part(B.lidar_state) if B else None)
         return {**out, "guard": guard or {"running": False, "locked": False}, "ros": ros_up()}
 
     @app.post("/api/arm/stow")
