@@ -1392,6 +1392,7 @@ class RosBridge:
             inten = np.asarray(m.intensities, dtype=np.float32) if len(m.intensities) == len(r) else np.zeros(len(r), np.float32)
             r, ang, inten = r[ok], ang[ok], inten[ok]
             out = np.stack([r * np.cos(ang), r * np.sin(ang), np.zeros_like(r), inten], 1).astype(np.float32)
+            out = out[::max(1, int(math.ceil(len(out) / max(1, max_points))))]      # as the clouds: no more than was asked for
         hdr = json.dumps({"name": name, "frame": m.header.frame_id, "n": int(len(out)), "fields": ["x", "y", "z", "i"],
                           "stamp": f"{m.header.stamp.sec}.{m.header.stamp.nanosec:09d}", "tf": self.frames.get(m.header.frame_id)}).encode()
         hdr += b" " * ((-(4 + len(hdr))) % 4)

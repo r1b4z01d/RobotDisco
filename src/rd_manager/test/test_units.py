@@ -990,3 +990,25 @@ def test_low_data_mode_changes_what_is_sent_and_is_kept(tmp_path, monkeypatch):
     assert LowData(file).on is False                                               # a spoilt file is "off", not a crash
     pts = [[i, i] for i in range(10)]
     assert thin_scans({"s2e": {"points": pts, "frame": "f"}})["s2e"] == {"points": pts[::3], "frame": "f"} and len(pts) == 10
+
+
+def test_a_lidar_scan_sent_to_live_is_no_more_points_than_asked():
+    """Low-data mode asks for 1,500 points at most; the back lidar's scan (about 2,200) used to come whole whatever
+    was asked (seen on the robot's link, 2026-12-13). The usual 5,000 leaves it as it is."""
+    import json
+    from types import SimpleNamespace
+    from rd_manager.ros_bridge import RosBridge
+    n = 2200
+    scan = SimpleNamespace(ranges=[1.0 + 0.001 * i for i in range(n)], intensities=[], angle_min=-3.14, angle_increment=6.28 / n,
+                           range_min=0.05, range_max=30.0, header=SimpleNamespace(frame_id="rp_s2e_lidar", stamp=SimpleNamespace(sec=5, nanosec=7)))
+    b = RosBridge.__new__(RosBridge)
+    b.latest, b.frames = {"s2e": scan}, {}
+
+    def points(asked):
+        raw = b.cloud_bin("s2e", asked)
+        head = int.from_bytes(raw[:4], "little")
+        return json.loads(raw[4:4 + head])["n"], (len(raw) - 4 - head) // 16
+
+    assert points(5000) == (n, n) and points(60000) == (n, n)
+    assert points(1500) == (n // 2, n // 2)                       # every second point: under the cap, still all the way round
+    assert b.cloud_bin("velodyne", 1500) is None                  # nothing heard from that one
