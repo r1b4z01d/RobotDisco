@@ -91,8 +91,8 @@ def face_square(M):
     square). The tag's axes (rd_perception tag_adapter): x out of its face, y to its right, z up the paper.
 
     On a wall the face looks level and the paper's edges are plumb. Which edge is up does not count: a printed tag has
-    no top to go by, and one stuck on a quarter or a half turn round is as square as any (found 2026-12-13: five of the
-    home's seven were, and were called 73 to 90 degrees off). Flat on a ceiling or the floor the face looks straight
+    no top to go by, and one stuck on a quarter or a half turn round is as square as any (2026-12-13: five of the
+    home's seven read as turned so, and were called 73 to 90 degrees off; not yet checked against the walls). Flat on a ceiling or the floor the face looks straight
     down or up, and the turn in its own plane is free."""
     n_up = max(-1.0, min(1.0, float(M[2, 0])))
     tilt = math.degrees(math.asin(abs(n_up)))                     # the face's direction, from level

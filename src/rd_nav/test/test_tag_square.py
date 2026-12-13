@@ -20,7 +20,7 @@ def pose(normal_yaw=0.0, lean=0.0, turn=0.0):
 
 @pytest.mark.parametrize("turn", [0, 90, 180, 270, -90])
 def test_a_wall_tag_is_square_whichever_edge_is_up(turn):
-    """Five of the home's seven tags are stuck on a quarter or a half turn round: the old sum called them 73 to 90
+    """Five of the home's seven tags read as stuck on a quarter or a half turn round: the old sum called them 73 to 90
     degrees off square, and four of them 'on a floor or a table top'."""
     for yaw in (0, 37, 180, -120):
         on, off = face_square(pose(yaw, 0, turn))
