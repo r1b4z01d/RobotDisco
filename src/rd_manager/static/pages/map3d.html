@@ -700,6 +700,11 @@ canvas.addEventListener("pointerup", async (e) => {
 
 // ---------------------------------------------------------------- polling (each loop survives its own errors)
 const onScreen = () => window.innerWidth > 0 && window.innerHeight > 0 && (() => { try { return !window.frameElement || window.frameElement.getClientRects().length > 0; } catch (e) { return true; } })();   // false inside a hidden manager tab (Chromium leaves a hidden frame its size: its box in the console is asked)
+// Low-data mode (Backdoor, Low Data: the robot watched over a phone's hotspot): /api/tf says when it is on, and every
+// poll below then waits longer. The waits are the console's (/api/low_data, page_ms); these are used until it answers.
+const lowData = { on: false, ms: { tf: { usual: 66, low: 500 }, clouds: { usual: 1000, low: 2000 }, nav: { usual: 500, low: 2000 }, costmaps: { usual: 1000, low: 5000 }, tags: { usual: 1000, low: 5000 } } };
+fetch("/api/low_data").then((r) => r.json()).then((d) => { if (d && d.page_ms) lowData.ms = d.page_ms; }).catch(() => {});
+const every = (poll, usual) => () => (lowData.on ? Math.max(lowData.ms[poll].low, usual ? usual() : 0) : (usual ? usual() : lowData.ms[poll].usual));
 async function loop(fn, ms) {
   if (!onScreen()) { setTimeout(() => loop(fn, ms), 1000); return; }
   try { await fn(); } catch (e) { console.warn(fn.name, e); }
@@ -708,7 +713,8 @@ async function loop(fn, ms) {
 
 async function pollTf() {
   const d = await fetch("/api/tf").then((r) => r.json());
-  frames = d.frames || {}; joints = d.joints || {}; simBadge = (d.sim ? "SIM · " : "") + (d.mapping ? "MAPPING · " : "");
+  frames = d.frames || {}; joints = d.joints || {}; simBadge = (d.sim ? "SIM · " : "") + (d.mapping ? "MAPPING · " : "") + (d.low_data ? "LOW DATA · " : "");
+  lowData.on = !!d.low_data;
   if (MAP && d.map_rev && d.map_rev !== MAP.rev && !pollTf.reloading) {        // another map activated, or SLAM's live map
     pollTf.reloading = true;
     fetch("/api/map").then((r) => r.json()).then((m) => { MAP = m; MAP.image = "/map.png?rev=" + m.rev; if (mapMesh) { scene.remove(mapMesh); mapMesh.geometry.dispose(); }
@@ -873,7 +879,7 @@ function animate() {
   // numbers" on: they told the person driving nothing.
   const dbg = on("#l-debug"), clouds_ = Object.entries(stats.cloud).filter(([n]) => on(`#l-${n}`)).map(([n, v]) => [({ s1: "front", s2e: "back" })[n] || n, String(v)]);
   // without a pose every sensor also lacks its place on the map: said once, in plain words, and per sensor only in debug
-  const bits = [simBadge.trim(), pose ? (dbg ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "") : (dbg ? "no robot pose" : outside ? "Nothing to draw around the robot: its position is not known (is navigation running?)" : "The robot is not on the map yet: set its place with Initial Pose"),
+  const bits = [simBadge.replace(/[\s·]+$/, ""), pose ? (dbg ? `robot (${pose.x.toFixed(2)}, ${pose.y.toFixed(2)}) ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : "") : (dbg ? "no robot pose" : outside ? "Nothing to draw around the robot: its position is not known (is navigation running?)" : "The robot is not on the map yet: set its place with Initial Pose"),
     ...clouds_.filter(([, v]) => dbg || !(/ pts$/.test(v) || (!pose && /^no TF/.test(v)))).map(([n, v]) => `${n}: ${v}`),
     dbg || !/^URDF: /.test(urdfState) ? urdfState : "", dbg ? `tf ${stats.tfHz.toFixed(0)} Hz` : "", dbg ? `${stats.fps} fps` : "",
     polyAlert ? `⚠ ${polyAlert}` : "", navStatus || ""].filter(Boolean).join(" · ");
@@ -885,7 +891,8 @@ function animate() {
   mapMesh = groundPlane(MAP, 0, 0.95); scene.add(mapMesh); setMapTexture();
   setView(new THREE.Vector3(MAP.origin[0] + MAP.width * MAP.resolution / 2, MAP.origin[1] + MAP.height * MAP.resolution / 2, 0), 28, 30, 122);
   loadRoutes().catch(() => {});
-  loop(pollTf, 66); loop(pollClouds, () => 1000 / Math.max(1, parseFloat($("#cloudhz").value) || 1)); loop(pollNav, 500); loop(pollCostmaps, 1000); loop(pollTags, 1000);
+  loop(pollTf, every("tf")); loop(pollClouds, every("clouds", () => 1000 / Math.max(1, parseFloat($("#cloudhz").value) || 1)));
+  loop(pollNav, every("nav")); loop(pollCostmaps, every("costmaps")); loop(pollTags, every("tags"));
   applyVisibility(); animate();
   // the preset last pressed is put back when the page opens (the switches themselves are not remembered)
   try { const last = localStorage.getItem("map3d.preset"); if (PRESETS[last]) preset(last); } catch (e) { /* no storage */ }

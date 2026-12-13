@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 import urllib.request
 
 _EFFECTS: dict[str, list] = {}       # per WLED: the effect names never change
@@ -49,8 +50,9 @@ class PanelsRelay:
     arrives and hangs up when the last one leaves. Frames are relayed as they are: binary "L", 2, width, height,
     then RGB per pixel (the WLED thins a large matrix, so a frame can be smaller than the matrix)."""
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, gap=None):
         self.url = re.sub(r"^http", "ws", slash(url)) + "ws" if url else ""
+        self.gap = gap or (lambda: 0.0)   # seconds to leave between relayed frames (low-data mode); 0 = every frame
         self.viewers: set = set()
         self.task = None
 
@@ -68,6 +70,7 @@ class PanelsRelay:
             try:
                 async with websockets.connect(self.url, open_timeout=4, max_size=1 << 20) as up:
                     await up.send('{"lv":true}')
+                    sent = 0.0
                     while self.viewers:
                         try:
                             frame = await asyncio.wait_for(up.recv(), timeout=5.0)
@@ -76,6 +79,10 @@ class PanelsRelay:
                             continue
                         if not isinstance(frame, (bytes, bytearray)):
                             continue                        # state updates (JSON text); the tab polls /api/panels
+                        now = time.monotonic()
+                        if now - sent < self.gap():
+                            continue                        # low-data mode: the frames in between are dropped
+                        sent = now
                         for v in list(self.viewers):
                             try:
                                 await v.send_bytes(bytes(frame))

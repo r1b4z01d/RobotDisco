@@ -94,6 +94,8 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         bridge = RosBridge(log=print)
         bridge.start()
     B = bridge
+    from .low_data import LowData, TELEMETRY_S, thin_scans
+    low = LowData(Path(data_dir) / "low_data.json")      # the Backdoor's Low Data switch: less is sent (low_data.py)
     halt_hooks: list = []
     started_at = time.time()
     runner = RouteRunner(follow=lambda poses: B.follow_waypoints(poses) if B else (False, "no ROS"),
@@ -256,11 +258,11 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     @app.get("/api/tf")
     def api_tf():
         if not B:
-            return {"frames": {}, "joints": {}, "t": time.time(), "ros": ros_status(), "ros_up": False}
+            return {"frames": {}, "joints": {}, "t": time.time(), "ros": ros_status(), "ros_up": False, "low_data": low.on}
         B.touch("joints")
         live_map_tick()
         return {"frames": B.frames, "joints": B.joints, "t": time.time(), "ros": ros_status(), "published": B.published, "sim": sim,
-                "halted": False, "tf_debug": B.tf_debug, "map_rev": mapview.rev, "mapping": state["mapping"]}
+                "halted": False, "tf_debug": B.tf_debug, "map_rev": mapview.rev, "mapping": state["mapping"], "low_data": low.on}
 
     @app.get("/api/nav")
     def api_nav(particles: str = ""):
@@ -283,7 +285,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     def api_cloud(name: str = "velodyne", max: int = 60000):
         if B:
             B.touch(name)
-        b = B.cloud_bin(name, int(max)) if B else None
+        b = B.cloud_bin(name, low.cloud_points(max)) if B else None
         if not b:
             raise HTTPException(404, f"no {name} data yet")
         return Response(b, media_type="application/octet-stream")
@@ -359,6 +361,21 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
     def api_obstacles():
         return {"obstacles": [], "sim": sim}
 
+    # ------------------------------------------------------------------ low-data mode (low_data.py)
+    @app.get("/api/low_data")
+    def api_low_data():
+        """The Backdoor's Low Data switch and what it changes: {on, camera: {fps, width, quality}, cloud_points,
+        panels_fps, page_ms: {poll: {usual, low}}}. The Live page reads page_ms for how often to ask."""
+        return low.describe()
+
+    @app.post("/api/low_data")
+    def api_low_data_set(body: dict = Body(...)):
+        """{on}: less is sent from now on, open camera streams included. Kept across restarts."""
+        if not isinstance(body.get("on"), bool):
+            raise HTTPException(400, "on: true or false")
+        low.set(body["on"])
+        return low.describe()
+
     # ------------------------------------------------------------------ cameras
     @app.get("/api/cameras")
     def api_cameras():
@@ -392,8 +409,9 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
                 e = B.jpeg.get(name)
                 if e and e["data"] and e["t"] != last:
                     last = e["t"]
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(e["data"])).encode() + b"\r\n\r\n" + e["data"] + b"\r\n"
-                time.sleep(1.0 / max(1.0, fps))
+                    data = low.frame(name, e)          # low-data mode: a small copy; the bridge's own picture stays
+                    yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n"
+                time.sleep(low.period(fps))            # read every time round: the switch takes on an open stream
         return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
     @app.get("/face.jpg")
@@ -2303,7 +2321,7 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         return FileResponse(csvs[0], media_type="text/csv")
 
     # ------------------------------------------------------------------ panels: the WLED matrices (rd_manager.panels)
-    panels_relay = PanelsRelay(panels_url)
+    panels_relay = PanelsRelay(panels_url, gap=low.panels_gap)
 
     @app.get("/api/panels")
     def api_panels():
@@ -2485,8 +2503,12 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
                        "route": runner.state, "policy": B.policy_feedback if B else {}, "speaking": B.speaking if B else False,
                        "voice": B.voice if B else {}, "stream": B.stream_state if B else "", "hand": B.hand_state if B else [],
                        "scans": {k: v for k, v in (B.scans.items() if B else []) if time.time() - v["t"] < 3.0}}
+                slim = low.on
+                if slim:
+                    msg["scans"] = thin_scans(msg["scans"])
+                msg["low_data"] = slim
                 await socket.send_text(json.dumps(msg))
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(TELEMETRY_S if slim else 0.2)
         except (WebSocketDisconnect, RuntimeError):
             return
 

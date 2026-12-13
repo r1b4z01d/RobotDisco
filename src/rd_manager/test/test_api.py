@@ -6,6 +6,8 @@ import json
 import re
 import shutil
 import threading
+import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -118,7 +120,7 @@ def test_odometry_check_without_ros(client):
     # the menu down the left: every entry has its section, every section its entry, and HALT is in the menu itself
     import re
     entries = re.findall(r'<a href="#([a-z]+)">', page[page.index('<nav id="menu">'):page.index("</nav>")])
-    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 11
+    assert sorted(entries) == sorted(re.findall(r'<div class="card" id="sec-([a-z]+)">', page)) and len(entries) == 12
     names = re.findall(r'<a href="#[a-z]+">([^<]+)</a>', page)
     assert names == sorted(names, key=str.lower)                               # the menu is in alphabetical order
     assert "/api/halt" in page[page.index('<nav id="menu">'):page.index("</nav>")]
@@ -923,3 +925,126 @@ def test_anchors_have_a_tab_of_their_own(client):
     assert '"anchors"' in script[script.index("const VIEWS"):script.index("];", script.index("const VIEWS"))]
     assert 'if (v === "anchors") loadAnchorsView();' in script
     assert "tagRefresh" not in script[script.index("function loadLandmarksView()"):script.index("async function lmAdd()")]
+
+
+def test_low_data_switch(tmp_path, monkeypatch):
+    """The Backdoor's Low Data section (Bryan, 2026-12-13: "add the toggle to the backdoor"): one switch, kept across a
+    restart; /api/tf tells the Live page, which then asks less often."""
+    with TestClient(_app(tmp_path, monkeypatch, "")) as c:
+        d = c.get("/api/low_data").json()
+        assert d["on"] is False and d["camera"] == {"fps": 3.0, "width": 400, "quality": 50} and d["cloud_points"] == 1500
+        assert all(v["low"] > v["usual"] for v in d["page_ms"].values()) and set(d["page_ms"]) == {"tf", "clouds", "nav", "costmaps", "tags"}
+        assert c.get("/api/tf").json()["low_data"] is False
+        assert c.post("/api/low_data", json={"on": "yes"}).status_code == 400 and c.post("/api/low_data", json={}).status_code == 400
+        assert c.post("/api/low_data", json={"on": True}).json()["on"] is True
+        assert c.get("/api/tf").json()["low_data"] is True
+        page = c.get("/static/pages/backdoor.html").text
+        menu = page.split('<nav id="menu">')[1].split("</nav>")[0]
+        names = re.findall(r'<a href="#\w+">([^<]+)</a>', menu)
+        assert "Low Data" in names and names == sorted(names, key=str.lower)
+        sec = page.split('id="sec-lowdata"')[1].split('<div class="card"')[0]
+        assert 'id="low-on"' in sec and 'id="low-rows"' in sec
+        script = page.split("// ---- Low Data")[1].split("// ---- Stream Deck")[0]
+        assert re.findall(r'post\("([^"]+)"', script) == ["/api/low_data"]
+        live = c.get("/static/pages/map3d.html").text
+        assert '"/api/low_data"' in live and "lowData.on = !!d.low_data" in live
+        for poll in d["page_ms"]:                                            # every poll of the Live page waits longer
+            assert f'every("{poll}"' in live
+    with TestClient(_app(tmp_path / "again", monkeypatch, "")) as c:         # another console's data: off
+        assert c.get("/api/low_data").json()["on"] is False
+    again = build_app(ros=False, sim=False, data_dir=str(tmp_path), robot_url="http://robot:8092", supervisor_url="",
+                      maps_dir=tmp_path / "maps", landmarks_dir=tmp_path / "landmarks", routes_dir=tmp_path / "routes")
+    with TestClient(again) as c:                                             # the same data after a restart: still on
+        assert c.get("/api/low_data").json()["on"] is True
+
+
+class StandInBridge:
+    """Just enough robot for a camera stream: a new full-size scene picture twenty times a second."""
+
+    def __init__(self):
+        import cv2
+        import numpy as np
+        rng = np.random.default_rng(5)
+        img = cv2.GaussianBlur(rng.integers(0, 255, (480, 640, 3), dtype=np.uint8), (0, 0), 3)
+        self.full = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+        self.jpeg = {"scene": {"data": self.full, "t": time.time()}}
+        self.wanted = []
+        self.scans, self.nav, self.nav_goal, self.policy_feedback, self.voice, self.hand_state = {}, {}, {}, {}, {}, []
+        self.speaking, self.stream_state = False, ""
+        self._stop = threading.Event()
+        threading.Thread(target=self._tick, daemon=True).start()
+
+    def _tick(self):
+        while not self._stop.wait(0.05):
+            self.jpeg["scene"] = {"data": self.full, "t": time.time()}
+
+    def want_cam(self, name):
+        self.wanted.append(name)
+
+    def __getattr__(self, name):                          # whatever else the console asks of a robot: nothing
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return lambda *a, **k: None
+
+
+def test_a_camera_stream_is_smaller_and_slower_in_low_data_mode(tmp_path, monkeypatch):
+    import socket
+    import cv2
+    import numpy as np
+    import uvicorn
+    bridge = StandInBridge()
+    app = _app(tmp_path, monkeypatch, "", bridge=bridge)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+
+    def frames(seconds):
+        """The pictures of the scene stream that arrive in that time."""
+        r = urllib.request.urlopen(base + "/cam/scene.mjpg?fps=10", timeout=5)
+        buf, out, end = b"", [], time.time() + seconds
+        try:
+            while time.time() < end:
+                buf += r.read1(65536)
+                while True:
+                    head = buf.find(b"\r\n\r\n")
+                    if head < 0:
+                        break
+                    size = int(re.search(rb"Content-Length: (\d+)", buf[:head]).group(1))
+                    if len(buf) < head + 4 + size + 2:
+                        break
+                    out.append(buf[head + 4:head + 4 + size])
+                    buf = buf[head + 4 + size + 2:]
+        finally:
+            r.close()
+        return out
+
+    def post(on):
+        req = urllib.request.Request(base + "/api/low_data", data=json.dumps({"on": on}).encode(), headers={"Content-Type": "application/json"})
+        return json.loads(urllib.request.urlopen(req, timeout=5).read())
+
+    try:
+        end = time.time() + 10
+        while time.time() < end:
+            try:
+                urllib.request.urlopen(base + "/api/low_data", timeout=1).read()
+                break
+            except OSError:
+                time.sleep(0.1)
+        usual = frames(2.0)
+        assert len(usual) >= 14 and all(f == bridge.full for f in usual)                    # about ten a second, as they are
+        assert post(True)["on"] is True
+        low = frames(2.0)
+        assert 3 <= len(low) <= 8                                                           # three a second
+        assert all(cv2.imdecode(np.frombuffer(f, np.uint8), cv2.IMREAD_COLOR).shape == (300, 400, 3) for f in low)
+        assert sum(map(len, low)) / 2.0 < 0.2 * sum(map(len, usual)) / 2.0                  # under a fifth of the bytes a second
+        assert bridge.jpeg["scene"]["data"] == bridge.full                                  # what the robot itself uses is untouched
+        assert urllib.request.urlopen(base + "/cam/scene.jpg", timeout=5).read() == bridge.full   # and so is a snapshot
+    finally:
+        bridge._stop.set()
+        server.should_exit = True
+        thread.join(timeout=8)

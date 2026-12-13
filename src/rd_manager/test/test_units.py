@@ -954,3 +954,39 @@ def test_the_console_restarts_itself_and_comes_back():
         assert fake.calls == [("stop", "rd_manager"), ("start", "rd_manager")] and fake.units["rd_manager"]["statename"] == "RUNNING"
     finally:
         fake.stop()
+
+
+def test_low_data_mode_changes_what_is_sent_and_is_kept(tmp_path, monkeypatch):
+    """Low-data mode (Bryan, 2026-12-09, for a phone's hotspot outdoors): one switch, kept in a file; a camera stream
+    gets a small copy at a few frames a second while the bridge's own picture stays as it is."""
+    import cv2
+    import pytest
+    from rd_manager import low_data
+    from rd_manager.low_data import CAM_FPS, CAM_WIDTH, CLOUD_POINTS, LowData, shrink_jpeg, thin_scans
+    rng = np.random.default_rng(3)
+    img = cv2.GaussianBlur(rng.integers(0, 255, (480, 640, 3), dtype=np.uint8), (0, 0), 3)       # a picture with detail in it
+    full = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+    small = shrink_jpeg(full)
+    assert cv2.imdecode(np.frombuffer(small, np.uint8), cv2.IMREAD_COLOR).shape == (300, CAM_WIDTH, 3) and len(small) < len(full) / 2
+    narrow = cv2.imencode(".jpg", img[:, :320], [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+    assert cv2.imdecode(np.frombuffer(shrink_jpeg(narrow), np.uint8), cv2.IMREAD_COLOR).shape[1] == 320      # never made larger
+    assert shrink_jpeg(b"not a picture") == b"not a picture"
+
+    file = tmp_path / "data" / "low_data.json"
+    low = LowData(file)
+    entry = {"data": full, "t": 10.0}
+    assert low.on is False and low.frame("scene", entry) is full and low.period(10) == pytest.approx(0.1)
+    assert low.cloud_points(5000) == 5000 and low.panels_gap() == 0.0 and low.describe()["on"] is False
+    assert low.set(True) is True and LowData(file).on is True                      # a restart comes up with it still on
+    made = []
+    monkeypatch.setattr(low_data, "shrink_jpeg", lambda data: made.append(1) or small)
+    assert low.frame("scene", entry) == small and low.frame("scene", entry) == small and len(made) == 1     # once for all who watch
+    assert low.frame("scene", {"data": full, "t": 10.1}) == small and len(made) == 2
+    assert entry["data"] is full                                                   # the robot's own picture is not touched
+    assert low.period(10) == pytest.approx(1 / CAM_FPS) and low.period(2) == pytest.approx(0.5)             # a cap, not a rate
+    assert low.cloud_points(5000) == CLOUD_POINTS and low.cloud_points(800) == 800 and low.panels_gap() > 0
+    assert low.set(False) is False and LowData(file).on is False and low.frame("scene", entry) is full
+    file.write_text("not json")
+    assert LowData(file).on is False                                               # a spoilt file is "off", not a crash
+    pts = [[i, i] for i in range(10)]
+    assert thin_scans({"s2e": {"points": pts, "frame": "f"}})["s2e"] == {"points": pts[::3], "frame": "f"} and len(pts) == 10

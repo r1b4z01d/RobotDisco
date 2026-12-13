@@ -87,6 +87,7 @@
   <a href="#expressions">Expressions</a>
   <a href="#hand">Hand</a>
   <a href="#home">Home Assistant</a>
+  <a href="#lowdata">Low Data</a>
   <a href="#odometry">Odometry</a>
   <a href="#settings">Settings</a>
   <a href="#deck">Stream Deck</a>
@@ -181,6 +182,12 @@
     <div class="expr-group"><h4>Panels <span id="expr-panels-state" class="mono muted"></span></h4><table class="expr" id="expr-panels"></table></div>
     <div class="expr-group"><h4>Tail <span id="expr-tail-state" class="mono muted"></span></h4><table class="expr" id="expr-tail"></table></div>
   </div>
+</div>
+<div class="card" id="sec-lowdata">
+  <div class="row"><b>Low Data</b> <span id="low-state" class="mono muted">…</span>
+    <label class="tog" style="margin-left:auto" title="For watching the robot over a phone's hotspot. On: the console sends smaller camera pictures less often, and the Live page asks the robot less often. Kept across restarts."><input type="checkbox" id="low-on" onchange="lowSet(this)" disabled><span>Enabled</span></label></div>
+  <div class="row"><span class="muted asis">For watching the robot over a phone's hotspot. It changes what the console sends to a browser, not what the robot sees, records or drives by.</span></div>
+  <table id="low-rows"></table>
 </div>
 <div class="card" id="sec-odometry">
   <div class="row"><b>Odometry</b> <span id="odo-mult" class="mono muted">…</span></div>
@@ -651,6 +658,33 @@ async function setReset(el) {
 let setFindTimer = null;
 $('set-find').addEventListener('input', () => { clearTimeout(setFindTimer); setFindTimer = setTimeout(setRender, 350); });
 
+// ---- Low Data: one switch for the whole console (/api/low_data, rd_manager/low_data.py). The rows say what it changes,
+// from the console's own numbers.
+function lowShow(d) {
+  const box = $("low-on"); box.disabled = false; box.checked = !!d.on;
+  $("low-state").textContent = d.on ? "on: less is being sent" : "off"; $("low-state").className = "mono " + (d.on ? "warn" : "muted");
+  const gap = (ms) => ms >= 1000 ? `every ${ms / 1000} s` : `${Math.round(1000 / ms)} times a second`;
+  const p = d.page_ms || {}, c = d.camera || {};
+  const rows = [
+    ["Camera Streams", `${c.fps} frames a second, ${c.width} pixels wide`, "10 frames a second, full size"],
+    ["Robot In Live", gap(p.tf.low), gap(p.tf.usual)],
+    ["Lidar Points", `${gap(p.clouds.low)}, ${d.cloud_points.toLocaleString()} points at most`, `${gap(p.clouds.usual)}, 5,000 points`],
+    ["Plans And Zones", gap(p.nav.low), gap(p.nav.usual)],
+    ["Costmaps, Tags", gap(p.costmaps.low), gap(p.costmaps.usual)],
+    ["LED Panels", `${d.panels_fps} frames a second`, "every frame"],
+  ];
+  $("low-rows").innerHTML = "<tr><td></td><td class='muted'>Low Data</td><td class='muted'>Usual</td></tr>"
+    + rows.map(([what, low, usual]) => `<tr><td>${what}</td><td class="asis${d.on ? "" : " muted"}">${low}</td><td class="asis${d.on ? " muted" : ""}">${usual}</td></tr>`).join("");
+}
+async function lowLoad() {
+  if ($("sec-lowdata").hidden) return;
+  try { lowShow(await (await fetch("/api/low_data")).json()); } catch (e) { $("low-state").textContent = "the manager is not answering"; $("low-state").className = "mono bad"; }
+}
+async function lowSet(box) {
+  const d = await post("/api/low_data", { on: box.checked });
+  if (d && d.camera) lowShow(d); else lowLoad();
+}
+
 // ---- Stream Deck: one switch for the whole deck, and a picture of its keys as they are now (/api/deck). The picture is
 // only that: a key is pressed on the deck itself, so that nothing here can switch teleop on or send the robot off.
 const DECK_SETS = { off: "Switched Off", remote: "Robot Remote", rating: "Rating The Last Take", teleop: "Teleop Keys" };
@@ -699,6 +733,7 @@ function showSection(name) {
   try { localStorage.setItem('backdoor.section', name); } catch (e) { /* storage blocked */ }
   if (name === 'wled') wledLoad();
   if (name === 'deck') deckLoad();
+  if (name === 'lowdata') lowLoad();
   if (name === 'settings') setLoad();
 }
 function sectionWanted() {
