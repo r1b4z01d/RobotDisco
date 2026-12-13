@@ -48,7 +48,7 @@ def test_the_login_comes_from_a_file_on_the_robot_only(tmp_path):
     auth = b"Authorization: Basic " + base64.b64encode(b"someone:pw")
     assert v1.startswith(b"GET /MP HTTP/1.0\r\n") and auth in v1 and v1.endswith(b"\r\n\r\n") and b"Ntrip-Version" not in v1
     assert v2.startswith(b"GET /MP HTTP/1.1\r\nHost: c.example:2121\r\nNtrip-Version: Ntrip/2.0\r\n") and auth in v2
-    assert Settings.of({"caster": "c.example"}).missing() == ["mountpoint", "login_file", "receiver_port"]
+    assert Settings.of({"caster": "c.example"}).missing() == ["mountpoint", "login_file", "receiver", "receiver_port"]
 
 
 def test_the_casters_answers():
@@ -168,7 +168,7 @@ def test_without_a_login_it_connects_to_nothing(tmp_path):
 
     def opener(*a):
         raise AssertionError("a connection without a login")
-    relay = Relay(Settings.of({"caster": "c.example", "mountpoint": "MP", "login_file": str(tmp_path / "none.env"), "receiver_port": 1}), log=logs.append, opener=opener)
+    relay = Relay(Settings.of({"caster": "c.example", "mountpoint": "MP", "login_file": str(tmp_path / "none.env"), "receiver": "r.example", "receiver_port": 1}), log=logs.append, opener=opener)
     threading.Thread(target=relay.run, daemon=True).start()
     assert wait_for(lambda: logs) and "no login yet" in logs[0] and "connecting to nothing" in logs[0]
     relay.stop.set()
@@ -213,3 +213,32 @@ def test_a_receiver_port_that_is_not_open_is_said_without_touching_the_caster(tm
         assert wait_for(lambda: logs) and "corrections port" in logs[0] and "is not open" in logs[0]
     finally:
         relay.stop.set()
+
+
+def test_the_receivers_address_is_robot_yamls_and_typed_nowhere_in_the_package():
+    """Addresses are kept in robot.yaml alone (rd_bringup's test_no_ip_typed_anywhere_else): the driver's connection is
+    gps.device, handed over by the launch file, and the relay's is gps.rtk.receiver, with no address of its own."""
+    import re
+    from pathlib import Path
+    import yaml
+    from launch import LaunchContext
+    from launch_ros.actions import Node
+    from rd_bringup import config as rd_config
+    pkg = Path(__file__).resolve().parents[1]
+    assert Settings().receiver == "" and "receiver" in Settings().missing()
+    own = yaml.safe_load((pkg / "config" / "gps.yaml").read_text())["/**"]["ros__parameters"]
+    assert "device" not in own
+    for f in list((pkg / "rd_gps").glob("*.py")) + [pkg / "config" / "gps.yaml", pkg / "launch" / "gps.launch.py"]:
+        assert not re.search(r"\b\d+\.\d+\.\d+\.\d+\b", f.read_text()), f.name
+    device = rd_config.get("gps.device")
+    assert re.fullmatch(r"tcp://[\w.]+:\d+", device)
+    assert rd_config.get("gps.rtk.receiver") in device                       # one receiver, one address
+    spec = {}
+    exec(compile((pkg / "launch" / "gps.launch.py").read_text(), "gps.launch.py", "exec"), spec)
+    driver = next(e for e in spec["generate_launch_description"]().entities if isinstance(e, Node) and e.node_executable == "septentrio_gnss_driver_node")
+    given = {}
+    for part in driver._Node__parameters:
+        if isinstance(part, dict):
+            for name, value in part.items():
+                given["".join(x.perform(LaunchContext()) for x in name)] = "".join(x.perform(LaunchContext()) for x in value)
+    assert {k: yaml.safe_load(v) for k, v in given.items()} == {"device": device}      # launch hands a string over as YAML

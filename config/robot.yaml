@@ -176,6 +176,8 @@ site:                            # where the robot lives: the voice assistant's 
     longitude: -97.7431
 
 gps:                             # Septentrio mosaic-X5 (rd_gps)
+  device: tcp://192.168.3.1:28784  # the driver's connection: the receiver's command port on its USB network link, where
+                                   # the receiver is always this address and gives the robot one
   rtk:                           # RTK corrections, fetched on the robot and handed to the receiver (rd_gps/ntrip.py)
     caster: clients.onocoy.com   # onocoy, until the home's own base antenna is up (Bryan, 2026-12-06); then its address goes here
     port: 2121                   # 2121 is TLS, 2101 plain

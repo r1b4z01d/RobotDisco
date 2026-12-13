@@ -45,7 +45,7 @@ class Settings:
     gga_every_s: float = 10.0
     gga_round_deg: float = 0.01      # 0: the position as the receiver gives it
     login_file: str = ""
-    receiver: str = "192.168.3.1"
+    receiver: str = ""               # the receiver's address on its USB network link (robot.yaml, gps.rtk.receiver)
     receiver_port: int = 0
 
     @classmethod
@@ -58,7 +58,7 @@ class Settings:
         return out
 
     def missing(self) -> list:
-        return [n for n in ("caster", "mountpoint", "login_file", "receiver_port") if not getattr(self, n)]
+        return [n for n in ("caster", "mountpoint", "login_file", "receiver", "receiver_port") if not getattr(self, n)]
 
 
 def load_login(path: str) -> Optional[tuple]:

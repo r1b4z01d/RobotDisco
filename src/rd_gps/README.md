@@ -15,7 +15,8 @@ and a small node that says the state of the fix in a few words.
 
 On USB it shows up as a network link and two serial ports. The network link is the one used: the receiver is always
 192.168.3.1 on it and gives the robot an address (the interface is `enx...`, by its MAC). The driver talks to its
-command port, `tcp://192.168.3.1:28784`; the receiver's web page is at the same address on port 80. The serial ports
+command port, `tcp://192.168.3.1:28784` (`gps.device` in `config/robot.yaml`, which the launch file hands to the
+driver: no address is typed in this package); the receiver's web page is at the same address on port 80. The serial ports
 (`/dev/serial/by-id/usb-Septentrio_*`) are left alone, and so is the receiver's own disk.
 
 Each time it connects, the driver sets the receiver up: rover mode and the blocks it needs, five positions a second,

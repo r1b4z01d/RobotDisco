@@ -105,7 +105,7 @@ def check_url(url: str) -> str:
         return ""
     u = urlparse(url)
     if u.scheme not in ("http", "https") or not u.hostname:
-        raise ValueError("the address has to look like http://192.168.1.10:8123")
+        raise ValueError("the address has to look like http://homeassistant.local:8123 (a name or an IP address)")
     return url
 
 

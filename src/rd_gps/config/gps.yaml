@@ -3,8 +3,8 @@
 # connection) and saves nothing on it: the receiver's own boot configuration is as it was.
 /**:
   ros__parameters:
-    # the receiver's USB network link: it is always 192.168.3.1 there, and the robot gets an address from it
-    device: tcp://192.168.3.1:28784
+    # device (the receiver's command port on its USB network link) comes from robot.yaml, gps.device: the launch file
+    # hands it over, as addresses are kept in that one file
     configure_rx: true
     persist_configuration: false
     receiver_type: gnss
