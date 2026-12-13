@@ -1,0 +1,75 @@
+diff --git a/src/rplidar_node.cpp b/src/rplidar_node.cpp
+index ee7e7cf..25148f2 100644
+--- a/src/rplidar_node.cpp
++++ b/src/rplidar_node.cpp
+@@ -39,6 +39,7 @@
+ #include "math.h"
+ 
+ #include <signal.h>
++#include <chrono>
+ 
+ #ifndef _countof
+ #define _countof(_Array) (int)(sizeof(_Array) / sizeof(_Array[0]))
+@@ -86,6 +87,7 @@ class RPlidarNode : public rclcpp::Node
+         this->declare_parameter<std::string>("topic_name",std::string("scan"));
+         this->declare_parameter<std::string>("scan_mode",std::string());
+         this->declare_parameter<float>("scan_frequency",10);
++        this->declare_parameter<float>("no_scan_exit_s", 0.0);
+         
+         this->get_parameter_or<std::string>("channel_type", channel_type, "serial");
+         this->get_parameter_or<std::string>("tcp_ip", tcp_ip, "192.168.0.7"); 
+@@ -101,6 +103,7 @@ class RPlidarNode : public rclcpp::Node
+         this->get_parameter_or<bool>("auto_standby", auto_standby, false);
+         this->get_parameter_or<std::string>("topic_name", topic_name, "scan");
+         this->get_parameter_or<std::string>("scan_mode", scan_mode, std::string());
++        this->get_parameter_or<float>("no_scan_exit_s", no_scan_exit_s, 0.0);
+         if(channel_type == "udp")
+             this->get_parameter_or<float>("scan_frequency", scan_frequency, 20.0);
+         else
+@@ -449,6 +452,12 @@ public:
+         rclcpp::Time start_scan_time;
+         rclcpp::Time end_scan_time;
+         double scan_duration;
++        // no_scan_exit_s > 0: leave when the lidar has sent no scan for that long, so that whatever started this
++        // node starts it again and it connects afresh. A lidar that lost power or its link comes back idle, and
++        // this loop would otherwise wait on it for ever. The clock is the wall's, and it starts here: the first
++        // read that succeeds only sets the motor speed.
++        auto last_scan = std::chrono::steady_clock::now();
++        bool went_silent = false;
+         while (rclcpp::ok() && !need_exit) {
+             sl_lidar_response_measurement_node_hq_t nodes[8192];
+             size_t   count = _countof(nodes);
+@@ -469,6 +478,16 @@ public:
+             end_scan_time = this->now();
+             scan_duration = (end_scan_time - start_scan_time).seconds();
+ 
++            if (op_result == SL_RESULT_OK || !is_scanning) {
++                last_scan = std::chrono::steady_clock::now();     // not scanning (auto_standby): silence is meant
++            } else if (no_scan_exit_s > 0.0f &&
++                       std::chrono::duration<double>(std::chrono::steady_clock::now() - last_scan).count() > no_scan_exit_s) {
++                RCLCPP_ERROR(this->get_logger(), "no scan from the lidar for %.0f s (last read: %08x): leaving, to be started again and reconnect",
++                             no_scan_exit_s, op_result);
++                went_silent = true;
++                break;
++            }
++
+             if (op_result == SL_RESULT_OK) {
+                 if(scan_frequency_tunning_after_scan) { //Set scan frequency(For Slamtec Tof lidar)
+                     RCLCPP_INFO(this->get_logger(), "set lidar scan frequency to %.1f Hz(%.1f Rpm) ",scan_frequency,scan_frequency*60);
+@@ -548,7 +567,7 @@ public:
+         drv->stop();
+         RCLCPP_INFO(this->get_logger(),"Stop motor");
+         if (drv) { delete drv;  drv = nullptr; }
+-        return 0;
++        return went_silent ? 1 : 0;
+     }
+ 
+   private:
+@@ -573,6 +592,7 @@ public:
+     size_t angle_compensate_multiple = 1;//it stand of angle compensate at per 1 degree
+     std::string scan_mode;
+     float scan_frequency;
++    float no_scan_exit_s = 0.0;
+     /* State */
+     bool is_scanning = false;
+ 

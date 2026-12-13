@@ -91,7 +91,11 @@ def generate_launch_description():
              parameters=[{'channel_type': 'udp', 'udp_ip': str(s2e_cfg['ip']), 'udp_port': int(s2e_cfg.get('udp_port', 8089)),
                           'frame_id': s2e_cfg.get('frame', 'rp_s2e_lidar'), 'inverted': True, 'angle_compensate': True,
                           'scan_mode': str(s2e_cfg.get('scan_mode', 'DenseBoost')), 'scan_frequency': 10.0,
-                          'topic_name': 'rp_s2e_lidar/scan'}]),
+                          'topic_name': 'rp_s2e_lidar/scan',
+                          # a lidar that lost its power or its link comes back idle and the driver waited on it for
+                          # ever: with this it leaves after that long without a scan, and respawn (above) starts it
+                          # again, which connects afresh (provision/patches/rplidar_ros-exit-when-silent.patch)
+                          'no_scan_exit_s': float(s2e_cfg.get('silent_restart_s', 10.0))}]),
         Node(package='laser_filters', executable='scan_to_scan_filter_chain', name='rp_s2e_filter', condition=IfCondition(s2e),
              remappings=[('/scan', '/rp_s2e_lidar/scan'), ('/scan_filtered', '/rp_s2e_lidar/scan_filtered')],
              parameters=[os.path.join(share, 'config', 's2e_filter.yaml'), sim_time], arguments=quiet),

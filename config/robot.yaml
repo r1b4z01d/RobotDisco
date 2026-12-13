@@ -139,6 +139,8 @@ sensors:
     udp_port: 8089
     frame: rp_s2e_lidar
     scan_mode: DenseBoost
+    silent_restart_s: 10          # no scan for this long and its driver leaves, to be started again and reconnect
+                                  # (the lidar drops off the network now and then, and comes back idle); 0 = never
   roboclaw:                       # 2x15A, firmware 4.4.9. Packet serial on the Jetson's 40-pin header since 2026-11-08:
                                   # pin 8 (TX) -> S1, pin 10 (RX) <- S2, pin 6 GND, 3.3 V. The USB jack is mechanically bad
                                   # and its ground reset the Jetson once the board shared a DC-DC with the audio amp.

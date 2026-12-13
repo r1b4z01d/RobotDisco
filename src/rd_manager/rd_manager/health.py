@@ -65,6 +65,9 @@ def arm_item(status: Optional[dict], joints: bool) -> Optional[dict]:
     return _item("arm", "Arm", "warn", f"State not clear ({mode.replace('_', ' ').lower() or 'no mode reported'}).", raw, ur)
 
 
+RECONNECTS = ("s2e",)                     # lidars whose driver comes back without a restart of the service
+
+
 def silent_lidars(lidars: Optional[list]) -> list:
     """The lidars of ros_bridge.lidar_state() that are not sending."""
     out = []
@@ -81,8 +84,12 @@ def drive_item(guard: Optional[dict], lidars: Optional[list] = None) -> Optional
         names = " and the ".join(str(li.get("name") or li.get("key")) for li in quiet)
         detail = "; ".join(f"no scan on {li.get('topic')} " + (f"for {_ago(li['age'])}" if li.get("age") is not None else "since the console started")
                            for li in quiet)
+        one = len(quiet) == 1
+        # the back lidar's driver leaves when it gets no scan and is started again (rd_perception lidars.launch.py)
+        after = ("Its driver reconnects by itself once the lidar is back: restart rd_perception if the scans have not returned half a minute later."
+                 if one and quiet[0].get("key") in RECONNECTS else "Then restart rd_perception.")
         return _item("drive", "Driving", "bad", f"Held still: no scans from the {names}. The base will not move without "
-                     f"{'it' if len(quiet) == 1 else 'them'}. Check {'its' if len(quiet) == 1 else 'their'} power and cable, then restart rd_perception.",
+                     f"{'it' if one else 'them'}. Check {'its' if one else 'their'} power and cable. {after}",
                      detail, [{"label": "Services", "do": "open:services"}])
     if not guard or not guard.get("running"):
         return None

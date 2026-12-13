@@ -412,8 +412,13 @@ def test_health_summary_in_plain_words():
     assert h["level"] == "bad" and h["headline"] == "Lidar silent" and d["level"] == "bad"
     assert "no scans from the back lidar" in d["text"] and "front" not in d["text"] and "rd_perception" in d["text"]
     assert "/rp_s2e_lidar/scan_filtered for 42 s" in d["detail"] and d["actions"] == [{"label": "Services", "do": "open:services"}]
+    # the back lidar's driver comes back by itself (it leaves when it gets no scan, and is started again); the front
+    # lidar's is not known to, and two silent lidars are more than one dropped link
+    assert "reconnects by itself" in d["text"]
+    front = {i["key"]: i for i in summarize(**good, lidars=[both[0], {**both[1], "age": 42.0}])["items"]}["drive"]["text"]
+    assert "front lidar" in front and "reconnects" not in front and front.endswith("Then restart rd_perception.")
     d = {i["key"]: i for i in summarize(**good, lidars=[{**both[0], "age": None}, {**both[1], "age": 9.0}])["items"]}["drive"]
-    assert "the back lidar and the front lidar" in d["text"] and "since the console started" in d["detail"]
+    assert "the back lidar and the front lidar" in d["text"] and "since the console started" in d["detail"] and "reconnects" not in d["text"]
     # not heard yet just after the console's start is not silence; and it comes before what the arm guard says
     assert {i["key"]: i for i in summarize(**good, lidars=[{**both[0], "age": None, "listening_s": 4.0}, both[1]])["items"]}["drive"]["level"] == "ok"
     locked = {**good, "guard": {"running": True, "known": True, "locked": True, "part": "hand", "by_m": 0.1}}
