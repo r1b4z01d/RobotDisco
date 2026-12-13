@@ -200,7 +200,7 @@ def test_a_trigger_shows_the_picture_and_gives_the_panels_back(wled, tmp_path):
 
 
 def test_the_arms_count_puts_each_number_on_the_panels(wled, tmp_path):
-    """Count's cues (rd_arm, /arm/gesture_cue) as the bridge hands them on: 1, 2, 3 one after the other with no dark
+    """Count's cues (rd_arm, /arm/gesture_cue) as the bridge hands them on: 3, 2, 1 one after the other with no dark
     frame between, the last held, then the panels given back. Switched off, nothing is shown."""
     from types import SimpleNamespace
 
@@ -212,7 +212,7 @@ def test_the_arms_count_puts_each_number_on_the_panels(wled, tmp_path):
     cue = lambda **c: RosBridge._on_gesture_cue(bridge, SimpleNamespace(data=json.dumps(c)))      # noqa: E731
     still = {n: panel_art.frame("number", 64, 48, [(0, 0, 32, 48), (32, 0, 64, 48)], 1.0, n=n) for n in (1, 2, 3)}
     try:
-        for n, seconds in ((1, 0.4), (2, 0.4), (3, 0.7)):
+        for n, seconds in ((3, 0.4), (2, 0.4), (1, 0.7)):
             cue(gesture="count", n=n, of=3, seconds=seconds)
             assert wait(lambda: still[n] in wled.frames()), f"the {n} never stood on the panels"
             time.sleep(max(0.0, seconds - 0.3))
@@ -220,8 +220,8 @@ def test_the_arms_count_puts_each_number_on_the_panels(wled, tmp_path):
         frames = wled.frames()
         assert all(f is not None and any(f) for f in frames), "a dark or torn frame in the middle of the count"
         seen = [n for f in frames for n in (1, 2, 3) if f == still[n]]
-        assert [n for i, n in enumerate(seen) if i == 0 or seen[i - 1] != n] == [1, 2, 3]
-        assert frames[-1] == still[3]
+        assert [n for i, n in enumerate(seen) if i == 0 or seen[i - 1] != n] == [3, 2, 1]
+        assert frames[-1] == still[1]
         # not a count, not a number it has, or not a cue at all: nothing
         before = len(wled.packets)
         cue(gesture="wave", n=1, seconds=1.0)

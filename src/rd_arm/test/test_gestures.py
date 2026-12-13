@@ -105,10 +105,10 @@ def test_they_move_gently_and_without_a_jump():
 def test_the_fingers():
     c = G.compile("count:3")
     hands = [h for seg in c["segments"] for _, h in seg["hand"]]
-    assert c["pre_hand"] == G.FIST and hands == [G.COUNTS[1], G.COUNTS[2], G.COUNTS[3], G.OPEN]
+    assert c["pre_hand"] == G.FIST and hands == [G.COUNTS[3], G.COUNTS[2], G.COUNTS[1], G.OPEN]      # a count down (Bryan, 2026-12-13)
     times = [t for seg in c["segments"] for t, _ in seg["hand"]]
     assert times == sorted(times) and times[1] - times[0] == pytest.approx(0.9)
-    # counting goes to three: the thumb stays in until the hand opens at the end
+    # it counts down from three: the thumb stays in until the hand opens at the end
     assert [h for seg in G.compile("count")["segments"] for _, h in seg["hand"]] == hands and len(G.COUNTS) == 4
     assert G.compile("thumbs_up")["pre_hand"] == G.THUMB_OUT and G.compile("point")["pre_hand"] == G.INDEX_OUT
     assert G.compile("receive")["pre_hand"] == G.OPEN
@@ -305,19 +305,22 @@ def test_the_high_five_and_the_fist_bump_wait_lower():
 
 def test_count_is_said_and_shown_with_the_fingers():
     """Bryan, 2026-12-13: Count is counted aloud and on the LED panels. The counting is a segment of its own that
-    carries the words, each set at the moment its finger comes up, and a cue for the panels at the same moment; the
-    last number stays up through the hold at the end. Nothing else says anything."""
+    carries the words, each set at the moment the fingers show it, and a cue for the panels at the same moment; the
+    last number stays up through the hold at the end. Nothing else says anything. It is a count down ("Switch the
+    order to coundt down. 3,2,1"): three, two, one, the fingers with it; count:2 starts at two."""
     for motion, n in (("count", 3), ("count:3", 3), ("count:2", 2), ("count:1", 1)):
         c = G.compile(motion)
         reach, counting = c["segments"]
         assert "say" not in reach and not reach.get("cues")
         at = [i * G.COUNT_EVERY for i in range(n)]
-        assert counting["say"] == " ".join(f"[[at {t:g}]] {w}" for t, w in zip(at, G.COUNT_WORDS))
+        down = list(range(n, 0, -1))
+        assert counting["say"] == " ".join(f"[[at {t:g}]] {G.COUNT_WORDS[i - 1]}" for t, i in zip(at, down))
+        assert counting["say"].split()[-1] == "one" and (n < 3 or counting["say"] == "[[at 0]] three [[at 0.9]] two [[at 1.8]] one")
         fingers = counting["hand"]
-        assert [round(t, 3) for t, _ in fingers[:n]] == [round(t, 3) for t in at] and [s for _, s in fingers[:n]] == [G.COUNTS[i] for i in range(1, n + 1)]
+        assert [round(t, 3) for t, _ in fingers[:n]] == [round(t, 3) for t in at] and [s for _, s in fingers[:n]] == [G.COUNTS[i] for i in down]
         cues = counting["cues"]
         assert [round(t, 3) for t, _ in cues] == [round(t, 3) for t in at]
-        assert [d["n"] for _, d in cues] == list(range(1, n + 1)) and all(d["of"] == n for _, d in cues)
+        assert [d["n"] for _, d in cues] == down and all(d["of"] == n for _, d in cues)
         assert [d["seconds"] for _, d in cues] == [G.COUNT_EVERY] * (n - 1) + [G.COUNT_EVERY + G.COUNT_END]
         assert fingers[-1][1] == G.OPEN and abs(fingers[-1][0] - (cues[-1][0] + cues[-1][1]["seconds"])) < 0.03       # shown until the hand opens
         assert len({tuple(q) for q in counting["q"]}) == 1                              # the arm stands still while it counts

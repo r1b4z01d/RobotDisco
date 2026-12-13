@@ -9,7 +9,7 @@
     high_five     the open hand held up until somebody slaps it
     groove        the raised hand sways from side to side
 Groove and Raise the roof sway in time with the music when a tempo is known (beat_sway).
-    count         a fist, and a finger more at a time, to three ("count:2" stops at two; the thumb is not counted)
+    count         a count down: a fist, then three fingers, two, one ("count:2" starts at two; the thumb is not counted)
 
 A gesture is a list of steps (GESTURES) between a few arm poses (POSES). compile() turns it into what the wave server
 runs: the pose to plan to first, and then segments, each a joint trajectory sampled at RATE with the fingers' changes
@@ -156,14 +156,16 @@ GESTURES = {
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
     # Bryan, 2026-12-13: "Robot Disco should count 1, 2, 3 verbally when the count expression is ran. The LED matrix
     # should display the same count down." The counting is a segment of its own that carries the words (`say`) and a
-    # cue at each finger: the wave server has them spoken and starts the fingers at the moment "one" sounds.
-    "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to three, counted aloud and on the LED panels",
+    # cue at each finger: the wave server has them spoken and starts the fingers at the moment the first sounds.
+    # It went up, one to three, for an hour; then Bryan: "Switch the order to coundt down. 3,2,1". The fingers go
+    # down with the number (three up, two, one): that they do was not his word but follows from it.
+    "count": dict(label="Count", glyph="\U0001F522", what="a count down: a fist, then three fingers, two, one, counted aloud and on the LED panels",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
     # the arm only holds the hand up: the fingers are the camera's (rd_arm/mirror.py), switched on by the wave server
     "mirror": dict(label="Mirror", glyph="\U0001FA9E", what="holds the hand up for half a minute and copies the fingers of a hand held up to the camera",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE)]),                         # the hold is added by compile()
 }
-ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 3",
+ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "the number it counts down from, 1 to 3",
             "mirror": "for how many seconds, 5 to 120", "groove": "for how many seconds, 3 to 120", "raise_roof": "for how many seconds, 3 to 120"}
 COUNT_WORDS = ("one", "two", "three")     # said as the fingers come up, in the Say server's timed form ("[[at 0.9]] two")
 COUNT_EVERY, COUNT_END = 0.9, 1.2          # s from one finger to the next, and how long the last count is held
@@ -351,9 +353,10 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             raise ValueError(f"count: {arg!r} is not a number") from None
         if not 1 <= n < len(COUNTS):
             raise ValueError("count: 1 to 3 (the thumb is not counted)")
-        steps += [("say", " ".join(f"[[at {(i - 1) * COUNT_EVERY:g}]] {COUNT_WORDS[i - 1]}" for i in range(1, n + 1)))]
-        for i in range(1, n + 1):
-            steps += [("cue", {"n": i, "of": n, "seconds": COUNT_EVERY + (COUNT_END if i == n else 0.0)}), ("hand", COUNTS[i]), ("hold", COUNT_EVERY)]
+        down = range(n, 0, -1)                                  # three, two, one
+        steps += [("say", " ".join(f"[[at {k * COUNT_EVERY:g}]] {COUNT_WORDS[i - 1]}" for k, i in enumerate(down)))]
+        for i in down:
+            steps += [("cue", {"n": i, "of": n, "seconds": COUNT_EVERY + (COUNT_END if i == 1 else 0.0)}), ("hand", COUNTS[i]), ("hold", COUNT_EVERY)]
         steps += [("hold", COUNT_END), ("hand", OPEN)]
     elif name == "mirror":
         try:

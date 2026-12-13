@@ -88,10 +88,10 @@ run on the arm, 2026-12-05: palm up came out palm down); `gestures.py` `HAND_YAW
 stream to the arm without the planner: neither box holds them back.
 
 No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to
-it. Counting goes to three: the thumb is not counted.
+it. Count is a count down from three (`count:2` from two): three fingers, two, one. The thumb is not counted.
 
 **Count is counted aloud and on the LED panels.** Its counting is a segment of its own that carries the words
-(`[[at 0]] one [[at 0.9]] two [[at 1.8]] three`, the Say server's timed form) and a cue at each finger. The wave server
+(`[[at 0]] three [[at 0.9]] two [[at 1.8]] one`, the Say server's timed form) and a cue at each finger. The wave server
 sends the words to `/say`, holds the arm still until the voice announces the first on `/say/mark` (the voice makes the
 clip first and plays a lead-in to wake the speaker), and only then starts the fingers, so finger and word fall
 together. Each cue goes out on `/arm/gesture_cue` (String, `{"gesture": "count", "n": 2, "of": 3, "seconds": 0.9}`);

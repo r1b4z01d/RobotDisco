@@ -333,8 +333,8 @@ class TestArm(unittest.TestCase):
         self.assertGreater(low, 0.9, 'the hand came down towards the body')
         self.assertEqual(bad, 0)
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), start)), 0.05, 'not back at the travel pose')
-        # 2. counting to two: the fingers one after the other
-        # ... said aloud, and told to the rest of the robot for the LED panels (Bryan, 2026-12-13): "one" and "two" from
+        # 2. counting down from two: two fingers, then one
+        # ... said aloud, and told to the rest of the robot for the LED panels (Bryan, 2026-12-13): "two" and "one" from
         # the voice (/say/mark, as each sounds), a cue on /arm/gesture_cue and a finger at each, all three together
         import json
         from std_msgs.msg import String
@@ -347,12 +347,12 @@ class TestArm(unittest.TestCase):
         for sub in subs:
             self.node.destroy_subscription(sub)
         seen = [c for i, c in enumerate(curls) if i == 0 or curls[i - 1] != c]
-        self.assertEqual(seen, [(1.0, 1.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0)])
+        self.assertEqual(seen, [(1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0)])
         self.assertNotIn('not said aloud', msg)
-        self.assertEqual([w for _, w in said], ['one', 'two'])
-        self.assertEqual([c for _, c in cues], [{'gesture': 'count', 'n': 1, 'of': 2, 'seconds': gestures.COUNT_EVERY},
-                                                {'gesture': 'count', 'n': 2, 'of': 2, 'seconds': gestures.COUNT_EVERY + gestures.COUNT_END}])
-        up = [next(t for t, c in fingers if c == shape) for shape in ((0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0))]
+        self.assertEqual([w for _, w in said], ['two', 'one'])
+        self.assertEqual([c for _, c in cues], [{'gesture': 'count', 'n': 2, 'of': 2, 'seconds': gestures.COUNT_EVERY},
+                                                {'gesture': 'count', 'n': 1, 'of': 2, 'seconds': gestures.COUNT_EVERY + gestures.COUNT_END}])
+        up = [next(t for t, c in fingers if c == shape) for shape in ((0.0, 0.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0))]
         for (word_at, word), (cue_at, _), finger_at in zip(said, cues, up):
             self.assertLess(abs(cue_at - word_at), 0.25, f'the panels\' "{word}" is not with the voice\'s')
             self.assertLess(abs(finger_at - word_at), 0.25, f'the finger for "{word}" is not with the word')

@@ -103,7 +103,7 @@ class WaveServer(Node):
         # how far the arm runs behind it
         self._tempo = (0.0, 0.0, 0.0)
         self.create_subscription(Float64MultiArray, "/audio/beat", self._on_beat, 5, callback_group=self.cb)
-        self.declare_parameter("say_aloud", True)          # a gesture with words says them (Count: one, two, three)
+        self.declare_parameter("say_aloud", True)          # a gesture with words says them (Count: three, two, one)
         self.declare_parameter("say_wait", 8.0)            # s to wait for the voice to start before going on without it
         self.declare_parameter("beat_start_lag", 0.03)      # s, until learnt
         self.declare_parameter("beat_arm_lag", 0.05)        # s, until learnt
