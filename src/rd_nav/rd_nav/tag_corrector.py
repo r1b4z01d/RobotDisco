@@ -86,6 +86,25 @@ def xy_yaw_to_mat(x, y, yaw):
     return M
 
 
+def face_square(M):
+    """How a taught tag sits, from its pose in the map: ("wall" | "ceiling" | "floor or a table top", degrees off
+    square). The tag's axes (rd_perception tag_adapter): x out of its face, y to its right, z up the paper.
+
+    On a wall the face looks level and the paper's edges are plumb. Which edge is up does not count: a printed tag has
+    no top to go by, and one stuck on a quarter or a half turn round is as square as any (found 2026-12-13: five of the
+    home's seven were, and were called 73 to 90 degrees off). Flat on a ceiling or the floor the face looks straight
+    down or up, and the turn in its own plane is free."""
+    n_up = max(-1.0, min(1.0, float(M[2, 0])))
+    tilt = math.degrees(math.asin(abs(n_up)))                     # the face's direction, from level
+    flat = 90.0 - tilt                                            # ... and from straight up or down
+    turn = math.degrees(math.atan2(float(M[2, 1]), float(M[2, 2])))   # the paper's turn in its own plane, from z up
+    crooked = abs((turn + 45.0) % 90.0 - 45.0)                    # ... from the nearest quarter turn
+    wall = max(tilt, crooked)
+    if wall <= flat:
+        return "wall", wall
+    return ("ceiling" if n_up < 0 else "floor or a table top"), flat
+
+
 def mat_to_xy_yaw(M):
     return float(M[0, 3]), float(M[1, 3]), math.atan2(M[1, 0], M[0, 0])
 
