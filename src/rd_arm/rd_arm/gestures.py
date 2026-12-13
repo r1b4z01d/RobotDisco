@@ -75,12 +75,21 @@ POSES = {
     # until the antenna moved it). The first hand_up had no room: 4 cm higher was the end of the arm's reach, and 2 cm
     # lower MoveIt had the forearm in the chassis's keep-out (the first five_low, 6 cm straight under it, was refused
     # on the robot: this file's points do not stand for the links' width).
-    # Further back there is room above: from here 6 cm straight up
-    "five_low":     [4.343, -1.630, 0.822, -0.763, 1.571, 1.154],
+    # Further back there is room above: from here 6 cm straight up.
+    # Bryan, 2026-12-13: "high 5 and fistbump should start 2CM lower", and the high five's palm 5 degrees "more
+    # towards the front", which he placed as a turn to the right of somebody facing the robot: the hand's own turn
+    # about its upright axis, the last joint's. It was [4.343, -1.630, 0.822, -0.763, 1.571, 1.154]: the palm square
+    # to the front by this file's sums, which the real hand was not.
+    # It is 1 cm lower, not 2: under the upright hand is the wrist, and MoveIt has it in the keep-out over the
+    # chassis's top (the top and 3 cm) from 1.4 cm down (asked in the rig every millimetre). 2 cm is clear only with
+    # the hand 12 cm further back, behind the body, or with less than 3 cm kept over the top: Bryan's to choose.
+    "five_low":     [4.343, -1.652, 0.878, -0.797, 1.571, 1.241],
     # the fist with its palm down (Bryan, 2026-12-05; it was turned 45 degrees off palm up before). Palm down the hand
     # hangs 1 cm lower, so it is 6 cm further back than it was, clear of the lidar
     # Deliver holds the hand out here too: what it lets go of falls from 19 cm over the robot's top, behind the lidar
     "fist_out":     [2.143, -1.551, -0.480, -1.110, 0.999, -2.357],        # hand level over the middle of the body, fingers (knuckles) to the front, palm down
+    # where the fist waits to be bumped: fist_out 2 cm lower (Bryan, 2026-12-13). Deliver stays at fist_out
+    "fist_low":     [2.143, -1.474, -0.652, -1.015, 0.999, -2.357],
     "point_out":    [1.232, -1.362, -0.241, -1.538, 1.910, 0.0],        # the same over the rear deck: what turns round the column to point
 }
 POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the level hand straight ahead: the hand turns with it
@@ -93,6 +102,8 @@ POINT_PAN = POSES["point_out"][0]        # the shoulder's angle that points the 
 #   ("nudge", offset[6], seconds)       out to where it is + offset and back, once (a sway goes both ways: the raised
 #                                       hand tipped forward comes down towards the lidar)
 #   ("touch", seconds[, newtons])       (newtons: felt at this force and not the wave server's touch_force)
+#   ("say", words)                      what follows is a segment said aloud (the Say server's timed words)
+#   ("cue", {...})                      a moment to tell others of, on /arm/gesture_cue
 #   ("touch", seconds)                  wait until somebody touches the hand, at most this long; what follows is only
 #                                       done if somebody did
 MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (the recorded wave: 0.45) and in a sway
@@ -106,7 +117,7 @@ MOVE, PUMP = 0.6, 1.5                    # rad/s: the fastest joint in a move (t
 # SWAY_ACCEL: the sways without music ask 6 rad/s2; at 6 a sway at 130 BPM and faster had to take four beats,
 # which did not look like keeping time ("not really tracking", Bryan's first try). 10 is a quarter of what the
 # UR's own joint moves allow.
-FIVE_UP = (0.0, 0.211, -0.493, 0.282, 0.0, 0.0)      # from five_low 6 cm straight up, the hand as it was (the elbow ends 0.33 off straight)
+FIVE_UP = (0.0, 0.18, -0.428, 0.249, 0.0, 0.0)       # from five_low 6 cm straight up, the hand as it was (the elbow ends 0.45 off straight)
 GRIP = (0.85, 0.85, 0.85, 0.7)           # closed on something put in the hand: not a full fist, which strains at what is in the way
 RECEIVE_FORCE = 1.5                      # N: about 150 g laid in the hand, or a lighter thing pressed into it (at rest the sensor wanders 0.4)
 DELIVER_FORCE = 2.5                      # N: a tap on the hand that holds something (a bump on the fist was felt at 4.7 to 6 N on the arm)
@@ -135,7 +146,7 @@ GESTURES = {
     "point": dict(label="Point", glyph="\U0001F449", what="the index finger out, pointing ahead for three seconds (it can point any bearing)",
                   steps=[("hand", INDEX_OUT), ("go", "point", MOVE), ("hold", 3.0), ("hand", OPEN)]),
     "fist_bump": dict(label="Fist bump", glyph="\U0001F91C", what="holds a fist out over the robot for ten seconds; bump it and the fingers burst open",
-                      steps=[("hand", FIST), ("go", "fist_out", MOVE), ("touch", 10.0), ("hand", OPEN), ("nudge", (0.0, 0.08, 0.0, 0.0, 0.0, 0.0), 0.8), ("hold", 0.6)]),       # 7 cm back
+                      steps=[("hand", FIST), ("go", "fist_low", MOVE), ("touch", 10.0), ("hand", OPEN), ("nudge", (0.0, 0.08, 0.0, 0.0, 0.0, 0.0), 0.8), ("hold", 0.6)]),       # 7 cm back
     # U+270B, not U+1F590: that one is a text character first, and browsers drew it as an outline, not an emoji
     "high_five": dict(label="High five", glyph="\u270B", what="holds the open hand up for ten seconds; slap it and it goes up",
                       # touched, the hand goes straight up and comes back (Bryan, 2026-12-05: "instead of pushing back move
@@ -143,7 +154,10 @@ GESTURES = {
                       steps=[("hand", OPEN_THUMB_OUT), ("go", "five_low", MOVE), ("touch", 10.0), ("nudge", FIVE_UP, 1.2), ("hold", 0.3)]),     # 6 cm up
     "groove": dict(label="Groove", glyph="\U0001F57A", what="the raised hand sways from side to side, in time with the music when it has a steady beat",
                    steps=[("hand", OPEN), ("go", "hand_up", MOVE), ("sway", (0.0, 0.0, 0.0, 0.0, 0.22, 0.0), 1.2, 8), ("hold", 0.2)]),           # the fingertips 6 cm each way
-    "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to three",
+    # Bryan, 2026-12-13: "Robot Disco should count 1, 2, 3 verbally when the count expression is ran. The LED matrix
+    # should display the same count down." The counting is a segment of its own that carries the words (`say`) and a
+    # cue at each finger: the wave server has them spoken and starts the fingers at the moment "one" sounds.
+    "count": dict(label="Count", glyph="\U0001F522", what="a fist, then a finger more at a time, up to three, counted aloud and on the LED panels",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
     # the arm only holds the hand up: the fingers are the camera's (rd_arm/mirror.py), switched on by the wave server
     "mirror": dict(label="Mirror", glyph="\U0001FA9E", what="holds the hand up for half a minute and copies the fingers of a hand held up to the camera",
@@ -151,6 +165,8 @@ GESTURES = {
 }
 ARGUMENT = {"point": "bearing in degrees, left positive (0 = straight ahead)", "count": "how many fingers, 1 to 3",
             "mirror": "for how many seconds, 5 to 120", "groove": "for how many seconds, 3 to 120", "raise_roof": "for how many seconds, 3 to 120"}
+COUNT_WORDS = ("one", "two", "three")     # said as the fingers come up, in the Say server's timed form ("[[at 0.9]] two")
+COUNT_EVERY, COUNT_END = 0.9, 1.2          # s from one finger to the next, and how long the last count is held
 SWAYING = ("groove", "raise_roof")         # the two that go on as long as asked (the console's run length)
 MIRROR_SEC = 30.0
 
@@ -311,6 +327,8 @@ def _nudge(q0, offset, seconds: float) -> list:
 
 def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says what it does
     """A gesture ready to run: {name, label, pre_hand, start, segments: [{q: [[6]..] at RATE, hand: [(t, curls)],
+    say: words to be spoken with it in the Say server's timed form (only in Count's counting), cues: [(t, {n, of,
+    seconds})] moments to tell others of,
     touch: seconds or 0, needs_touch: bool, on_beat: seconds from its start to the moment that should fall on a
     beat (only in a sway timed to the music)}], keep_hand: touched, the fingers stay as the gesture left them, hold_hand: NOT
     touched, the fingers stay as they were (pre_hand is then None: the gesture does not set them on its way out), mirror: the fingers are the camera's while it plays, beat: the
@@ -333,9 +351,10 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             raise ValueError(f"count: {arg!r} is not a number") from None
         if not 1 <= n < len(COUNTS):
             raise ValueError("count: 1 to 3 (the thumb is not counted)")
+        steps += [("say", " ".join(f"[[at {(i - 1) * COUNT_EVERY:g}]] {COUNT_WORDS[i - 1]}" for i in range(1, n + 1)))]
         for i in range(1, n + 1):
-            steps += [("hand", COUNTS[i]), ("hold", 0.9)]
-        steps += [("hold", 1.2), ("hand", OPEN)]
+            steps += [("cue", {"n": i, "of": n, "seconds": COUNT_EVERY + (COUNT_END if i == n else 0.0)}), ("hand", COUNTS[i]), ("hold", COUNT_EVERY)]
+        steps += [("hold", COUNT_END), ("hand", OPEN)]
     elif name == "mirror":
         try:
             sec = float(arg) if arg else MIRROR_SEC
@@ -391,6 +410,12 @@ def compile(motion: str, bpm=None) -> dict:      # noqa: A001 - the name says wh
             seg["q"] += _sway(q, amp, period, cycles)
         elif kind == "nudge":
             seg["q"] += _nudge(q, step[1], float(step[2]))
+        elif kind == "say":                            # what follows is said aloud: a segment of its own, started with the voice
+            if len(seg["q"]) > 1 or seg["hand"]:
+                segments.append(seg)
+            seg = {"q": [list(q)], "hand": [], "touch": 0.0, "needs_touch": False, "say": str(step[1]), "cues": []}
+        elif kind == "cue":                            # a moment others are told about (the LED panels show the count)
+            seg.setdefault("cues", []).append((t, dict(step[1])))
         elif kind == "touch":
             seg["touch"] = float(step[1])
             seg["touch_force"] = float(step[2]) if len(step) > 2 else None

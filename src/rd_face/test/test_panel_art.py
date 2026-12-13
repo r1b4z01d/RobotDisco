@@ -69,6 +69,29 @@ def test_arrows_run_each_panels_own_way():
     assert 0 < dim.max() < 100, "a slow side is dim"
 
 
+def test_the_numbers_of_the_count():
+    """Count's 1, 2 and 3: three different pictures, each filling most of the panel's height, and one that arrives."""
+    def at(n, t=1.0):
+        return np.frombuffer(panel_art.frame("number", W, H, BOXES, t, n=n), np.uint8).reshape(H, W, 3)[:, :32]
+    one, two, three = at(1), at(2), at(3)
+    for a, b in ((one, two), (two, three), (one, three)):
+        assert (np.abs(a.astype(int) - b.astype(int)).max(axis=2) > 40).sum() > 80, "two numbers that look alike"
+    for n, a in ((1, one), (2, two), (3, three)):
+        rows = np.flatnonzero((a.max(axis=2) > 40).any(axis=1))
+        cols = np.flatnonzero((a.max(axis=2) > 40).any(axis=0))
+        assert rows[0] <= 8 and rows[-1] >= 40 and rows[0] >= 3 and rows[-1] <= 44, (n, rows[0], rows[-1])      # 30 of the 48 rows and more, with a margin
+        assert cols[0] >= 3 and cols[-1] <= 28, (n, cols[0], cols[-1])
+    # what tells them apart, by where the strokes are: the 1 has nothing left of its stem in the middle rows,
+    # the 2 ends in a foot the panel's width, the 3 has nothing on the left in its middle
+    lit_at = lambda a, y, x: a[y, x].max() > 40      # noqa: E731
+    assert not any(lit_at(one, 24, x) for x in range(4, 13)) and lit_at(one, 24, 17)
+    assert all(lit_at(two, 39, x) for x in range(9, 24)) and not lit_at(two, 30, 22)
+    assert not any(lit_at(three, y, x) for y in (22, 24, 26) for x in range(4, 11)) and lit_at(three, 16, 23) and lit_at(three, 31, 23)
+    assert at(3, 0.0).tobytes() != three.tobytes() and at(3, 0.5).tobytes() == three.tobytes()     # it comes up large, then stands still
+    assert panel_art.frame("number", W, H, BOXES, 1.0) == panel_art.frame("number", W, H, BOXES, 1.0, n=3)      # the Backdoor's trigger: a 3
+    assert panel_art.frame("number", W, H, BOXES, 1.0, n=9) == panel_art.frame("number", W, H, BOXES, 1.0, n=3)
+
+
 def test_png():
     png = panel_art.png(panel_art.thumbnail("tick"), 32, 48, 3)
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR" and png[16:24] == (96).to_bytes(4, "big") + (144).to_bytes(4, "big")

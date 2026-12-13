@@ -36,7 +36,7 @@ out, names with commas between). `face_settings.py` keeps them in `face_settings
 `face.launch.py` hands that file to the node last, over `face.yaml`.
 
 `panel_art.py` draws the LED panels' other pictures: tick, cross, question mark, listening, thinking, battery, arrows,
-zzz, stop and a disco ball, each a function of the time since it started (numpy, no ROS). The face node shows only its
+zzz, stop, a disco ball and the numbers 1 to 3 (shown with the arm's Count), each a function of the time since it started (numpy, no ROS). The face node shows only its
 heart; the manager plays the rest (`rd_manager/panel_show.py`). `/face/heart` (Float32, seconds) says when the face
 is drawing its heart, so the manager's pictures stay off the panels meanwhile.
 

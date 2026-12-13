@@ -6,10 +6,15 @@ tracks what comes out of the speaker.
   action /say            rd_interfaces/action/Say   (text, voice, speed, interrupt) -> (success, message, seconds)
   sub    /say_text       std_msgs/String            fire-and-forget (the manager's Say box, scripts)
   pub    /speaking       std_msgs/Bool              true while audio plays (the voice node mutes its ears)
+  pub    /say/mark       std_msgs/String            {"text", "n", "of"} at the moment a timed part starts to sound
   pub    /mouth/audio    std_msgs/Float32MultiArray 40 ms chunks in [-1, 1]
   pub    /audio/volume   std_msgs/Float32           the sink's volume 0..1 (1 Hz); param `volume` sets it
   pub    /audio/muted    std_msgs/Bool              the sink's mute (1 Hz), whoever set it
   srv    /audio/mute     std_srvs/SetBool
+
+A sentence may set its words at moments, "[[at 0]] one [[at 0.9]] two [[at 1.8]] three" (seconds from the first
+sound): each part is made by itself, laid at its moment in one clip, and announced on /say/mark as it sounds, so
+whoever asked can move in step with it (the arm's Count, rd_arm/wave_server.py).
 
 One sentence at a time; a goal with interrupt=true stops the current one. `player` = paplay (robot, pinned to
 the sink through PULSE_SINK) | none (the rig: no audio device, the timing is kept).
@@ -17,6 +22,7 @@ the sink through PULSE_SINK) | none (the rig: no audio device, the timing is kep
 from __future__ import annotations
 from rd_bringup.process import exit_with_parent
 
+import json
 import os
 import subprocess
 import tempfile
@@ -37,7 +43,8 @@ from rd_bringup import config
 from rd_interfaces.action import Say
 
 from . import audio_sink
-from .audio_utils import chunk_level, iter_chunks, load_wav_mono, prepend_silence, write_wav_mono16
+from .audio_utils import (chunk_level, iter_chunks, load_wav_mono, place_parts, prepend_silence, timed_parts, trim_quiet,
+                          write_wav_mono16)
 from .tts_engines import EspeakTTS, FakeTTS, KokoroTTS
 
 
@@ -60,6 +67,7 @@ class SayServer(Node):
         self.cb = ReentrantCallbackGroup()
         self.speaking_pub = self.create_publisher(Bool, "/speaking", 10)
         self.mouth_pub = self.create_publisher(Float32MultiArray, "/mouth/audio", 10)
+        self.mark_pub = self.create_publisher(String, "/say/mark", 10)
         self.volume_pub = self.create_publisher(Float32, "/audio/volume", 10)
         self.muted_pub = self.create_publisher(Bool, "/audio/muted", 10)     # the sink's own mute, whoever set it
         self.create_subscription(String, "/say_text", self.on_text, 10, callback_group=self.cb)
@@ -183,16 +191,29 @@ class SayServer(Node):
                 self.engine.voice = voice
             if speed and hasattr(self.engine, "speed"):
                 self.engine.speed = float(speed)
-            if not self.engine.synthesize(text, path):
-                return False, "tts_failed"
-            audio, rate = load_wav_mono(path)
+            parts, marks = timed_parts(text), []
+            if parts:                                  # words set at moments: each made by itself, laid out in one clip
+                clips, rate = [], None
+                for _, words in parts:
+                    if not self.engine.synthesize(words, path):
+                        return False, "tts_failed"
+                    clip, rate = load_wav_mono(path)
+                    clips.append(trim_quiet(clip, rate))
+                audio, starts = place_parts([(at, clip) for (at, _), clip in zip(parts, clips)], rate)
+                marks = [(start, words) for start, (_, words) in zip(starts, parts)]
+                write_wav_mono16(path, audio, rate)
+            else:
+                if not self.engine.synthesize(text, path):
+                    return False, "tts_failed"
+                audio, rate = load_wav_mono(path)
             lead = float(self.get_parameter("lead_silence").value)
             if lead > 0 and self.get_parameter("player").value != "none":
                 audio = prepend_silence(audio, rate, lead, level=float(self.get_parameter("lead_level").value))
                 write_wav_mono16(path, audio, rate)
+                marks = [(at + lead, words) for at, words in marks]
             self.speaking_pub.publish(Bool(data=True))
             try:
-                return self._play(path, audio, rate, cancelled, interrupted, progress)
+                return self._play(path, audio, rate, cancelled, interrupted, progress, marks)
             finally:
                 self.speaking_pub.publish(Bool(data=False))
         except Exception as e:  # noqa: BLE001
@@ -205,7 +226,7 @@ class SayServer(Node):
             except OSError:
                 pass
 
-    def _play(self, path, audio, rate, cancelled, interrupted, progress) -> tuple[bool, str]:
+    def _play(self, path, audio, rate, cancelled, interrupted, progress, marks=()) -> tuple[bool, str]:
         player = self.get_parameter("player").value
         proc = None
         if player in ("paplay", "aplay"):
@@ -221,11 +242,15 @@ class SayServer(Node):
         total = audio.size / rate
         gain = float(self.get_parameter("mouth_gain").value)
         t0 = time.monotonic()
+        marks, told = list(marks), 0
         for chunk, end_t in iter_chunks(audio, rate, 0.04):
             if cancelled():
                 if proc is not None and proc.poll() is None:
                     proc.terminate()
                 return False, "interrupted" if interrupted() else "cancelled"
+            while told < len(marks) and marks[told][0] < end_t - 0.02:      # this chunk is where the part begins: it sounds now
+                self.mark_pub.publish(String(data=json.dumps({"text": marks[told][1], "n": told + 1, "of": len(marks)})))
+                told += 1
             data, level = chunk_level(chunk, gain)
             if data.size:
                 self.mouth_pub.publish(Float32MultiArray(data=[float(v) for v in data]))

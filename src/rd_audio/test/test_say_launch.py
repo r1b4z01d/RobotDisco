@@ -1,6 +1,7 @@
 """Launch test: the Say server with the fake voice and no player speaks a sentence: /speaking goes true then
 false, /mouth/audio chunks arrive at 25 Hz for the sentence's duration, the result reports the seconds,
 and an interrupting goal cuts the first one short."""
+import json
 import time
 import unittest
 
@@ -37,6 +38,8 @@ class TestSay(unittest.TestCase):
         cls.chunks = []
         cls.node.create_subscription(Bool, '/speaking', lambda m: cls.speaking.append((time.monotonic(), m.data)), 10)
         cls.node.create_subscription(Float32MultiArray, '/mouth/audio', lambda m: cls.chunks.append(time.monotonic()), 50)
+        cls.marks = []
+        cls.node.create_subscription(String, '/say/mark', lambda m: cls.marks.append((time.monotonic(), json.loads(m.data))), 10)
         cls.text = cls.node.create_publisher(String, '/say_text', 10)
         cls.client = ActionClient(cls.node, Say, '/say')
 
@@ -90,6 +93,26 @@ class TestSay(unittest.TestCase):
         self.assertEqual(r1.status, GoalStatus.STATUS_ABORTED)
         self.assertEqual(r1.result.message, 'interrupted')
         self.assertLess(r1.result.seconds, 2.0)
+
+    def test_2b_words_at_set_moments(self):
+        """A timed sentence: each word is announced on /say/mark as it sounds, at the spacing asked for (the arm's
+        Count moves a finger at each), and an ordinary sentence announces nothing."""
+        self.marks.clear()
+        self.speaking.clear()
+        r = self.say('[[at 0]] one [[at 0.9]] two [[at 1.8]] three')
+        self.assertEqual(r.status, GoalStatus.STATUS_SUCCEEDED, r.result.message)
+        self.spin(0.3)
+        self.assertEqual([m for _, m in self.marks], [{'text': w, 'n': i + 1, 'of': 3} for i, w in enumerate(('one', 'two', 'three'))])
+        t = [at for at, _ in self.marks]
+        self.assertAlmostEqual(t[1] - t[0], 0.9, delta=0.12)
+        self.assertAlmostEqual(t[2] - t[1], 0.9, delta=0.12)
+        started = next(at for at, on in self.speaking if on)
+        self.assertLess(abs(t[0] - started), 0.25)                # the rig has no lead-in: "one" sounds as the clip starts
+        self.assertAlmostEqual(r.result.seconds, 1.8 + 0.3, delta=0.5)
+        self.marks.clear()
+        self.say('hello there')
+        self.spin(0.3)
+        self.assertEqual(self.marks, [])
 
     def test_3_text_topic(self):
         self.speaking.clear()

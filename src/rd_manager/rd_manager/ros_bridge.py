@@ -446,6 +446,9 @@ class RosBridge:
             for action in ("go_to_landmark", "navigate_with_doors", "follow_waypoints", "navigate_to_pose", "run_policy"):
                 n.create_subscription(GoalStatusArray, f"/{action}/_action/status", (lambda a: lambda m: self._on_action_status(a, m))(action), 10, callback_group=self.cb)
             n.create_subscription(_Seconds, "/face/heart", lambda m: self.panel_yield and self.panel_yield("the face's heart", float(m.data) + 0.3), 5, callback_group=self.cb)
+            # the arm's Count (rd_arm/wave_server.py): each number on the panels as it is said and the finger comes up
+            from std_msgs.msg import String as _Cue
+            f.create_subscription(_Cue, "/arm/gesture_cue", self._on_gesture_cue, 10)
             from nav2_msgs.msg import CollisionMonitorState
             f.create_subscription(CollisionMonitorState, "/collision_monitor_state", lambda m: setattr(self, "collision", (int(m.action_type), time.time())), 5)
         except Exception as e:  # noqa: BLE001 - a message package missing (the simulator's image): those expressions never fire
@@ -777,6 +780,17 @@ class RosBridge:
             goes_with = reply_expression(value)       # not understood: the question mark; its battery: the battery
             if goes_with:
                 self.panel_event(goes_with[0], **goes_with[1])
+
+    def _on_gesture_cue(self, msg) -> None:
+        """{"gesture": "count", "n": 2, "of": 3, "seconds": 0.9}: the number goes on the panels for that long (the last
+        one through the hold at the end), when the Number expression is switched on."""
+        try:
+            cue = json.loads(msg.data)
+            n, seconds = int(cue["n"]), float(cue.get("seconds") or 0.0)
+        except (ValueError, KeyError, TypeError):
+            return
+        if cue.get("gesture") == "count" and 1 <= n <= 3 and self.panel_event:
+            self.panel_event("number", min(max(seconds, 0.3), 5.0) + 0.1, n=n)        # a tenth over: the next number replaces it, no dark frame between
 
     def _on_action_status(self, action: str, msg) -> None:
         what = self._action_watch.feed(action, [(bytes(s.goal_info.goal_id.uuid), int(s.status)) for s in msg.status_list])

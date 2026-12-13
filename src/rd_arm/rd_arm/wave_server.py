@@ -18,6 +18,7 @@ from __future__ import annotations
 from rd_bringup.process import exit_with_parent
 
 import math
+import json
 import threading
 import time
 
@@ -27,7 +28,7 @@ import yaml
 from geometry_msgs.msg import Pose
 from moveit_msgs.msg import CollisionObject, PlanningScene
 from moveit_msgs.srv import ApplyPlanningScene
-from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
@@ -42,7 +43,7 @@ from std_msgs.msg import Bool, Float32MultiArray, Float64MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from rd_interfaces.action import Wave
+from rd_interfaces.action import Say, Wave
 from rd_interfaces.srv import ArmPower
 
 from . import gestures, motions
@@ -86,6 +87,14 @@ class WaveServer(Node):
         self.mirror = self.create_client(SetBool, "/mirror/enable", callback_group=self.cb)       # rd_arm/mirror.py
         self._mirror_on = False
         self.curls_pub = self.create_publisher(Float32MultiArray, "/hand/curls", 5)
+        # A gesture said aloud (Count, 2026-12-13): the words go to the Say server in its timed form, which announces
+        # each on /say/mark as it sounds; the counting starts at the first, so finger and word fall together whatever
+        # the voice takes to get going (it makes the clip first, then plays a second and a half of lead-in).
+        # /arm/gesture_cue tells the rest of the robot of each count (the console shows it on the LED panels).
+        self.say = ActionClient(self, Say, "say", callback_group=self.cb)
+        self._marks = []                                     # (time heard, {"text", "n", "of"}) of the sentence being said
+        self.create_subscription(String, "/say/mark", self._on_mark, 10, callback_group=self.cb)
+        self.cue_pub = self.create_publisher(String, "/arm/gesture_cue", 10)
         self.offsets_pub = self.create_publisher(Float32MultiArray, "/hand/offsets", 5)
         # the music's tempo (rd_audio/tempo.py, once a second; 0 = no steady beat): the swaying gestures keep time with it
         # and where its beats fall: (bpm, the time of a beat in unix seconds, when heard of). A timed sway is started
@@ -94,6 +103,8 @@ class WaveServer(Node):
         # how far the arm runs behind it
         self._tempo = (0.0, 0.0, 0.0)
         self.create_subscription(Float64MultiArray, "/audio/beat", self._on_beat, 5, callback_group=self.cb)
+        self.declare_parameter("say_aloud", True)          # a gesture with words says them (Count: one, two, three)
+        self.declare_parameter("say_wait", 8.0)            # s to wait for the voice to start before going on without it
         self.declare_parameter("beat_start_lag", 0.03)      # s, until learnt
         self.declare_parameter("beat_arm_lag", 0.05)        # s, until learnt
         self.declare_parameter("beat_trim", 0.0)            # s by eye: positive = the swings come later (ros2 param set /wave_server beat_trim 0.05)
@@ -365,6 +376,40 @@ class WaveServer(Node):
         handle.publish_feedback(fb)
 
     # ---- the tail's gestures (rd_arm/gestures.py)
+    # ---- a gesture said aloud
+    def _on_mark(self, m):
+        try:
+            self._marks.append((time.monotonic(), json.loads(m.data)))
+        except ValueError:
+            pass
+
+    def _cue(self, name: str, cue: dict) -> None:
+        self.cue_pub.publish(String(data=json.dumps({"gesture": name, **cue})))
+
+    def _say_start(self, words: str, cancelled):
+        """Have `words` said and wait for the first of them to sound: (the goal's handle or None, said). Not said: no
+        Say server, it stayed busy with another sentence, or the voice did not start in `say_wait` seconds. The gesture
+        then goes on without the voice."""
+        if not bool(self.get_parameter("say_aloud").value) or not self.say.wait_for_server(timeout_sec=0.5):
+            return None, False
+        end = time.monotonic() + float(self.get_parameter("say_wait").value)
+        handle = None
+        while handle is None and time.monotonic() < end and not cancelled():
+            self._marks.clear()
+            got = threading.Event()
+            fut = self.say.send_goal_async(Say.Goal(text=words))
+            fut.add_done_callback(lambda _f: got.set())
+            if not got.wait(2.0):
+                break
+            h = fut.result()
+            if h is not None and h.accepted:
+                handle = h
+            else:
+                time.sleep(0.3)                             # it is saying something else (the reply that asked for this): after that
+        while handle is not None and not self._marks and time.monotonic() < end and not cancelled():
+            time.sleep(0.01)
+        return handle, bool(self._marks)
+
     def _curls(self, shape):
         """A hand shape of a gesture: four curls go out as curls; with the fingers' sideways swings as well (eight
         numbers, or twelve) it goes out as servo angles, which is the only way the hand node takes a swing."""
@@ -521,7 +566,21 @@ class WaveServer(Node):
             length = (len(q) - 1) / gestures.RATE
             if len(q) > 1:
                 on_beat = bool(seg.get("on_beat")) and self._wait_for_beat(seg["on_beat"], cancelled)
+                saying = None
+                if seg.get("say"):                          # the arm holds still here until the first word sounds
+                    saying, said = self._say_start(seg["say"], cancelled)
+                    if cancelled():
+                        if saying is not None:
+                            saying.cancel_goal_async()
+                        return False, "cancelled", note
+                    if not said:
+                        self.get_logger().warn(f"{g['name']}: the voice did not start, going on without it")
+                        note = note or "not said aloud"
+                        if saying is not None:                 # accepted but silent so far: words that came now would be out of step
+                            saying.cancel_goal_async()
+                            saying = None
                 timers = [threading.Timer(t, self._curls, args=(c,)) for t, c in seg["hand"]]
+                timers += [threading.Timer(t, self._cue, args=(g["name"], c)) for t, c in seg.get("cues", [])]
                 for t in timers:
                     t.start()
                 seen, sent = [], time.time()
@@ -539,6 +598,8 @@ class WaveServer(Node):
                 if not ok:
                     for t in timers:
                         t.cancel()
+                    if saying is not None:
+                        saying.cancel_goal_async()             # the count stops with the fingers
                     return False, msg, note
             else:
                 for _, c in seg["hand"]:

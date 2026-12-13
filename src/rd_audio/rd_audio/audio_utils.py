@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import wave
 from typing import Iterator, Tuple
 
@@ -94,3 +95,53 @@ def chunk_level(samples: np.ndarray, gain: float = 1.0) -> Tuple[np.ndarray, flo
 
 
 __all__ = ["load_wav_mono", "write_wav_mono16", "prepend_silence", "iter_chunks", "chunk_level"]
+
+
+# ---- words at set moments ("[[at 0.9]] two"): the Say server's timed sentences
+_AT = re.compile(r"\[\[\s*at\s+([0-9]*\.?[0-9]+)\s*\]\]")
+
+
+def timed_parts(text: str):
+    """A sentence with its words set at moments: "[[at 0]] one [[at 0.9]] two [[at 1.8]] three" -> [(0.0, "one"),
+    (0.9, "two"), (1.8, "three")], seconds from the first sound. None for a plain sentence. Anything before the
+    first mark is a part of its own at 0, and what was marked moves along after it."""
+    text = text or ""
+    marks = list(_AT.finditer(text))
+    if not marks:
+        return None
+    parts = []
+    head = text[:marks[0].start()].strip()
+    if head:
+        parts.append((0.0, head))
+    for m, nxt in zip(marks, marks[1:] + [None]):
+        words = text[m.end():nxt.start() if nxt else len(text)].strip()
+        if words:
+            parts.append((float(m.group(1)), words))
+    return parts or None
+
+
+def trim_quiet(audio: np.ndarray, rate: int, level: float = 0.02, keep: float = 0.01) -> np.ndarray:
+    """The clip without the quiet a voice leaves before its first sound and after its last (all but `keep` seconds of
+    it), so a word set at a moment is heard at that moment. `level` is of the clip's own peak."""
+    audio = np.asarray(audio, dtype=np.float32)
+    peak = float(np.abs(audio).max()) if audio.size else 0.0
+    if peak <= 0.0:
+        return audio
+    loud = np.flatnonzero(np.abs(audio) > level * peak)
+    pad = int(keep * rate)
+    return audio[max(0, loud[0] - pad):min(audio.size, loud[-1] + 1 + pad)]
+
+
+def place_parts(clips, rate: int, gap: float = 0.05):
+    """One clip out of [(moment in seconds, samples)]: each part starts at its moment, or `gap` after the one before
+    when that one is still sounding. -> (samples, [the moment each part really starts])."""
+    starts, end = [], 0.0
+    for at, clip in clips:
+        start = max(float(at), end + gap if starts else 0.0)
+        starts.append(start)
+        end = start + len(clip) / float(rate)
+    out = np.zeros(int(round(end * rate)) + 1, dtype=np.float32)
+    for start, (_, clip) in zip(starts, clips):
+        i = int(round(start * rate))
+        out[i:i + len(clip)] += np.asarray(clip, dtype=np.float32)[:len(out) - i]
+    return out, starts

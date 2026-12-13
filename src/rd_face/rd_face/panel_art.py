@@ -1,6 +1,6 @@
 """The pictures the LED matrix panels can show besides their own effect: the "panel expressions".
 
-    tick  cross  question  listening  thinking  battery  arrows  zzz  stop  disco      (and heart, from wled_panels)
+    tick  cross  question  listening  thinking  battery  arrows  zzz  stop  disco  number      (and heart, from wled_panels)
 
 frame(name, width, height, boxes, t, ...) gives one RGB frame (row-major bytes, width * height * 3) with the picture
 drawn once in each box (a box is one panel: x0, y0, x1, y1). t is the seconds since the expression started: every one
@@ -31,6 +31,9 @@ EXPRESSIONS = {
     "zzz":       dict(label="Zzz", seconds=8.0, what="drifting Z's", auto="after 10 minutes with nothing going on"),
     "stop":      dict(label="Stop", seconds=4.0, what="an amber warning triangle", auto="something is inside the stop polygon, and after HALT"),
     "disco":     dict(label="Disco ball", seconds=8.0, what="a turning mirror ball", auto="while music plays"),
+    # Bryan, 2026-12-13: "Robot Disco should count 1, 2, 3 verbally when the count expression is ran. The LED matrix
+    # should display the same count down."
+    "number":    dict(label="Number", seconds=2.0, what="a number, 1 to 3, filling the panel", auto="with the arm's Count: each number as it is said"),
 }
 NAMES = tuple(EXPRESSIONS)
 
@@ -211,28 +214,55 @@ def _disco(X, Y, t, **_):
     return img
 
 
+def _arc(cx: float, cy: float, r: float, a0: float, a1: float, n: int = 14) -> list:
+    """Points along a circle's arc, the angle from the right and growing downwards (Y is down)."""
+    return [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in np.linspace(a0, a1, n)]
+
+
+# the numbers Count shows: each a path (or two) in a box 18 wide and 30 high round the panel's middle
+DIGITS = {
+    1: [[(-6.0, -8.0), (1.0, -15.0), (1.0, 15.0)], [(-6.0, 15.0), (8.0, 15.0)]],
+    2: [_arc(0.0, -7.0, 8.0, math.pi, 2.0 * math.pi + 0.7) + [(-8.0, 15.0), (8.5, 15.0)]],
+    3: [_arc(0.0, -7.5, 7.5, math.pi + 0.5, 2.5 * math.pi) + _arc(0.0, 7.5, 7.5, -0.5 * math.pi, math.pi - 0.5)],
+}
+DIGIT_COLOURS = {1: CYAN, 2: YELLOW, 3: GREEN}
+
+
+def _number(X, Y, t, n: Optional[int] = None, **_):
+    """The number `n` (1 to 3; left out: 3). It comes up a little large and settles in the first fifth of a second, so
+    a new number is seen to arrive even from the side."""
+    img = np.zeros(X.shape + (3,), np.float32)
+    n = min(max(int(n or 3), 1), 3)
+    grow = 1.0 + 0.25 * max(0.0, 1.0 - t / 0.2)
+    cov = np.zeros(X.shape, np.float32)
+    for pts in DIGITS[n]:
+        cov = np.maximum(cov, _path(X / grow, Y / grow, pts, 4.0))
+    _paint(img, cov, DIGIT_COLOURS[n])
+    return img
+
+
 _DRAW = {"tick": _tick, "cross": _cross, "question": _question, "listening": _listening, "thinking": _thinking,
-         "battery": _battery, "arrows": _arrows, "zzz": _zzz, "stop": _stop, "disco": _disco}
+         "battery": _battery, "arrows": _arrows, "zzz": _zzz, "stop": _stop, "disco": _disco, "number": _number}
 
 
 def frame(name: str, width: int, height: int, boxes, t: float, level: Optional[float] = None, ways: Optional[Sequence[float]] = None,
-          shift: Optional[float] = None) -> bytes:
+          shift: Optional[float] = None, n: Optional[int] = None) -> bytes:
     """One frame of the expression. level: the battery's charge 0..1. ways: for the arrows, one number per box, which
     way that panel's chevrons run across the picture (+ to the right, - to the left) and how bright (0 none .. 1);
-    shift: how far they have run, in LEDs (left out: by t)."""
+    shift: how far they have run, in LEDs (left out: by t). n: the number to show (1 to 3)."""
     if name == "heart":
         return heart_frame(width, height, boxes, 1.0)
     draw = _DRAW[name]
     out = np.zeros((height, width, 3), np.float32)
-    for n, (x0, y0, x1, y1) in enumerate(boxes):
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
         X, Y = _grid(x1 - x0, y1 - y0)
-        way = 1.0 if ways is None else (float(ways[n]) if n < len(ways) else 0.0)
-        out[y0:y1, x0:x1] = draw(X, Y, float(t), level=level, way=way, shift=shift)
+        way = 1.0 if ways is None else (float(ways[i]) if i < len(ways) else 0.0)
+        out[y0:y1, x0:x1] = draw(X, Y, float(t), level=level, way=way, shift=shift, n=n)
     return np.clip(out, 0.0, 255.0).astype(np.uint8).tobytes()
 
 
 THUMB_AT = {"tick": 1.0, "cross": 1.0, "question": 0.0, "listening": 0.33, "thinking": 0.6, "battery": 0.0, "arrows": 0.3,
-            "zzz": 2.0, "stop": 0.0, "disco": 0.4}
+            "zzz": 2.0, "stop": 0.0, "disco": 0.4, "number": 1.0}
 
 
 def thumbnail(name: str, width: int = 32, height: int = 48) -> bytes:

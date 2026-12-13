@@ -9,7 +9,7 @@ import pytest
 
 from rd_manager.panel_show import ActionWatch, PanelShow, arrow_ways, choose, count_inside, scan_points, stop_polygon
 
-ALL_ON = {n: True for n in ("tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco")}
+ALL_ON = {n: True for n in ("tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco", "number")}
 END = bytes([4, 0, 0, 0, 0, 0, 0])
 
 
@@ -195,6 +195,42 @@ def test_a_trigger_shows_the_picture_and_gives_the_panels_back(wled, tmp_path):
         n = len(wled.packets)
         time.sleep(0.4)
         assert len(wled.packets) == n, "nothing is sent once the panels are given back"
+    finally:
+        show.stop()
+
+
+def test_the_arms_count_puts_each_number_on_the_panels(wled, tmp_path):
+    """Count's cues (rd_arm, /arm/gesture_cue) as the bridge hands them on: 1, 2, 3 one after the other with no dark
+    frame between, the last held, then the panels given back. Switched off, nothing is shown."""
+    from types import SimpleNamespace
+
+    from rd_face import panel_art
+    from rd_manager.ros_bridge import RosBridge
+    show = PanelShow(wled.url, tmp_path / "p.json", udp_port=wled.udp.getsockname()[1], ddp_port=wled.udp.getsockname()[1], fps=30)
+    bridge = RosBridge.__new__(RosBridge)
+    bridge.panel_event = show.event
+    cue = lambda **c: RosBridge._on_gesture_cue(bridge, SimpleNamespace(data=json.dumps(c)))      # noqa: E731
+    still = {n: panel_art.frame("number", 64, 48, [(0, 0, 32, 48), (32, 0, 64, 48)], 1.0, n=n) for n in (1, 2, 3)}
+    try:
+        for n, seconds in ((1, 0.4), (2, 0.4), (3, 0.7)):
+            cue(gesture="count", n=n, of=3, seconds=seconds)
+            assert wait(lambda: still[n] in wled.frames()), f"the {n} never stood on the panels"
+            time.sleep(max(0.0, seconds - 0.3))
+        assert wait(lambda: show.showing is None and wled.packets[-1] == END)
+        frames = wled.frames()
+        assert all(f is not None and any(f) for f in frames), "a dark or torn frame in the middle of the count"
+        seen = [n for f in frames for n in (1, 2, 3) if f == still[n]]
+        assert [n for i, n in enumerate(seen) if i == 0 or seen[i - 1] != n] == [1, 2, 3]
+        assert frames[-1] == still[3]
+        # not a count, not a number it has, or not a cue at all: nothing
+        before = len(wled.packets)
+        cue(gesture="wave", n=1, seconds=1.0)
+        cue(gesture="count", n=7, seconds=1.0)
+        RosBridge._on_gesture_cue(bridge, SimpleNamespace(data="not json"))
+        show.enable("number", False)
+        cue(gesture="count", n=1, of=3, seconds=0.4)
+        time.sleep(0.4)
+        assert len(wled.packets) == before
     finally:
         show.stop()
 

@@ -440,7 +440,7 @@ def test_expressions(client, tmp_path):
     assert [r["name"] for r in face][:3] == ["wink", "hum", "grin"] and len(face) == 16
     assert all(r["enabled"] is True for r in face) and all(len(r["points"]) >= 2 for r in face[1:])
     names = [r["name"] for r in panels]
-    assert names == ["heart", "sound", "tree", "tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco"]
+    assert names == ["heart", "sound", "tree", "tick", "cross", "question", "listening", "thinking", "battery", "arrows", "zzz", "stop", "disco", "number"]
     on = {r["name"]: r["enabled"] for r in panels}
     # the three that go with music are one choice, the panels' own effect to start with; everything else is on
     assert on["sound"] is True and on["tree"] is False and on["disco"] is False and all(on[n] for n in names if n not in ("sound", "tree", "disco"))

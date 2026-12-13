@@ -11,6 +11,12 @@ ros2 topic pub --once /say_text std_msgs/msg/String "{data: 'hi'}"
 ros2 param set /say_server volume 0.6
 ```
 
+Words at set moments: `"[[at 0]] one [[at 0.9]] two [[at 1.8]] three"` (seconds from the first sound). Each part is
+made by itself, trimmed of the quiet round it and laid at its moment in one clip, so the spacing does not depend on
+how the voice paces a sentence; a part still sounding at the next one's moment pushes that one back. As each part
+starts to sound the server says so on `/say/mark` (String, `{"text": "two", "n": 2, "of": 3}`): the arm's Count raises
+a finger at each.
+
 The music's beat: `tempo.py` (node `tempo`, in the same launch) listens to what the robot is playing (the
 speaker sink's monitor) and, while that is silent, to the microphone. Once a second it publishes the tempo on
 `/audio/bpm` and the tempo with the time of a beat on `/audio/beat` (0 = no steady beat). The tail's Groove and

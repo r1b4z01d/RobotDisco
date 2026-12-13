@@ -90,6 +90,19 @@ stream to the arm without the planner: neither box holds them back.
 No gesture runs while the base is moving, while the arm is in freedrive, or while teleop or a policy is streaming to
 it. Counting goes to three: the thumb is not counted.
 
+**Count is counted aloud and on the LED panels.** Its counting is a segment of its own that carries the words
+(`[[at 0]] one [[at 0.9]] two [[at 1.8]] three`, the Say server's timed form) and a cue at each finger. The wave server
+sends the words to `/say`, holds the arm still until the voice announces the first on `/say/mark` (the voice makes the
+clip first and plays a lead-in to wake the speaker), and only then starts the fingers, so finger and word fall
+together. Each cue goes out on `/arm/gesture_cue` (String, `{"gesture": "count", "n": 2, "of": 3, "seconds": 0.9}`);
+the console puts that number on the panels for that long (`rd_manager`, the Number expression on Backdoor). With no
+voice within `say_wait` (8 s), or `say_aloud: false`, it counts silently and the result says "not said aloud". A count
+that is cancelled stops the voice too.
+
+The fist bump waits 2 cm lower than Deliver holds its hand (`fist_low`), and the high five 1 cm lower than it did,
+its palm turned 5 degrees (Bryan, 2026-12-13, who asked for 2 cm on both). Under the upright hand is the wrist: MoveIt
+has it in the keep-out over the chassis's top from 1.4 cm down, and this file's points do not see that.
+
 ### Mirror
 
 ```

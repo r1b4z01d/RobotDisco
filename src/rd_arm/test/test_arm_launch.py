@@ -18,6 +18,7 @@ from controller_manager_msgs.srv import ListControllers
 from geometry_msgs.msg import PoseStamped
 from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch_ros.actions import Node
 from rclpy.action import ActionClient
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float32MultiArray, Float64MultiArray
@@ -43,7 +44,10 @@ def generate_test_description():
                                    launch_arguments=[('sim_mode', 'true')])
     rsp = IncludeLaunchDescription(PythonLaunchDescriptionSource(get_package_share_directory('rd_description') + '/launch/rsp.launch.py'),
                                    launch_arguments=[('sim_mode', 'true')])
-    return launch.LaunchDescription([rsp, arm, launch_testing.actions.ReadyToTest()]), {}
+    # the robot's voice with the rig's stand-in engine and no speaker: Count says its numbers through it
+    say = Node(package='rd_audio', executable='say_server', name='say_server', output='screen',
+               parameters=[{'engine': 'fake', 'player': 'none', 'sink_watchdog': False, 'sink': ''}])
+    return launch.LaunchDescription([rsp, arm, say, launch_testing.actions.ReadyToTest()]), {}
 
 
 class TestArm(unittest.TestCase):
@@ -330,9 +334,29 @@ class TestArm(unittest.TestCase):
         self.assertEqual(bad, 0)
         self.assertLess(max(abs(a - b) for a, b in zip(self.joints(), start)), 0.05, 'not back at the travel pose')
         # 2. counting to two: the fingers one after the other
+        # ... said aloud, and told to the rest of the robot for the LED panels (Bryan, 2026-12-13): "one" and "two" from
+        # the voice (/say/mark, as each sounds), a cue on /arm/gesture_cue and a finger at each, all three together
+        import json
+        from std_msgs.msg import String
+        said, cues, fingers = [], [], []
+        subs = [self.node.create_subscription(String, '/say/mark', lambda m: said.append((time.monotonic(), json.loads(m.data)['text'])), 10),
+                self.node.create_subscription(String, '/arm/gesture_cue', lambda m: cues.append((time.monotonic(), json.loads(m.data))), 10),
+                self.node.create_subscription(Float32MultiArray, '/hand/curls', lambda m: fingers.append((time.monotonic(), tuple(round(float(v), 2) for v in m.data))), 10)]
+        self.spin(1.0)
         msg, phases, curls, low, bad = self._gesture('count:2')
+        for sub in subs:
+            self.node.destroy_subscription(sub)
         seen = [c for i, c in enumerate(curls) if i == 0 or curls[i - 1] != c]
         self.assertEqual(seen, [(1.0, 1.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0)])
+        self.assertNotIn('not said aloud', msg)
+        self.assertEqual([w for _, w in said], ['one', 'two'])
+        self.assertEqual([c for _, c in cues], [{'gesture': 'count', 'n': 1, 'of': 2, 'seconds': gestures.COUNT_EVERY},
+                                                {'gesture': 'count', 'n': 2, 'of': 2, 'seconds': gestures.COUNT_EVERY + gestures.COUNT_END}])
+        up = [next(t for t, c in fingers if c == shape) for shape in ((0.0, 1.0, 1.0, 1.0), (0.0, 0.0, 1.0, 1.0))]
+        for (word_at, word), (cue_at, _), finger_at in zip(said, cues, up):
+            self.assertLess(abs(cue_at - word_at), 0.25, f'the panels\' "{word}" is not with the voice\'s')
+            self.assertLess(abs(finger_at - word_at), 0.25, f'the finger for "{word}" is not with the word')
+        self.assertAlmostEqual(said[1][0] - said[0][0], gestures.COUNT_EVERY, delta=0.15)
         # 3. a fist bump: it waits; a push on the force sensor and the fingers burst open
         wrench = self.node.create_publisher(WrenchStamped, '/ur5e/force_torque_sensor_broadcaster/wrench', 10)
         pushed = []

@@ -372,8 +372,12 @@ class PanelShow:
                     kw["ways"] = arrow_ways(names, wheels)
                 if name == "battery":
                     kw["level"] = args.get("level")
+                at = now - started
+                if name == "number":                           # one after the other without a gap: each arrives by itself
+                    kw["n"] = args.get("n")
+                    at = now - (shot_start if shot_start is not None else started)
                 try:
-                    rgb = panel_art.frame(name, w, h, boxes, now - started, **kw)
+                    rgb = panel_art.frame(name, w, h, boxes, at, **kw)
                     if rgb != last or now - last_sent > 0.5:           # a still picture is only kept alive
                         self._send(sock, rgb)
                         last, last_sent = rgb, now

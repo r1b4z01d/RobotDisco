@@ -281,3 +281,46 @@ def test_the_gps_antenna_has_its_box():
         return float(np.linalg.norm([max(lo - v, 0.0, v - hi) for v, (lo, hi) in zip(p, body)]))
     for q in _all(G.compile("raise_roof")):
         assert min(gap(p) for p in G.hand_points(q)) > 0.09
+
+
+def test_the_high_five_and_the_fist_bump_wait_lower():
+    """Bryan, 2026-12-13: both "should start 2CM lower", the high five's palm turned 5 degrees. The fist is 2 cm lower
+    than Deliver's, which stays; the high five 1 cm (lower the wrist is in the keep-out over the chassis, which only
+    MoveIt sees: test_arm_launch asks it), turned to the robot's left, which is the right of somebody facing it."""
+    was = [4.343, -1.630, 0.822, -0.763, 1.571, 1.154]
+    p0, r0 = G.tool_pose(was)
+    p1, r1 = G.tool_pose(G.POSES["five_low"])
+    assert np.allclose(p1 - p0, [0.0, 0.0, -0.01], atol=0.002)
+    palm = r1[:, 0]
+    assert abs(math.degrees(math.atan2(palm[1], palm[0])) - 5.0) < 0.3 and abs(palm[2]) < 0.01 and r1[2, 2] > 0.999      # 5 degrees round, still upright
+    top = G.tool_pose([a + b for a, b in zip(G.POSES["five_low"], G.FIVE_UP)])[0]
+    assert np.allclose(top - p1, [0.0, 0.0, 0.06], atol=0.003)                       # the slap still sends it 6 cm straight up
+    f0, g0 = G.tool_pose(G.POSES["fist_out"])
+    f1, g1 = G.tool_pose(G.POSES["fist_low"])
+    assert np.allclose(f1 - f0, [0.0, 0.0, -0.02], atol=0.002) and np.allclose(g0, g1, atol=0.01)
+    waits = lambda name: G.compile(name)["segments"][0]["q"][-1]      # noqa: E731
+    assert np.allclose(waits("fist_bump"), G.POSES["fist_low"]) and np.allclose(waits("deliver"), G.POSES["fist_out"])
+    assert np.allclose(waits("high_five"), G.POSES["five_low"])
+
+
+def test_count_is_said_and_shown_with_the_fingers():
+    """Bryan, 2026-12-13: Count is counted aloud and on the LED panels. The counting is a segment of its own that
+    carries the words, each set at the moment its finger comes up, and a cue for the panels at the same moment; the
+    last number stays up through the hold at the end. Nothing else says anything."""
+    for motion, n in (("count", 3), ("count:3", 3), ("count:2", 2), ("count:1", 1)):
+        c = G.compile(motion)
+        reach, counting = c["segments"]
+        assert "say" not in reach and not reach.get("cues")
+        at = [i * G.COUNT_EVERY for i in range(n)]
+        assert counting["say"] == " ".join(f"[[at {t:g}]] {w}" for t, w in zip(at, G.COUNT_WORDS))
+        fingers = counting["hand"]
+        assert [round(t, 3) for t, _ in fingers[:n]] == [round(t, 3) for t in at] and [s for _, s in fingers[:n]] == [G.COUNTS[i] for i in range(1, n + 1)]
+        cues = counting["cues"]
+        assert [round(t, 3) for t, _ in cues] == [round(t, 3) for t in at]
+        assert [d["n"] for _, d in cues] == list(range(1, n + 1)) and all(d["of"] == n for _, d in cues)
+        assert [d["seconds"] for _, d in cues] == [G.COUNT_EVERY] * (n - 1) + [G.COUNT_EVERY + G.COUNT_END]
+        assert fingers[-1][1] == G.OPEN and abs(fingers[-1][0] - (cues[-1][0] + cues[-1][1]["seconds"])) < 0.03       # shown until the hand opens
+        assert len({tuple(q) for q in counting["q"]}) == 1                              # the arm stands still while it counts
+    for name in G.names():
+        if name != "count":
+            assert all("say" not in s and not s.get("cues") for s in G.compile(name)["segments"]), name
