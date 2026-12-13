@@ -1012,3 +1012,32 @@ def test_a_lidar_scan_sent_to_live_is_no_more_points_than_asked():
     assert points(5000) == (n, n) and points(60000) == (n, n)
     assert points(1500) == (n // 2, n // 2)                       # every second point: under the cap, still all the way round
     assert b.cloud_bin("velodyne", 1500) is None                  # nothing heard from that one
+
+
+def test_the_stack_watch_names_the_busy_thread_and_where_it_is():
+    """GET /api/debug/stacks (rd_manager/stacks.py): the thread that burns a core comes first, with the function it is in."""
+    import threading
+    import time
+    from rd_manager import stacks
+    stop = threading.Event()
+
+    def burning_a_core():
+        while not stop.is_set():
+            sum(i * i for i in range(2000))
+
+    def waiting_quietly():
+        stop.wait(30)
+
+    for f in (burning_a_core, waiting_quietly):
+        threading.Thread(target=f, daemon=True, name=f.__name__).start()
+    try:
+        time.sleep(0.1)
+        out = stacks.sample(seconds=1.0)
+    finally:
+        stop.set()
+    by_name = {t["name"]: t for t in out["threads"]}
+    busy, quiet = by_name["burning_a_core"], by_name["waiting_quietly"]
+    assert out["samples"] > 20 and out["threads"][0]["name"] == "burning_a_core"
+    assert busy["cpu_pct"] > 30 and quiet["cpu_pct"] < 5
+    assert any("burning_a_core" in w["stack"] for w in busy["where"]) and "waiting_quietly" in quiet["where"][0]["stack"]
+    assert abs(sum(w["share"] for w in quiet["where"]) - 1.0) < 0.05

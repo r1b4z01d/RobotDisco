@@ -357,6 +357,18 @@ def build_app(ros: bool = True, sim: bool = False, data_dir: str = "/mnt/data", 
         return {"obstacles": [], "sim": sim}
 
     # ------------------------------------------------------------------ low-data mode (low_data.py)
+    @app.get("/api/debug/stacks")
+    def api_debug_stacks(seconds: float = 5.0):
+        """What every thread of the console is doing, watched for a few seconds (rd_manager/stacks.py): each one's share
+        of a core and the lines it was on most. For finding what the console spends the Orin's time on."""
+        from rd_manager import stacks
+        before = dict(getattr(B, "heard", None) or {})
+        out = stacks.sample(seconds)
+        after = dict(getattr(B, "heard", None) or {})
+        rates = {t: round((n - before.get(t, 0)) / out["seconds"], 1) for t, n in after.items()}
+        out["messages_per_s"] = dict(sorted(((t, r) for t, r in rates.items() if r > 0), key=lambda kv: -kv[1]))   # ROS topics the console hears
+        return out
+
     @app.get("/api/low_data")
     def api_low_data():
         """The Backdoor's Low Data switch and what it changes: {on, camera: {fps, width, quality}, cloud_points,

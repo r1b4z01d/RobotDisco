@@ -132,6 +132,7 @@ class RosBridge:
         # the on-demand subscriptions' books exist before the ROS thread does: a page's request can arrive first, and
         # touch() / want_cam() then simply find nothing to subscribe yet (they used to raise, 122 times at one start)
         self.node = None
+        self.fast = self.cams = None          # the two side nodes (see _main)
         self.cam_want: dict = {}
         self._cam_subs: dict = {}
         self._cam_lock = threading.Lock()
@@ -170,16 +171,30 @@ class RosBridge:
         self.rclpy = rclpy
         self.node = Node("rd_manager")
         tf_node = Node("rd_manager_tf")
+        # Two small nodes beside the main one, each with a thread of its own. rclpy builds its wait set afresh for
+        # every message, out of everything the node holds, and the main node holds some seventy subscriptions and
+        # clients: a message cost it about 3 ms, a third of a core for the hundred a second it hears with nobody
+        # watching (measured on the Orin, 2026-12-13). The topics that send many a second (the lidars, the tags, the
+        # hand, the velocity commands, whatever a page asks for) wait in a set of a few, and so do the cameras, whose
+        # pictures take a few milliseconds each to pack and must not hold the others up.
+        self.fast, self.cams = Node("rd_manager_fast"), Node("rd_manager_cams")
+        self.heard = {}                         # topic -> messages handled since the start (GET /api/debug/stacks)
+        for n in (self.node, tf_node, self.fast, self.cams):
+            n.create_subscription = self._counting(n.create_subscription)
         self.buf = Buffer(cache_time=rclpy.duration.Duration(seconds=30.0))
         TransformListener(self.buf, tf_node, spin_thread=True)
         from rclpy.callback_groups import ReentrantCallbackGroup
-        from rclpy.executors import MultiThreadedExecutor
+        from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
         self.cb = ReentrantCallbackGroup()
         self._subscribe()
         ex = MultiThreadedExecutor(num_threads=4)
         ex.add_node(self.node)
+        side = []
+        for node in (self.fast, self.cams):
+            side.append(SingleThreadedExecutor())
+            side[-1].add_node(node)
 
-        def spin():
+        def spin(ex=ex):
             # Subscriptions and clients come and go with the pages (touch, want_cam, set_camera_square), from other
             # threads. rclpy raises InvalidHandle out of spin() when one is destroyed while the wait set is being
             # built, and the thread used to end there: every topic froze, the pages kept their last frame
@@ -195,10 +210,22 @@ class RosBridge:
                     time.sleep(0.1)
 
         threading.Thread(target=spin, daemon=True, name="rd_manager-spin").start()
+        for one, name in zip(side, ("fast", "cams")):
+            threading.Thread(target=spin, args=(one,), daemon=True, name=f"rd_manager-spin-{name}").start()
         threading.Thread(target=self._drive_loop, daemon=True, name="drive-pad").start()
         self.up = True
         self.status = "waiting for TF map->base_footprint"
         self._loop()
+
+    def _counting(self, create):
+        """node.create_subscription, with every message counted by topic: what the executor's time goes on is how
+        many messages it handles (each one costs a pass of rclpy's wait loop), and this says which topics send them."""
+        def create_subscription(msg_type, topic, callback, *args, **kwargs):
+            def counted(msg, _cb=callback, _topic=str(topic)):
+                self.heard[_topic] = self.heard.get(_topic, 0) + 1
+                return _cb(msg)
+            return create(msg_type, topic, counted, *args, **kwargs)
+        return create_subscription
 
     def _subscribe(self):
         from action_msgs.srv import CancelGoal
@@ -212,7 +239,7 @@ class RosBridge:
         from std_srvs.srv import SetBool, Trigger
         from rd_interfaces.action import GoToLandmark, RunPolicy, Say, Wave
         from rd_interfaces.srv import ArmPower
-        n = self.node
+        n, f = self.node, self.fast                 # f: the topics that send many messages a second (see _main)
         latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
         best = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         keep = lambda name: (lambda m: self.latest.__setitem__(name, m))  # noqa: E731
@@ -224,8 +251,8 @@ class RosBridge:
         # Is each of the collision monitor's lidars still sending? Listened to all the time, but unread (raw): the
         # health list says why the base will not move when one goes quiet (the back lidar, 2026-12-07).
         for key, _label, _cfg in LIDARS:
-            n.create_subscription(LaserScan, SCAN_TOPICS[key], lambda _m, k=key: self.lidar_seen.__setitem__(k, time.time()),
-                                  qos_profile_sensor_data, callback_group=self.cb, raw=True)
+            f.create_subscription(LaserScan, SCAN_TOPICS[key], lambda _m, k=key: self.lidar_seen.__setitem__(k, time.time()),
+                                  qos_profile_sensor_data, raw=True)
         self.lidar_since = time.time()
         for name, topic in CLOUD_TOPICS.items():
             self._on_demand(name, PointCloud2, topic, qos_profile_sensor_data, keep(name), forget=lambda nm=name: self.latest.pop(nm, None))
@@ -237,12 +264,12 @@ class RosBridge:
         self._on_demand("joints", JointState, "/joint_states", 10,
                         lambda m: self.joints.update({k: round(float(v), 5) for k, v in zip(m.name, m.position)}))
         for name, topic in NAV_TOPICS.items():
-            n.create_subscription(Path, topic, (lambda nm: (lambda m: self.nav.__setitem__(nm, {"frame": m.header.frame_id, "t": time.time(),
-                                  "pts": [[round(p.pose.position.x, 3), round(p.pose.position.y, 3), round(p.pose.position.z, 3)] for p in m.poses[::max(1, len(m.poses) // 400)]]})))(name), 10, callback_group=self.cb)
+            f.create_subscription(Path, topic, (lambda nm: (lambda m: self.nav.__setitem__(nm, {"frame": m.header.frame_id, "t": time.time(),
+                                  "pts": [[round(p.pose.position.x, 3), round(p.pose.position.y, 3), round(p.pose.position.z, 3)] for p in m.poses[::max(1, len(m.poses) // 400)]]})))(name), 10)
         n.create_subscription(PoseStamped, "/goal_pose", lambda m: self.nav.__setitem__("goal", {"frame": m.header.frame_id, "x": round(m.pose.position.x, 3), "y": round(m.pose.position.y, 3), "yaw": round(_yaw(m.pose.orientation), 4), "t": time.time()}), 10, callback_group=self.cb)
         self.polys: dict = {}
         for name, topic in POLY_TOPICS.items():
-            n.create_subscription(PolygonStamped, topic, (lambda nm: (lambda m: self.polys.__setitem__(nm, m)))(name), 10, callback_group=self.cb)
+            f.create_subscription(PolygonStamped, topic, (lambda nm: (lambda m: self.polys.__setitem__(nm, m)))(name), 10)
         try:
             from nav2_msgs.msg import ParticleCloud
             self._on_demand("particles", ParticleCloud, "/particle_cloud", qos_profile_sensor_data, keep("particles"),
@@ -255,7 +282,7 @@ class RosBridge:
         n.create_timer(1.0, self._cam_follow_demand, callback_group=self.cb)
         n.create_timer(1.0, self._demand_tick, callback_group=self.cb)
         n.create_subscription(String, "/face/people", lambda m: self._set_json("people", m.data), 10, callback_group=self.cb)
-        n.create_subscription(Float32MultiArray, "/hand/state", lambda m: setattr(self, "hand_state", list(m.data)), 10, callback_group=self.cb)
+        f.create_subscription(Float32MultiArray, "/hand/state", lambda m: setattr(self, "hand_state", list(m.data)), 10)
         n.create_subscription(String, "/arm/stream_state", lambda m: setattr(self, "stream_state", m.data), 10, callback_group=self.cb)
         n.create_subscription(Bool, "/speaking", lambda m: setattr(self, "speaking", bool(m.data)), 10, callback_group=self.cb)
         # the speaker's level as the Say server reads it off the sink (1 Hz): without it the header's slider had no
@@ -266,8 +293,8 @@ class RosBridge:
         # (bpm or 0 = no steady beat, what it listens to: 1 speaker, 0 microphone, -1 silence, -2 switched off, when heard)
         from std_msgs.msg import Float64MultiArray
         self.beat = (0.0, -1.0, 0.0)
-        n.create_subscription(Float64MultiArray, "/audio/beat",
-                              lambda m: len(m.data) >= 3 and setattr(self, "beat", (float(m.data[0]), float(m.data[2]), time.monotonic())), 10, callback_group=self.cb)
+        f.create_subscription(Float64MultiArray, "/audio/beat",
+                              lambda m: len(m.data) >= 3 and setattr(self, "beat", (float(m.data[0]), float(m.data[2]), time.monotonic())), 10)
         self.beat_enabled_pub = n.create_publisher(Bool, "/audio/beat_enabled", latched)       # the tracker's switch: it reads the last word said
         if getattr(self, "_beat_wanted", None) is not None:                                     # asked for before this publisher was there
             self.beat_enabled_pub.publish(Bool(data=self._beat_wanted))
@@ -330,7 +357,7 @@ class RosBridge:
                         del hits[tid]
                     elif tid in self.tags_seen:
                         self.tags_seen[tid]["share"] = round(len(h) / len(frames), 2)
-            n.create_subscription(TagDetectionArray, "/tags/detections", on_tags, 5, callback_group=self.cb)
+            f.create_subscription(TagDetectionArray, "/tags/detections", on_tags, 5)
         except ImportError:
             pass
         from rclpy.qos import QoSDurabilityPolicy, QoSProfile
@@ -375,7 +402,7 @@ class RosBridge:
         self.freedrive_client = n.create_client(_SetBool, "/arm/freedrive", callback_group=self.cb)
         self.override_client = n.create_client(_SetBool, "/arm/drive_override", callback_group=self.cb)
         self.arm_guard = (None, 0.0)
-        n.create_subscription(String, "/arm/footprint_state", lambda m: setattr(self, "arm_guard", (m.data, time.time())), 5, callback_group=self.cb)
+        f.create_subscription(String, "/arm/footprint_state", lambda m: setattr(self, "arm_guard", (m.data, time.time())), 5)
         # the music, whatever is playing it (rd_voice: the robot's own folder or Plex): its state once a second, orders for it
         self.music = (None, 0.0)
         n.create_subscription(String, "/voice/music", lambda m: setattr(self, "music", (m.data, time.time())), 5, callback_group=self.cb)
@@ -386,7 +413,7 @@ class RosBridge:
         self.odom_check_pub = n.create_publisher(String, "/odom_check/cmd", 10)
         # the SpaceMouse teleop and its recorder (rd_vla teleop.py): its state once a second, its services
         self.teleop = None
-        n.create_subscription(String, "/teleop/state", lambda m: setattr(self, "teleop", (m.data, time.time())), 10, callback_group=self.cb)
+        f.create_subscription(String, "/teleop/state", lambda m: setattr(self, "teleop", (m.data, time.time())), 10)
         self.teleop_cmd_pub = n.create_publisher(String, "/teleop/cmd", 20)
         # ---- what the panel expressions go by (rd_manager/panel_show.py): the wheels' command as asked for and as it
         # leaves the stop zone, the stop zone's verdict, every drive and arm task ending, and the face's own heart
@@ -407,13 +434,13 @@ class RosBridge:
             from action_msgs.msg import GoalStatusArray
             from geometry_msgs.msg import TwistStamped
             from std_msgs.msg import Float32 as _Seconds
-            n.create_subscription(TwistStamped, "/diff_cont/cmd_vel", lambda m: setattr(self, "wheel_cmd", (m.twist.linear.x, m.twist.angular.z, time.time())), 5, callback_group=self.cb)
-            n.create_subscription(TwistStamped, "/cmd_vel_raw", lambda m: setattr(self, "raw_cmd", (m.twist.linear.x, m.twist.angular.z, time.time())), 5, callback_group=self.cb)
+            f.create_subscription(TwistStamped, "/diff_cont/cmd_vel", lambda m: setattr(self, "wheel_cmd", (m.twist.linear.x, m.twist.angular.z, time.time())), 5)
+            f.create_subscription(TwistStamped, "/cmd_vel_raw", lambda m: setattr(self, "raw_cmd", (m.twist.linear.x, m.twist.angular.z, time.time())), 5)
             for action in ("go_to_landmark", "navigate_with_doors", "follow_waypoints", "navigate_to_pose", "run_policy"):
                 n.create_subscription(GoalStatusArray, f"/{action}/_action/status", (lambda a: lambda m: self._on_action_status(a, m))(action), 10, callback_group=self.cb)
             n.create_subscription(_Seconds, "/face/heart", lambda m: self.panel_yield and self.panel_yield("the face's heart", float(m.data) + 0.3), 5, callback_group=self.cb)
             from nav2_msgs.msg import CollisionMonitorState
-            n.create_subscription(CollisionMonitorState, "/collision_monitor_state", lambda m: setattr(self, "collision", (int(m.action_type), time.time())), 5, callback_group=self.cb)
+            f.create_subscription(CollisionMonitorState, "/collision_monitor_state", lambda m: setattr(self, "collision", (int(m.action_type), time.time())), 5)
         except Exception as e:  # noqa: BLE001 - a message package missing (the simulator's image): those expressions never fire
             self.log(f"panel expressions: {e}")
         self.teleop_log: collections.deque = collections.deque(maxlen=400)      # (seq, line) for the page's log
@@ -472,7 +499,7 @@ class RosBridge:
                     continue
                 d["t"] = now
                 if d["sub"] is None and self.node is not None:
-                    d["sub"] = self.node.create_subscription(d["type"], d["topic"], d["cb"], d["qos"], callback_group=self.cb)
+                    d["sub"] = self.fast.create_subscription(d["type"], d["topic"], d["cb"], d["qos"])
 
     def _demand_tick(self):
         now = time.time()
@@ -483,7 +510,7 @@ class RosBridge:
         with self._demand_lock:
             for d in self._demand.values():
                 if d["sub"] is not None and now - d["t"] > DEMAND_LINGER_S:
-                    self.node.destroy_subscription(d["sub"])
+                    self.fast.destroy_subscription(d["sub"])
                     d["sub"] = None
                     if d["forget"]:
                         d["forget"]()                       # a scan nobody refreshes must not be shown as the scan
@@ -497,14 +524,14 @@ class RosBridge:
             return
         with self._cam_lock:
             if name not in self._cam_subs:
-                self._cam_subs[name] = self.node.create_subscription(
-                    self._cam_type, {**CAMERA_TOPICS, **RAW_TOPICS}[name], (lambda m, nm=name: self._on_image(nm, m)), self._cam_qos, callback_group=self.cb)
+                self._cam_subs[name] = self.cams.create_subscription(
+                    self._cam_type, {**CAMERA_TOPICS, **RAW_TOPICS}[name], (lambda m, nm=name: self._on_image(nm, m)), self._cam_qos)
 
     def _cam_follow_demand(self):
         now = time.time()
         with self._cam_lock:
             for name in [n for n in self._cam_subs if now - self.cam_want.get(n, 0.0) > CAM_LINGER_S]:
-                self.node.destroy_subscription(self._cam_subs.pop(name))
+                self.cams.destroy_subscription(self._cam_subs.pop(name))
 
     def cam_alive(self, name: str) -> bool:
         """Is the camera there: a frame in the last 3 s, or (not being watched) a publisher on its topic."""
