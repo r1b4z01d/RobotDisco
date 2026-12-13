@@ -177,10 +177,12 @@ class RosBridge:
         # watching (measured on the Orin, 2026-12-13). The topics that send many a second (the lidars, the tags, the
         # hand, the velocity commands, whatever a page asks for) wait in a set of a few, and so do the cameras, whose
         # pictures take a few milliseconds each to pack and must not hold the others up.
-        self.fast, self.cams = Node("rd_manager_fast"), Node("rd_manager_cams")
+        # The side nodes carry nothing they do not need in that set: no parameter services, and no watch on each
+        # subscription for a publisher with settings that do not match (the main node's keep theirs).
+        self.fast, self.cams = (Node(name, start_parameter_services=False) for name in ("rd_manager_fast", "rd_manager_cams"))
         self.heard = {}                         # topic -> messages handled since the start (GET /api/debug/stacks)
         for n in (self.node, tf_node, self.fast, self.cams):
-            n.create_subscription = self._counting(n.create_subscription)
+            n.create_subscription = self._counting(n.create_subscription, bare=n in (self.fast, self.cams))
         self.buf = Buffer(cache_time=rclpy.duration.Duration(seconds=30.0))
         TransformListener(self.buf, tf_node, spin_thread=True)
         from rclpy.callback_groups import ReentrantCallbackGroup
@@ -217,10 +219,15 @@ class RosBridge:
         self.status = "waiting for TF map->base_footprint"
         self._loop()
 
-    def _counting(self, create):
+    def _counting(self, create, bare=False):
         """node.create_subscription, with every message counted by topic: what the executor's time goes on is how
-        many messages it handles (each one costs a pass of rclpy's wait loop), and this says which topics send them."""
+        many messages it handles (each one costs a pass of rclpy's wait loop), and this says which topics send them.
+        `bare`: without rclpy's own event watch on the subscription, which is one more thing to wait on each."""
         def create_subscription(msg_type, topic, callback, *args, **kwargs):
+            if bare and "event_callbacks" not in kwargs:
+                from rclpy.event_handler import SubscriptionEventCallbacks
+                kwargs["event_callbacks"] = SubscriptionEventCallbacks(use_default_callbacks=False)
+
             def counted(msg, _cb=callback, _topic=str(topic)):
                 self.heard[_topic] = self.heard.get(_topic, 0) + 1
                 return _cb(msg)
