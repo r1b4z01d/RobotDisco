@@ -439,7 +439,7 @@ nav.views .nav-btn { white-space: nowrap; }
 .halt-btn:active, .halt-btn.busy { transform: scale(.96); }
 .halt-btn.sent { background: var(--ok); border-color: var(--ok); }
 .halt-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.mapedit-bar { padding-left: 112px; }        /* the editor's bar starts right of HALT */
+.mapedit-bar { padding-right: 112px; }       /* the editor's bar ends left of HALT, which sits over its top right corner */
 /* the header's health indicator: one colour and a few words, the checklist under it on a click.
    green = healthy, amber = needs attention, red = a fault, grey = off or not in use */
 .health-chip { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; max-width: 260px; padding: 4px 11px; font-size: 12px; font-weight: 600; color: var(--fg);
