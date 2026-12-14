@@ -82,7 +82,8 @@ POSES = {
     # to the front by this file's sums, which the real hand was not.
     # It is 1 cm lower, not 2: under the upright hand is the wrist, and MoveIt has it in the keep-out over the
     # chassis's top (the top and 3 cm) from 1.4 cm down (asked in the rig every millimetre). 2 cm is clear only with
-    # the hand 12 cm further back, behind the body, or with less than 3 cm kept over the top: Bryan's to choose.
+    # the hand 12 cm further back, behind the body, or with less than 3 cm kept over the top. Bryan, after running
+    # it and the fist bump on the arm the same day: "good".
     "five_low":     [4.343, -1.652, 0.878, -0.797, 1.571, 1.241],
     # the fist with its palm down (Bryan, 2026-12-05; it was turned 45 degrees off palm up before). Palm down the hand
     # hangs 1 cm lower, so it is 6 cm further back than it was, clear of the lidar
@@ -158,7 +159,8 @@ GESTURES = {
     # should display the same count down." The counting is a segment of its own that carries the words (`say`) and a
     # cue at each finger: the wave server has them spoken and starts the fingers at the moment the first sounds.
     # It went up, one to three, for an hour; then Bryan: "Switch the order to coundt down. 3,2,1". The fingers go
-    # down with the number (three up, two, one): that they do was not his word but follows from it.
+    # down with the number (three up, two, one): that they do was not his word but follows from it. Run on the arm
+    # the same day, with the voice and the panels: "good".
     "count": dict(label="Count", glyph="\U0001F522", what="a count down: a fist, then three fingers, two, one, counted aloud and on the LED panels",
                   steps=[("hand", FIST), ("go", "hand_up", MOVE), ("hold", 0.6)]),          # the fingers are added by compile()
     # the arm only holds the hand up: the fingers are the camera's (rd_arm/mirror.py), switched on by the wave server
