@@ -1,5 +1,7 @@
 # Robot Disco
 
+![Robot Disco in the living room: the face on its front screen, the LED panels on its sides, the arm behind](docs/images/robot-disco.jpg)
+
 The 5.0 workspace for Robot Disco: a differential-drive mobile robot (RoboClaw base, RPLiDAR S1 + S2E and a
 Velodyne, a RealSense D435) carrying a UR5e with the 8-DOF AmazingHand, an animated face, a microphone and
 a speaker. The robot PC is a Jetson AGX Orin on **JetPack 7.2.1 / Ubuntu 24.04**, the stack is **ROS 2
@@ -13,6 +15,14 @@ Jazzy + Isaac ROS 4.6**, and the whole robot is driven from one web console, `rd
 **Status 2026-11-11: running on the robot.** The Jetson is flashed and provisioned, eleven supervisor units start at
 boot, and every subsystem has run on the hardware (driving, mapping, Nav2 goals, AprilTag localisation, the arm and
 hand, face recognition and greeting, voice, the console). Open: a policy run to the end on the real arm.
+
+<p>
+  <img src="docs/images/face.jpg" width="32%" alt="The face on the front screen">
+  <img src="docs/images/pick.jpg" width="32%" alt="The arm and hand reaching for a toy on a shelf">
+  <img src="docs/images/console-datasets.jpg" width="32%" alt="The web console's Datasets tab, replaying a recorded episode">
+</p>
+
+The face, a pick with the arm and hand, and the console replaying a recorded demonstration.
 
 ## Layout
 
